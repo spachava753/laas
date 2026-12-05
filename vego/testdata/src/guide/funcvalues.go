@@ -146,6 +146,22 @@ func Logged(f Mapper) (g Mapper) {
 	}
 }
 
+// Step takes another Step and calls it.
+//
+// @Ensures True
+type Step func(next Step)
+
+// ApplySelf passes its argument to itself, which cannot be proved to end.
+//
+// @Ensures s != nil
+func ApplySelf() (s Step) {
+	return func(next Step) { // want `vego: cannot verify ApplySelf: the function literal used as a value may call through a function value or an interface value, and cannot be proved to terminate: parameter #0 is used 2 times in one indirect call, which can double the call budget`
+		if next != nil {
+			next(next)
+		}
+	}
+}
+
 // Half promises what an odd number cannot have.
 //
 // @Requires 0 <= x <= 1000

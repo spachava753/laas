@@ -1613,13 +1613,9 @@ A literal used as a value cannot call a variable that holds a literal of the fun
 
 ### Function values that call function values
 
-The code that a function value made by verified code runs cannot call through a function value. These are refused:
+A function value or a function literal made by verified code can call through a function value or an interface value when `vego` proves that those calls end. `vego` checks that every call through a value strictly decreases a value rank across the values in memory.
 
-- a literal that calls a value it captures;
-- a literal or a function that passes a value to a function that calls it;
-- a function used as a value that calls through a value itself.
-
-`Logged` returns a literal of the first kind:
+`Logged` returns a literal that calls the `Mapper` it captures:
 
 ```go
 // @Requires f != nil
@@ -1631,14 +1627,40 @@ func Logged(f Mapper) (g Mapper) {
 }
 ```
 
-```text
-vego: cannot verify Logged: the function literal used as a value calls through the function value
-f, and code that a function value runs cannot do that yet: no contract of a function type has a
-variant, so nothing would prove that such calls end. Make the value in code that is not verified,
-or keep that call out of the literal
+`Logged` verifies. Every value `Logged` makes wraps a `Mapper` that already existed, so calling through a stack of them stops at the bottom.
+
+`vego` refuses a function value or literal whose calls through values cannot be bounded by a strictly decreasing rank:
+
+- passing one callable parameter to itself, or using one callable parameter more than once in the same call;
+- reading a callable value from mutable memory, such as a slice, a map, or a field that can be overwritten;
+- wrapping two types or functions around one another in a cycle;
+- calling a trusted function under `runs` whose entry does not bound what it calls.
+
+`ApplySelf` passes its parameter `next` to itself:
+
+```go
+// Step takes another Step and calls it.
+//
+// @Ensures True
+type Step func(next Step)
+
+// @Ensures s != nil
+func ApplySelf() (s Step) {
+	return func(next Step) {
+		if next != nil {
+			next(next)
+		}
+	}
+}
 ```
 
-A contract of a function type has no `Variant`. A value could be handed back to code that calls it again, and nothing would show that this ends. With this rule, a call through a value that verified code made runs code that makes no such call.
+```text
+vego: cannot verify ApplySelf: the function literal used as a value may call through a function value
+or an interface value, and cannot be proved to terminate: parameter #0 is used 2 times in one indirect
+call, which can double the call budget
+```
+
+Keep such code in code that is not verified, or avoid calling one callable parameter on itself.
 
 ### Function values from code that is not verified
 
@@ -2252,14 +2274,53 @@ func FormatToBuffer() {
 }
 ```
 
-A `*bufio.Writer` cannot be converted to an `io.Writer` either, because its `Write` calls through the writer it keeps (see [Interface values that call interface values](#interface-values-that-call-interface-values)). Pass it as a `*bufio.Writer`, or pass it to `fmt.Fprintf` itself.
+A `*bufio.Writer` made locally by `bufio.NewWriter` can be converted to `io.Writer` or `io.StringWriter` when neither the `*bufio.Writer` nor the converted interface value escapes the function (see [Writing through a buffer](#writing-through-a-buffer)). A `*bufio.Writer` from a parameter or from memory stays refused. Pass it as a `*bufio.Writer`, or pass it to `fmt.Fprintf` itself.
 
 ### Interface values that call interface values
 
-Code that an interface value made by verified code runs cannot call through an interface value or a function value. The reason is the same as for function values: no contract has a `Variant`, so nothing would prove that such calls end. See [Function values that call function values](#function-values-that-call-function-values). A type that wraps another interface value cannot be converted, and its method is itself reported, since the value it wraps may be one of its own type:
+An interface value made by verified code can call through an interface value or a function value when `vego` proves that those calls strictly decrease a value rank. See [Function values that call function values](#function-values-that-call-function-values).
+
+For a pointer-receiver wrapper struct, the wrapped field must stay immutable after construction:
+
+- the struct type is unexported and does not escape its package;
+- the package does not import `unsafe` or `reflect` and has no assembly or cgo files;
+- nothing in the package overwrites the struct or that field or takes the field's address after construction.
+
+When a pointer to such a struct is converted to an interface whose methods write behind their receiver, the footprint of the interface value includes the footprints of its immutable interface fields.
+
+`loggedQuoter` meets these rules, so both `(*loggedQuoter).Quote` and `WrapQuoter` verify:
 
 ```go
-// Logging wraps a pricer.
+// Quoter quotes a price for a SKU and quantity.
+type Quoter interface {
+	// @Requires 0 <= qty <= 1000
+	// @Ensures ok -> 0 <= cents <= 1000000
+	Quote(sku string, qty int) (cents int, ok bool)
+}
+
+// loggedQuoter wraps a quoter in an unexported struct whose inner field is not
+// overwritten after construction.
+type loggedQuoter struct {
+	inner Quoter
+}
+
+// @Requires l != nil And l.inner != nil And 0 <= qty <= 1000
+// @Ensures ok -> 0 <= cents <= 1000000
+func (l *loggedQuoter) Quote(sku string, qty int) (cents int, ok bool) {
+	return l.inner.Quote(sku, qty)
+}
+
+// @Requires inner != nil
+// @Ensures q != nil
+func WrapQuoter(inner Quoter) (q Quoter) {
+	return &loggedQuoter{inner: inner}
+}
+```
+
+An exported wrapper struct does not qualify, because unverified code can overwrite its fields through a pointer to the struct and form a cycle. `Logging` is exported, so `Logging.Price` is reported as a cycle:
+
+```go
+// Logging wraps a pricer in an exported struct.
 type Logging struct {
 	Inner Pricer
 }
@@ -2278,20 +2339,13 @@ func LoggedPricer(inner Pricer) (p Pricer) {
 ```
 
 ```text
-vego: this call may not end: Logging.Price calls l.Inner.Price(sku, qty) at interfaces.go:147:9,
+vego: this call may not end: Logging.Price calls l.Inner.Price(sku, qty) at interfaces.go:172:9,
 which may run Logging.Price; a cycle that goes through a call with no static callee, of an interface
 method or a function value, or through code of another package, cannot be shown to end, since no
 Variant can be checked across such a call. Break the cycle
-vego: cannot verify LoggedPricer: Price may call through a function value or an interface value,
-and code that an interface value runs cannot do that yet: no contract of a function type or of a
-method of an interface has a variant, so nothing would prove that such calls end; Price calls
-through the interface value l.Inner. Make the value in code that is not verified, or keep that
-call out of what Price runs
 ```
 
-A struct that embeds an interface value gets the methods of that value, which call through it. Such a struct cannot be converted either.
-
-A decorator can be verified today when it wraps a concrete type, whose method it calls with a static call:
+Make the wrapper struct unexported, or wrap a concrete type whose method is called statically:
 
 ```go
 // RatedLogging wraps a Rated, a concrete type, and so calls its method
@@ -2312,7 +2366,7 @@ func LoggedRated(inner Rated) (p Pricer) {
 }
 ```
 
-Both functions verify. A decorator that wraps any `Pricer`, as `Logging` does, cannot be verified yet.
+A struct that embeds an interface value gets the methods of that value, which call through it. Such a struct cannot be converted either.
 
 ### Converting between interfaces
 
@@ -9159,15 +9213,13 @@ A function that stores a callback and calls it later, such as one that registers
 
 When the parameter can hold a function value of a type with a contract (see [Function values](#function-values)), `runs` claims that the function calls such a value only with arguments that meet the `Requires` clauses of its type. The same goes for an interface value with a method that has a contract (see [Interfaces](#interfaces)): the function calls such a method only with arguments that meet the method's `Requires`. For a function value of a type with a contract, and an interface value whose methods all have contracts, the rest of the claim then has to hold only for values that meet their contracts, and every value that verified code passes does. For any other code, the claim has to hold whatever code arrives. That includes an interface value of a type with a method that has no contract, even when other methods of the type have one, such as `context.Context`. It also includes the methods of an interface without contracts, such as `fmt.Stringer`, an `any`, and an interface type written in place that embeds a named one.
 
-A trusted function may run code that verified code made when it lists under `runs` a parameter that can hold a function value, or an interface value whose methods all have contracts. Of the values verified code makes, only those can hold code it made. A value of another module's type that verified code converts to an interface whose methods have no contract holds none (see [Values of another module's types](#values-of-another-modules-types)). Verified code makes a value of an interface whose contracts speak of a state, such as `io.ReadCloser`, only through a trusted function that keeps a value it is given in such an interface. See [Making a value of an interface with a state](#making-a-value-of-an-interface-with-a-state) and [Functions that keep what they are given](#functions-that-keep-what-they-are-given). That code could call back into the verified code that handed it over. So a function that calls such a trusted function cannot itself be made into a function value or a method of an interface value. The message says which call and which parameter are the reason:
+A trusted function may run code that verified code made when it lists under `runs` a parameter that can hold a function value, or an interface value whose methods all have contracts. Of the values verified code makes, only those can hold code it made. A value of another module's type that verified code converts to an interface whose methods have no contract holds none (see [Values of another module's types](#values-of-another-modules-types)). Verified code makes a value of an interface whose contracts speak of a state, such as `io.ReadCloser`, only through a trusted function that keeps a value it is given in such an interface. See [Making a value of an interface with a state](#making-a-value-of-an-interface-with-a-state) and [Functions that keep what they are given](#functions-that-keep-what-they-are-given). When a trusted entry lists `runs` without `asserts` on an interface parameter, `vego` cannot bound the rank of what it calls. A function that calls such a trusted function cannot be made into a function value or a method of an interface value:
 
 ```text
 vego: cannot verify MakeSink: logNumber may call through a function value or an interface value,
-and code that a function value runs cannot do that yet: no contract of a function type or of a
-method of an interface has a variant, so nothing would prove that such calls end; logNumber calls
-logRecord, which is trusted and runs what r holds, which can be a value of io.Writer, whose methods
-all have contracts, so that it can hold code that verified code made. Make the value in code that
-is not verified, or keep that call out of what logNumber runs
+and code that a function value runs cannot be proved to terminate: is trusted and runs what r holds,
+which can be a value of io.Writer, whose methods all have contracts, so that it can hold code that
+verified code made
 ```
 
 A trusted method that is made into a function value, as in `w.Get`, or into a method of an interface value is handed its receiver at each call. If the receiver can carry code, the entry must list it under `runs`, as for a call written out.
@@ -9694,7 +9746,7 @@ func WriteTotal(bw *bufio.Writer, total []byte) (err error) {
 }
 ```
 
-A `*bufio.Writer` cannot be converted to an `io.Writer`. Its `Write` calls through the writer it keeps, and nothing proves yet that calls through values that wrap values end:
+A `*bufio.Writer` made locally by `bufio.NewWriter` can be converted to `io.Writer` or `io.StringWriter` when neither the `*bufio.Writer` nor the converted interface value escapes the function:
 
 ```go
 // @Requires w != nil
@@ -9708,14 +9760,27 @@ func WriterAsWriter(w io.Writer) (err error) {
 }
 ```
 
-```text
-vego: cannot verify WriterAsWriter: converting a value of type *bufio.Writer to io.Writer is not supported yet: its
-Write calls through the writer it keeps, and nothing proves yet that calls through values that wrap values end; pass
-the Writer itself to fmt.Fprintf, Fprint, or Fprintln, which then calls its own Write, or format into a string, as
-with fmt.Sprintf, and pass it to the Writer's own Write as []byte(s)
+`WriterAsWriter` verifies. You can pass the converted writer to `io.WriteString`, `fmt.Fprintf`, `fmt.Fprint`, `fmt.Fprintln`, `json.NewEncoder(...).Encode`, or any verified helper that does not keep it or hand it to unverified or untrusted code. You can still call `bw.Flush()` after writing through `x`.
+
+Neither the converted interface value nor the underlying `*bufio.Writer` may escape the function. Returning it, storing it into memory, capturing it in an escaping function literal, packing it into a variadic slice, or passing it to a callee that may keep it or assert it to `*bufio.Writer` is refused. That keeps `(*bufio.Writer).Reset` and copies of `*bw` unreachable:
+
+```go
+// @Requires w != nil
+// @Ensures out != nil
+func ReturnBufferedWriter(w io.Writer) (out io.Writer) {
+	bw := bufio.NewWriter(w)
+	return bw
+}
 ```
 
-It can be handed to `fmt.Fprintf` all the same. No interface value is made: `vego` checks the call as `fmt.Sprintf` followed by the Writer's own `Write`, whose entry requires `ready(bw)` (see [Formatting into a buffer](#formatting-into-a-buffer)):
+```text
+vego: bw is or holds a *bufio.Writer converted to an interface, which must stay scoped to this
+function so unverified code cannot call Reset or copy it, and here it is returned by
+ReturnBufferedWriter; pass it on only to verified functions that do not keep it or to
+io.WriteString, fmt.Fprintf, fmt.Fprint, fmt.Fprintln, or json.NewEncoder(...).Encode
+```
+
+A `*bufio.Writer` from a parameter or from memory cannot be converted to an interface. It can still be handed to `fmt.Fprintf` directly. No interface value is made: `vego` checks the call as `fmt.Sprintf` followed by the Writer's own `Write`, whose entry requires `ready(bw)` (see [Formatting into a buffer](#formatting-into-a-buffer)):
 
 ```go
 // @Requires w != nil And 0 <= n <= 1000
@@ -11077,7 +11142,7 @@ This table lists the most common messages.
 | `cannot verify F: G calls a function it is given, and cannot be used as a value` | A trusted function with a contract under `calls` is used as a function value. | Call it directly. |
 | `the Ensures clauses of T are not proved to be satisfiable for every call that its Requires allow` | Some call that the `Requires` of `T` allow has no result that meets its `Ensures`. | Add the condition to the `Requires` clauses, or weaken the `Ensures`. |
 | `cannot verify F: a function literal used as a value cannot assign x` | The literal assigns a variable of the function around it. | Return the value from the literal, or write it into memory that the contract of the type lists. |
-| `... calls through the function value f, and code that a function value runs cannot do that yet`, or `g may call through a function value or an interface value, and code that a function value runs cannot do that yet` (or `that an interface value runs`) | Code that a function value or an interface value runs would call through a function value or an interface value. The message ends with the call or the trusted function under `runs` that is the reason. | Leave that code unverified, or keep that call out of it. See [Function values that call function values](#function-values-that-call-function-values), [Interface values that call interface values](#interface-values-that-call-interface-values), and [Arguments that carry code](#arguments-that-carry-code). |
+| `... may call through a function value or an interface value, and ... cannot be proved to terminate: ...` | The calls through values in that function, method, or literal cannot be proved to strictly decrease a value rank. The message ends with the reason, such as an exported wrapper struct, a mutable field, or a parameter used twice in one call. | Make the wrapper struct unexported with immutable wrapped fields, avoid calling one parameter on itself, or leave that code unverified. See [Function values that call function values](#function-values-that-call-function-values), [Interface values that call interface values](#interface-values-that-call-interface-values), and [Arguments that carry code](#arguments-that-carry-code). |
 | `cannot verify F: x is passed to the function value f and is an error whose origin is not known` (or `to the method s.M`) | The value may come from code that is not verified, which could run the methods of the error. | Pass an error made by `errors.New` or `fmt.Errorf`, or call from code that is not verified. |
 | `the interface value p may be nil` | A call through `p` is not proved to have a value to call. | Add `p != nil` to the `Requires` clauses, or check `p` before the call. |
 | `cannot verify F: p.M calls I.M, which has no contract` | The method has no contract, in source or in the trust file. | Write the contract in the doc comment of the method where `I` is declared, give a method of another module an entry, or make the call in code that is not verified. See [Interfaces](#interfaces) and [Interfaces and function types of other packages](#interfaces-and-function-types-of-other-packages). |
@@ -11086,7 +11151,7 @@ This table lists the most common messages.
 | `... which I.M may not modify; it is not part of the footprint of *T, which is the struct t points to` | The method writes memory outside its own struct, such as what a field points to, and `I.M` writes behind its receiver. | Keep what the method writes in its struct, or keep the conversion in code that is not verified. See [Converting a value of your own type](#converting-a-value-of-your-own-type). |
 | `x.M may modify the footprint of x, ...; it is the memory that t points to, converted at f.go:n:c; list t in a // @Modifies clause` | A value of your own type was converted to an interface whose methods write behind their receiver, and the function does not list it. | Add `t` to `Modifies`. |
 | `x.M may modify the footprint of x, ...; x holds a value converted at f.go:n:c in a loop, ...` | The value was converted in a loop and called after it, and nothing is known of its footprint after the head of the loop. | Convert the value before the loop or after it. |
-| `converting a value of type *bufio.Writer to io.Writer is not supported yet: its Write calls through the writer it keeps, ...` | A `*bufio.Writer` was passed where an `io.Writer` is wanted, as to `fmt.Fprintf`. | Format into a string with `fmt.Sprintf` and pass it to the Writer's own `Write` as `[]byte(s)`. See [Writing through a buffer](#writing-through-a-buffer). |
+| `converting bw to an interface is not supported: only a *bufio.Writer made here by bufio.NewWriter that does not escape can be converted` or `... is or holds a *bufio.Writer converted to an interface, which must stay scoped to this function ...` | A `*bufio.Writer` was converted to an interface without coming from a local `bufio.NewWriter`, or the converted writer escaped the function. | Create the `*bufio.Writer` locally with `bufio.NewWriter` and keep it inside the function, or pass the `*bufio.Writer` directly to `fmt.Fprintf` or call its own methods. See [Writing through a buffer](#writing-through-a-buffer). |
 | <code>precondition of WriteString may not hold: 2 * (&#124;b&#124; + &#124;s&#124;) + 65536 <= MaxAlloc; it holds when ...</code> | The buffer may grow past what can be allocated. | Bound the length of the buffer and of what is written, as the message says. See [Building text in a buffer](#building-text-in-a-buffer). |
 | `cap(b): b is a strings.Builder, whose capacity no contract speaks of; ...` | A formula names the capacity of a buffer. | Bound its length, <code>&#124;b&#124;</code>, instead. |
 | `it calls (*bytes.Buffer).ReadFrom, which has no shipped entry: ...` | `ReadFrom` calls through the reader it is given and asserts it to other types. | Read with `Read` in a loop and write what it returns with `Write`. |
@@ -11257,7 +11322,7 @@ A proof by `vego` depends on the following assumptions. Each concerns something 
 - Trusted contracts are true. This applies to the shipped contracts and to your own. A trusted function returns without panicking when its `requires` clauses hold. With `exits: true` it may instead end the process as `os.Exit` does, without running deferred calls. It writes nothing a caller can see outside its `modifies` list, which includes package-level variables and the memory they refer to, and changes no state of an interface value outside it, also of one that it type-asserts from another interface or an `any`. It does not keep the pointers and slices it receives. For a parameter listed under `runs`, it runs the code the parameter carries only before it returns and only on the goroutine that called it, and holds no value that can hold code anywhere it was not held when the call began, unless `keeps` lists the parameter. For a parameter listed under `keeps`, it runs the code during the call only if `runs` lists the parameter too, holds it when it returns only in memory that the results and parameters listed there reach, and has started or registered nothing that runs it later: no goroutine, timer, finalizer or cleanup, callback given to another package, or package-level variable. For a parameter listed under `stores`, the function stores into the memory that its `modifies` lists under that parameter only memory it made during the call. For a parameter listed under `prints`, the function formats as the function that `prints` names does, calls the `Write` of that parameter once with exactly what that function returns, calls nothing else of it, and returns what `Write` returned. For a parameter listed under `encodes`, the function encodes the value as package `encoding/json` does. It runs no method of the value but those of `time.Time`, `json.RawMessage`, and `json.Number` that `encoding/json` runs, only while the call lasts and on the goroutine that called it, and it allocates within the bound `vego` proves at the call. It keeps nothing of the value, with one exception. Built without `GOEXPERIMENT=jsonv2`, it returns for a NaN or an infinity a `*json.UnsupportedValueError` whose field `Value` is a `reflect.Value` of that float in the memory of the value, which reflection could set. No proof depends on it. No formula reads a float, and verified code cannot take the value out of such an error: a type assertion, a case of a type switch, and `errors.As` are refused for a type that holds a `reflect.Value`. For a parameter listed under `decodes`, the function decodes into the value as `encoding/json` does. It writes only the exported fields that `encoding/json` writes, runs no method of the value but those of `time.Time`, `json.RawMessage`, and `json.Number`, keeps nothing of what it is handed, and allocates within the bound `vego` proves at the call. When every slice, map, and pointer in what it decodes into is `nil`, which `vego` requires at each call, everything it stores there is memory it made during the call. `(*json.Encoder).Encode`, called on the encoder that `json.NewEncoder(w)` makes in the same expression, encodes its argument as `Marshal` does. When that fails, it returns the error of `Marshal` and calls nothing of `w`. Otherwise it calls `w.Write` once, with exactly what `Marshal` returns followed by a newline, calls nothing else of `w`, and returns the error that `Write` returned. `(*json.Decoder).Decode`, called on the decoder that `json.NewDecoder(io.LimitReader(r, n))` makes in the same expression, calls nothing of `r` but its `Read`. It calls `Read` any number of times, each time with a buffer that is not empty, only while `Decode` lasts and on the goroutine that called it, and reads at most `n` bytes in all. It decodes the first value it reads as `Unmarshal` does, and leaves what follows that value unread in `r` or drops it with the decoder. Nothing holds the decoder after the expression, and nothing it starts keeps `r`. For a parameter listed under `runs` or `keeps`, all of this holds whatever value is passed. For a function value of a type with a contract, it holds for every value that meets the contract, and the function calls the value only with arguments that meet the `Requires` of its type. For an interface value whose methods all have contracts, it holds for every value whose methods meet them, and, for a value of a type that has every method of `io.Writer`, `io.Reader`, `io.StringWriter`, or another interface each of whose methods has an entry, every value whose methods of those interfaces that its dynamic type implements meet their entries too. For an interface value with a method that has a contract, the function calls such a method only with arguments that meet its `Requires`. For any other code, which includes every method of an interface value with a method that has no contract, it holds whatever code runs. For the parameters listed under `formats`, it does nothing with the values but format them as package `fmt` does, using the listed string only as the format, runs no method of them but those `fmt` runs, only while the call lasts and on the goroutine that called it, keeps none of them, and builds from them at most 4096 bytes more than `fmt` prints for them, apart from what a logger adds from its own settings. For a parameter with a contract under `calls`, it calls the function only with arguments that meet its `requires`, and the contract holds for every function that meets them, returns, and writes nothing its `modifies` covers. With `deterministic: true`, or an application such as `f(i)`, it needs to hold only for a function that returns the same result whenever it is called with the same argument, and `f(i)` is that result. For a result listed under `vouches`, the errors it returns meet the conditions in [Errors that a trusted function returns](#errors-that-a-trusted-function-returns), and the function values and interface values it returns meet the contracts of their types, including what those contracts say they write, and the entries of `io.Writer`, `io.Reader`, `io.StringWriter`, and every other interface each of whose methods has an entry, that what they hold implements. For a parameter listed under `vouches`, so do the function values and interface values that the function writes into, or leaves in, the memory its `modifies` covers under that parameter. Where such a value runs what the function keeps, as the reader that `io.TeeReader` returns runs the reader and the writer it is given, it meets its contract whenever what the function keeps meets theirs. A function whose entry says `isolated: true`, or whose trust file says `isolated` at its top, runs no code but what the call hands it through its arguments and receiver, and reaches no code through memory that another call set, also not through any function it calls. `log.Printf` is not isolated, since it writes to the output that `log.SetOutput` set. A function whose entry says `initialiserOnly: true` meets its contract when it returns. Where it fails it panics, and the initialiser of a package-level variable is the only place `vego` allows a call of it.
 - The methods of `bytes.Buffer`, `strings.Builder`, `bufio.Writer`, `bufio.Reader`, `bufio.Scanner`, and `log.Logger` that have shipped entries write nothing that verified code can see other than the struct and the memory that the value owns, as [Writing through a buffer](#writing-through-a-buffer) lists it. After a call, the value owns only what it owned before the call and memory that the call made. The read position of a `bytes.Buffer` never passes the end of what was written to it. Every method of `bytes.Buffer` keeps it so, and `|b|` is the number of bytes between the two.
 - Code of another package that is not verified runs code of the verified package only as `vego` follows it, which [Cycles through function values and interface methods](#cycles-through-function-values-and-interface-methods) describes: during a call that the verified package makes, it runs only what that call hands it, through the arguments and the receiver. Code that it kept from an earlier call, a value it stored, or code that it runs on another goroutine or at another time, does not call back into a verified function while that function runs, so that the call never ends. For example, if code that is not verified builds a reader with `io.TeeReader(r, w)` whose writer `w` calls back into a verified function `G`, and hands that reader to `G`, which passes it to a verified helper that calls `Read`, `vego` follows `Read` and does not see the `Write` that `io.TeeReader` kept. (When verified code calls `io.TeeReader` itself, `vego` sees `w` and reports the cycle.) A cycle that stays in the package, goes through what a call hands to another package, or goes through verified code of a package this one imports is found and reported.
-- `vego` looks for cycles of calls inside what a package and the packages it imports can see. When code that is not verified gives code of one verified package to another verified package that holds it, in a value that wraps it, in a package-level variable, or through a trusted function that keeps it, and neither package imports the other, a cycle of calls that goes through both is seen by neither, and is assumed not to exist. That holds also when the first package hands an interface value to a verified function of another package whose summary narrows what the call may run. Wiring such a cycle in verified code is refused.
+- `vego` looks for cycles of calls inside what a package and the packages it imports can see. When code that is not verified gives code of one verified package to another verified package that holds it, in a value that wraps it, in a package-level variable, or through a trusted function that keeps it, and neither package imports the other, a cycle of calls that goes through both and is not proved rank-bounded across values is seen by neither, and is assumed not to exist. That holds also when the first package hands an interface value to a verified function of another package whose summary narrows what the call may run. Wrappers that `vego` proves rank-bounded strictly decrease rank on every call and cannot form such a cycle. Wiring such a cycle in verified code is refused.
 - In a package that contains assembly, C or other cgo source files, or an object file (`.syso`), or that imports `"C"`, non-Go code calls Go code of another package only through values it is handed, not directly by symbol name or through `//export`. (`vego` reads `//go:linkname` directives in Go source and counts calls to symbols outside the package and its imports as able to run any code.)
 - For a parameter listed under `runs` or `keeps`, the function calls through an interface value or a function value nothing that the parameter holds, or that a call of what the parameter holds returns, but the methods of the interfaces and the function types that the parameter's type reaches and those of the types listed under `asserts`, and it uses no reflection to call what the parameter holds (see [What a function finds on what it is handed](#what-a-function-finds-on-what-it-is-handed)). For `behind(p)` and the checks of optional interfaces, an entry that lists a parameter under `runs` or `keeps` without `asserts` makes this claim. The call graph does not rely on a missing `asserts` key and reads such a parameter strictly until `asserts` is written for it. Verified code answers for the methods that the parameter's type has, each checked where the value is converted. The author of the entry answers for the rest. The rest includes a method that a type of another module declares and that verified code converted to an interface whose method of that name has no contract, as `*mcp.TextContent` to `mcp.Content`: when the function runs such a method, what the method writes is within the function's `modifies`, and what it calls, through an interface value, a function value, or reflection, is within this claim (see [Values of another module's types](#values-of-another-modules-types)). An entry such as that of `use(p Pinger)` with `runs: [p]` and no `asserts`, for a function that asserts `p` to an interface with `Bump` and calls it, is false, and a proof that relies on it is worthless. For a type parameter of a generic function, the function runs no method of a value of the type parameter's type, or of a pointer to one, or of anything such a value holds, directly or through what it calls, `fmt` and `reflect` included, neither while the call lasts nor later through anything it returns, keeps, or registers (see [Writing an entry for a generic function](#writing-an-entry-for-a-generic-function)). Each shipped entry of a generic function makes this claim, read from the source of its package.
 - An unverified caller of a function with a `Calls` annotation hands the parameter a function that is not nil, that returns without panicking and without ending the process when it is called with arguments that meet the `When`, and that writes nothing the function's `Modifies` lists, as it was when the function was called, nothing among the elements of a slice argument from its first to its capacity, nothing of what a pointer argument points to, and no entry of a map argument. The code of that function reaches the verified package only as the bullet on code of another package says.
@@ -11272,7 +11337,7 @@ A proof by `vego` depends on the following assumptions. Each concerns something 
 - Packages that are built together give each type at most one entry, and declare the same states for an interface. `vego` reports two entries for one type, or an entry against none, and two different declarations of the states of an interface, or a declaration against none, in every package that `laas` analyses and that is built with both. A program whose main package is never given to `laas` is not checked.
 - A function value that reaches verified code from code that is not verified meets the contract of its type. That includes a value passed as an argument, a value in memory that an argument reaches, and a value made with `reflect.MakeFunc` or by generic code. Called with arguments that meet the `Requires` of its type, such a value returns without panicking, writes only what the `Modifies` of its type lists, and leaves its `Ensures` true. For a result that the contract of its type lists under `Vouches`, the errors it returns meet the conditions in [Errors that a trusted function returns](#errors-that-a-trusted-function-returns).
 - Unverified code respects Go's type system. It does not use `unsafe`, `reflect`, or cgo to give one piece of memory two types or to change a string. It uses `unsafe.Pointer` only in the patterns that the documentation of package `unsafe` allows, so it turns a `uintptr` back into a pointer only where those patterns say. A `uintptr` that a function keeps or passes on and later converts back to a pointer, as in `lib.RunAt(uintptr(unsafe.Pointer(&hook)))` followed by a call through `*(*func())(unsafe.Pointer(a))`, breaks this: an integer carries no code, so `vego` does not follow the call, and `go vet` reports it as a possible misuse of `unsafe.Pointer`.
-- Code that is not verified does not use `unsafe` or `reflect` to make a pointer to a field of a struct of another package that the language would not let it name. It also does not make a slice, or a pointer to an array, over memory that is not an array of the slice's element type, as `unsafe.Slice(&s.m, 2)` does over two fields. `vego` decides which fields a pointer can point to from the source of the package that declares the struct: a package that imports `unsafe`, that has assembly or cgo files, or that gets an `unsafe.Pointer` from `reflect` makes every field of its structs one that a pointer can point to. Code of another package that takes the address of an unexported field with `reflect.Value.UnsafeAddr` and `unsafe.Pointer`, or that makes a slice over exported fields with `unsafe.Slice`, breaks this, and `go vet` does not report it.
+- Code that is not verified does not use `unsafe` or `reflect` to make a pointer to a field of a struct of another package that the language would not let it name. It also does not use `unsafe` or `reflect` (such as `reflect.Value.Elem().Set`) to overwrite a struct of another package whose type or fields it cannot name, and does not make a slice, or a pointer to an array, over memory that is not an array of the slice's element type, as `unsafe.Slice(&s.m, 2)` does over two fields. `vego` decides which fields a pointer can point to, and which unexported structs stay immutable after construction, from the source of the package that declares the struct: a package that imports `unsafe`, that has assembly or cgo files, or that gets an `unsafe.Pointer` from `reflect` makes every field of its structs one that a pointer can point to, and a package that imports `unsafe` or `reflect` or has assembly or cgo files makes no struct rank-immutable. Code of another package that takes the address of an unexported field with `reflect.Value.UnsafeAddr` and `unsafe.Pointer`, overwrites an unexported boxed struct with `reflect.Value.Elem().Set`, or makes a slice over exported fields with `unsafe.Slice`, breaks this, and `go vet` does not report it.
 - A declaration of a state, shipped, in a trust file, or in source, is true of every value of the interface that verified code gets from code that is not verified. Every method whose contract does not list the receiver in `Modifies` leaves every state of the value unchanged. For the shipped state `closed` of `io.Closer`, this means that `Read`, `Write`, and `WriteString` on an `io.ReadCloser`, an `io.WriteCloser`, or an `io.ReadWriteCloser` never close the value, which the documentation does not say. A method declared on an interface with states whose contract lists only its receiver, as `Shutter.Shut` above, changes the states of the value and writes nothing that verified code can see. One that also lists `behind(r)`, as `(io.Closer).Close` does, writes the footprint of the value too: a `gzip.Writer` flushes into the writer it wraps when it is closed. Code that is not verified does not change a state of a value that verified code holds while a verified function runs, other than through calls that the function makes.
 - No other goroutine writes memory that a verified function reads or writes while it runs, also while the function waits in `Lock`, `RLock`, or `Do`. The one exception is that other goroutines can lock and unlock a mutex that the goroutine running the function does not hold, and call `Do` on a `sync.Once` that this goroutine is not inside `Do` on, which writes that `Once`. What the function that another goroutine hands to `Do` writes is not part of the exception. Closing an interface value that the function uses counts as such a write. A proof covers one goroutine. A function that takes a lock is not proved to be safe to call from several goroutines, and a function that changes a package-level variable is not proved free of data races; see [Variables and goroutines](#variables-and-goroutines). See [What a proof of a function that locks shows](#what-a-proof-of-a-function-that-locks-shows).
 - Every call that waits for another goroutine returns: `Lock` and `RLock` return once the other goroutines release the mutex, and `(*sync.Once).Do` returns once the function that another goroutine runs in it returns. A deadlock that the verified function takes part in breaks this.

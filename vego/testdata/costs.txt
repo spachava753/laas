@@ -3117,6 +3117,7 @@ guide	(*guide.histogram).Count	14	20871	0
 guide	(*guide.line).Add	12	9204	0
 guide	(*guide.line).Load	14	48090	0
 guide	(*guide.line).Reload	11	2543	0
+guide	(*guide.loggedQuoter).Quote	8	12097	0
 guide	(*guide.names).First	0	0	0
 guide	(*guide.window).Put	6	8828	0
 guide	(*log.Logger).Printf	1	7189	0
@@ -3191,6 +3192,7 @@ guide	guide.AppendTo	24	174268	0
 guide	guide.AppendZero	18	26778	0
 guide	guide.Apply	16	88354	0
 guide	guide.ApplyOnce	6	1233	0
+guide	guide.ApplySelf	1	46	0
 guide	guide.AsAny	2	709	0
 guide	guide.AsExact	6	3758	0
 guide	guide.AsNatural	6	3565	0
@@ -3487,6 +3489,7 @@ guide	guide.PushTwo	14	48147	0
 guide	guide.PutTwice	14	58464	2
 guide	guide.Putter.Put	4	3651	0
 guide	guide.Quiet	5	3174	0
+guide	guide.Quoter.Quote	3	3758	0
 guide	guide.RatedPricer	6	2406	0
 guide	guide.ReadAll	14	140042	0
 guide	guide.ReadAllParts	27	103062	0
@@ -3519,6 +3522,7 @@ guide	guide.Rescale	8	20345	0
 guide	guide.Reserve	13	1620	0
 guide	guide.Reset	10	7571	0
 guide	guide.ResetUnlisted	2	237	0
+guide	guide.ReturnBufferedWriter	4	21159	0
 guide	guide.Rounds	10	6057	0
 guide	guide.Row	1	3115	0
 guide	guide.RowJSON	39	1067946	0
@@ -3570,6 +3574,7 @@ guide	guide.Stack	1	711	0
 guide	guide.StaleRegistry	18	171997	0
 guide	guide.Start	13	15165	0
 guide	guide.Status	12	24168	0
+guide	guide.Step	3	255	0
 guide	guide.Steps	10	2408	0
 guide	guide.StopLamp	15	36434	0
 guide	guide.Stopper.Stop	3	4376	0
@@ -3626,6 +3631,7 @@ guide	guide.Widen	14	81826	0
 guide	guide.WithTimeout	4	620	0
 guide	guide.Work	139	230339	0
 guide	guide.Wrap	2	1032	0
+guide	guide.WrapQuoter	7	4677	0
 guide	guide.Wrapping	7	4910	0
 guide	guide.WriteAny	1	514	0
 guide	guide.WriteBuffered	93	1114892	5

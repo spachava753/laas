@@ -136,7 +136,32 @@ func SamePricer(p, q Pricer) (same bool) {
 	return p == q // want `vego: p == q may panic: p and q may hold values of one type on which == panics, such as a slice or a struct that holds one; say what they hold, as a contract does with holds\(p, T\), or assert them first` `postcondition may not hold: same`
 }
 
-// Logging wraps a pricer.
+// Quoter quotes a price for a SKU and quantity.
+type Quoter interface {
+	// @Requires 0 <= qty <= 1000
+	// @Ensures ok -> 0 <= cents <= 1000000
+	Quote(sku string, qty int) (cents int, ok bool)
+}
+
+// loggedQuoter wraps a quoter in an unexported struct whose inner field is not
+// overwritten after construction.
+type loggedQuoter struct {
+	inner Quoter
+}
+
+// @Requires l != nil And l.inner != nil And 0 <= qty <= 1000
+// @Ensures ok -> 0 <= cents <= 1000000
+func (l *loggedQuoter) Quote(sku string, qty int) (cents int, ok bool) {
+	return l.inner.Quote(sku, qty)
+}
+
+// @Requires inner != nil
+// @Ensures q != nil
+func WrapQuoter(inner Quoter) (q Quoter) {
+	return &loggedQuoter{inner: inner}
+}
+
+// Logging wraps a pricer in an exported struct.
 type Logging struct {
 	Inner Pricer
 }

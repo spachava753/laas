@@ -136,6 +136,13 @@ func WriterAsWriter(w io.Writer) (err error) {
 	return err
 }
 
+// @Requires w != nil
+// @Ensures out != nil
+func ReturnBufferedWriter(w io.Writer) (out io.Writer) {
+	bw := bufio.NewWriter(w)
+	return bw // want `bw is or holds a \*bufio.Writer converted to an interface`
+}
+
 // @Requires w != nil And 0 <= n <= 1000
 // @Modifies w
 // @Ensures True
