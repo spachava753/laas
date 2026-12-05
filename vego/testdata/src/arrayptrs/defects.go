@@ -188,6 +188,24 @@ func ZeroFresh() (r *[0]int) {
 	return new([0]int) // want `vego: postcondition may not hold: fresh\(r\)`
 }
 
+// SneakyZeroFresh converts make([]int, n) with n = 0 to *[0]int and claims
+// it is fresh (F25: in Go both point to runtime.zerobase).
+//
+// @Requires n = 0
+// @Ensures fresh(r)
+func SneakyZeroFresh(n int) (r *[0]int) {
+	s := make([]int, n)
+	return (*[0]int)(s) // want `vego: postcondition may not hold: fresh\(r\)`
+}
+
+// TooLargeLit takes the address of an array literal larger than MaxAlloc
+// (F24).
+//
+// @Ensures True
+func TooLargeLit() {
+	_ = &[1 << 49]byte{} // want `cannot verify TooLargeLit: \[562949953421312\]byte is 562949953421312 bytes, more than one allocation can be`
+}
+
 // NilFresh claims a nil pointer to an array is fresh (D1).
 //
 // @Ensures fresh(r)

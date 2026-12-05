@@ -336,6 +336,19 @@ func ZeroLen(p, q *[0]int) (r *[0]int) {
 	return new([0]int)
 }
 
+// ZeroSliceConv checks (*[0]int)(s) for nil, empty, and non-empty slices:
+// nil stays nil, non-nil stays non-nil, and a slice with cap > 0 is fresh
+// (F25 of the review of step 3d).
+//
+// @Requires 0 < n <= 10
+// @Ensures a = nil And b != nil And c != nil And fresh(c)
+func ZeroSliceConv(n int) (a, b, c *[0]int) {
+	var nilSlice []int
+	empty := make([]int, 0)
+	backed := make([]int, n)
+	return (*[0]int)(nilSlice), (*[0]int)(empty), (*[0]int)(backed)
+}
+
 // Head returns a pointer into Stack's owned slice, placed within s.
 //
 // @Requires s != nil And |s.items| >= 2

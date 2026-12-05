@@ -193,9 +193,11 @@ arrayptrs	arrayptrs.SetWord	9	8807	0
 arrayptrs	arrayptrs.Short	2	1130	0
 arrayptrs	arrayptrs.SliceOfArrPtr	3	772	0
 arrayptrs	arrayptrs.Sliced	11	8879	0
+arrayptrs	arrayptrs.SneakyZeroFresh	9	1377	0
 arrayptrs	arrayptrs.SubSliceConv	19	20162	0
 arrayptrs	arrayptrs.SwapTwo	14	41914	0
 arrayptrs	arrayptrs.SwapTwoBothOrders	18	74792	0
+arrayptrs	arrayptrs.TooLargeLit	1	46	0
 arrayptrs	arrayptrs.TwoParamsMayAlias	6	5070	0
 arrayptrs	arrayptrs.Unlisted	7	1397	0
 arrayptrs	arrayptrs.UseEmbeddedHeader	15	44216	0
@@ -215,6 +217,7 @@ arrayptrs	arrayptrs.ZeroEq	1	1201	0
 arrayptrs	arrayptrs.ZeroEqFormula	1	1201	0
 arrayptrs	arrayptrs.ZeroFresh	2	333	0
 arrayptrs	arrayptrs.ZeroLen	5	3471	0
+arrayptrs	arrayptrs.ZeroSliceConv	20	7154	0
 arrays	(*arrays.holder).Fix	5	1700	0
 arrays	(arrays.ArrayError).Error	1	293	0
 arrays	arrays.AppendElement	1	521	0

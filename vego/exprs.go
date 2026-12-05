@@ -403,6 +403,7 @@ func (v *fnVerifier) unary(e *ast.UnaryExpr, st *state, guard []*logic.Term) val
 			return v.newObject(st, t, v.literal(lit, t, st, guard))
 		}
 		if lit, ok := ast.Unparen(e.X).(*ast.CompositeLit); ok && numberArray(t) {
+			v.refuseTooLarge(e.Pos(), t)
 			array := t.Underlying().(*types.Array)
 			val := v.literal(lit, t, st, guard)
 			n := logic.IntLit(array.Len())
@@ -819,14 +820,15 @@ func (v *fnVerifier) callExpr(e *ast.CallExpr, st *state, guard []*logic.Term) v
 		if array, ok := t.Underlying().(*types.Array); ok && numberArray(t) {
 			// A new array, held as the slice of all of it (arrayPointer).
 			v.refuseTooLarge(e.Pos(), t)
+			var val value
+			if !v.info.Types[e.Args[0]].IsType() {
+				val = v.settled(st, guard, v.eval(e.Args[0], st, guard), t)
+			}
 			n := logic.IntLit(array.Len())
 			made := v.allocSlice(st, array.Elem(), nil, n, n)
-			if !v.info.Types[e.Args[0]].IsType() {
-				val := v.settled(st, guard, v.eval(e.Args[0], st, guard), t)
-				if array.Len() > 0 {
-					only := v.cellsOf(array.Elem())[0]
-					st.storeRow(only.key, only.sort, made[0], val[0])
-				}
+			if val != nil && array.Len() > 0 {
+				only := v.cellsOf(array.Elem())[0]
+				st.storeRow(only.key, only.sort, made[0], val[0])
 			}
 			return made
 		}
@@ -942,7 +944,14 @@ func (v *fnVerifier) conversion(e *ast.CallExpr, st *state, guard []*logic.Term)
 		n := logic.IntLit(array.Len())
 		v.check(st, guard, logic.Le(n, header[2]), e.Pos(), "the conversion may panic: %s may be shorter than %s", types.ExprString(e.Args[0]), types.TypeString(array, types.RelativeTo(v.pass.Pkg)))
 		isNil := logic.Eq(header[0], logic.RefLit(0))
-		return value{header[0], logic.Ite(isNil, logic.IntLit(0), header[1]), logic.Ite(isNil, logic.IntLit(0), n), logic.Ite(isNil, logic.IntLit(0), n)}
+		ref := header[0]
+		if array.Len() == 0 {
+			// A non-nil slice with capacity 0 (such as make([]T, 0)) points
+			// to runtime.zerobase, which may already exist (F25 of the
+			// review of step 3d).
+			ref = logic.Ite(isNil, logic.RefLit(0), logic.Ite(logic.Le(header[3], logic.IntLit(0)), v.alloc(st, false), header[0]))
+		}
+		return value{ref, logic.Ite(isNil, logic.IntLit(0), header[1]), logic.Ite(isNil, logic.IntLit(0), n), logic.Ite(isNil, logic.IntLit(0), n)}
 	case isSlice(from) && isArray(to):
 		// [N]T(s) copies the first N elements of s, and panics when s
 		// has fewer.

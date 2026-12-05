@@ -55,4 +55,12 @@ func TestDefects(t *testing.T) {
 	if bx2.blk.Word[0] == 9 {
 		t.Error("PassOwnedStructSliceConv: aliased block array slice conv kept its value")
 	}
+	p0, q0 := SneakyZeroFresh(0), ZeroFresh()
+	zeroSink = p0
+	zeroSink = q0
+	if p0 != q0 {
+		t.Error("SneakyZeroFresh(0) and ZeroFresh() did not share zerobase")
+	}
 }
+
+var zeroSink any
