@@ -862,6 +862,9 @@ func (e *specEnv) Path(name string, steps []logic.Step, when logic.When) (*logic
 		if param, ok := e.fn.paramNames[name]; ok && ownerLength(param.Type()) != nil {
 			return e.givenLength(param, when), nil
 		}
+		if i, ok := e.fn.resultNames[name]; ok && ownerLength(e.fn.results[i].Type()) != nil {
+			return e.givenLength(e.fn.results[i], when), nil
+		}
 	}
 	if base, ok := e.readyMade(name, when); ok {
 		if measured && len(steps) == 0 && !base.Sort.IsSeq() && e.givenSlice != nil {

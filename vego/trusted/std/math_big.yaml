@@ -1,0 +1,93 @@
+version: 1
+
+trusted:
+  math/big.NewInt:
+    reason: >-
+      "NewInt allocates and returns a new Int set to x." Read from
+      math/big/int.go in Go 1.26.6 and 1.27.3: allocates a new *Int (at most
+      a 1-word nat backing slice, constant size: Class C).
+    modifies: []
+    ensures:
+      - "result != nil"
+      - "fresh(result)"
+
+  (*math/big.Int).Int64:
+    reason: >-
+      "Int64 returns the int64 representation of x. If x cannot be
+      represented in an int64, the result is undefined." Dereferences x and
+      writes nothing.
+    requires:
+      - "x != nil"
+    modifies: []
+
+  (*math/big.Int).Uint64:
+    reason: >-
+      "Uint64 returns the uint64 representation of x. If x cannot be
+      represented in a uint64, the result is undefined." Dereferences x and
+      writes nothing.
+    requires:
+      - "x != nil"
+    modifies: []
+
+  (*math/big.Int).IsInt64:
+    reason: >-
+      "IsInt64 reports whether x can be represented as an int64."
+      Dereferences x and writes nothing.
+    requires:
+      - "x != nil"
+    modifies: []
+
+  (*math/big.Int).IsUint64:
+    reason: >-
+      "IsUint64 reports whether x can be represented as a uint64."
+      Dereferences x and writes nothing.
+    requires:
+      - "x != nil"
+    modifies: []
+
+  (*math/big.Int).Sign:
+    reason: >-
+      "Sign returns -1 if x < 0, 0 if x == 0, +1 if x > 0." Dereferences x
+      and writes nothing.
+    requires:
+      - "x != nil"
+    modifies: []
+    ensures:
+      - "result = -1 Or result = 0 Or result = 1"
+
+  (*math/big.Int).BitLen:
+    reason: >-
+      "BitLen returns the length of the absolute value of x in bits. The bit
+      length of 0 is 0." Dereferences x and writes nothing. Does not ensure
+      result >= 0 because on 32-bit targets nat.bitLen computes
+      (len(x.abs)-1)*32 + bits.Len(top), which overflows signed int32 to a
+      negative value when len(x.abs) >= 2^26 + 1, and vego cannot bound
+      len(x.abs) in requires.
+    requires:
+      - "x != nil"
+    modifies: []
+
+  (*math/big.Int).Cmp:
+    reason: >-
+      "Cmp compares x and y and returns -1 if x < y, 0 if x == y, +1 if
+      x > y." Dereferences x and y and writes nothing.
+    requires:
+      - "x != nil"
+      - "y != nil"
+    modifies: []
+    ensures:
+      - "r = -1 Or r = 0 Or r = 1"
+      - "x = y -> r = 0"
+
+  (*math/big.Int).CmpAbs:
+    reason: >-
+      "CmpAbs compares the absolute values of x and y and returns -1 if
+      |x| < |y|, 0 if |x| == |y|, +1 if |x| > |y|." Dereferences x and y and
+      writes nothing.
+    requires:
+      - "x != nil"
+      - "y != nil"
+    modifies: []
+    ensures:
+      - "result = -1 Or result = 0 Or result = 1"
+      - "x = y -> result = 0"

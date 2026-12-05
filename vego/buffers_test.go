@@ -120,6 +120,9 @@ type bufferCall struct {
 	// within, when set, tells after the call whether its result lies in
 	// what the buffer owns.
 	within func() bool
+	// fresh, when set, tells after the call whether its result is fresh
+	// memory disjoint from the buffer and earlier results.
+	fresh func() bool
 }
 
 // checkBufferCall checks one call: the requires with |b| before, the call
@@ -166,6 +169,9 @@ func checkBufferCall(t *testing.T, pv *pkgVerifier, fn *funcInfo, owner any, len
 	arrays.checkGrowth(t, owner, bc.key, func() { c.results = bc.call() })
 	if bc.within != nil {
 		c.within = map[*types.Var]bool{fn.results[0]: bc.within()}
+	}
+	if bc.fresh != nil {
+		c.fresh = map[*types.Var]bool{fn.results[0]: bc.fresh()}
 	}
 	after = declaredLength(t, pv, owner)
 	if after != int64(length()) {
@@ -334,7 +340,10 @@ func TestBuilderCopyPanics(t *testing.T) {
 // Grow is also called with a negative count and Truncate outside the
 // length, which must fail their requires and panic.
 func checkBufferEntries(t *testing.T, pv *pkgVerifier, pkg *types.Package, key string) {
-	names := []string{"Write", "WriteString", "WriteByte", "WriteRune", "Grow", "Len", "String", "Bytes", "Reset", "Truncate", "Read"}
+	names := []string{
+		"Write", "WriteString", "WriteByte", "WriteRune", "Grow", "Len", "String", "Bytes", "Reset", "Truncate", "Read",
+		"ReadRune", "UnreadRune", "ReadByte", "UnreadByte", "ReadBytes", "ReadString", "Next", "Cap", "Available",
+	}
 	contracts := map[string]*funcInfo{}
 	for _, name := range names {
 		contracts["(*bytes.Buffer)."+name] = contractOfKey(t, pv, pkg, "(*bytes.Buffer)."+name)
@@ -387,6 +396,8 @@ func checkBufferEntries(t *testing.T, pv *pkgVerifier, pkg *types.Package, key s
 					var p []byte
 					b, p = worstBuffer()
 					s = string(p)
+				case 2:
+					s = utf8Text(rng)
 				}
 				bc = bufferCall{given: []*logic.Term{lengthTerm(len(s))}, call: func() []*logic.Term {
 					n, err := b.WriteString(s)
@@ -458,6 +469,88 @@ func checkBufferEntries(t *testing.T, pv *pkgVerifier, pkg *types.Package, key s
 					b.Truncate(n)
 					return nil
 				}, panics: n < 0 || n > b.Len()}
+			case "ReadRune":
+				bc = bufferCall{call: func() []*logic.Term {
+					r, size, err := b.ReadRune()
+					if err != nil {
+						checkVouched(t, err)
+					}
+					return []*logic.Term{logic.IntLit(int64(r)), logic.IntLit(int64(size)), errorTerm(err)}
+				}}
+			case "UnreadRune":
+				if b.Len() > 0 && rng.Intn(3) == 0 {
+					// Read a rune right before UnreadRune so both the nil-error
+					// multi-byte path and the error path are exercised often.
+					_, _, _ = b.ReadRune()
+				}
+				bc = bufferCall{call: func() []*logic.Term {
+					err := b.UnreadRune()
+					if err != nil {
+						checkVouched(t, err)
+					}
+					return []*logic.Term{errorTerm(err)}
+				}}
+			case "ReadByte":
+				bc = bufferCall{call: func() []*logic.Term {
+					c, err := b.ReadByte()
+					if err != nil {
+						checkVouched(t, err)
+					}
+					return []*logic.Term{logic.IntLit(int64(c)), errorTerm(err)}
+				}}
+			case "UnreadByte":
+				bc = bufferCall{call: func() []*logic.Term {
+					err := b.UnreadByte()
+					if err != nil {
+						checkVouched(t, err)
+					}
+					return []*logic.Term{errorTerm(err)}
+				}}
+			case "ReadBytes":
+				delim := []byte{'x', '\n', ' ', 0}[rng.Intn(4)]
+				var line []byte
+				bc = bufferCall{given: []*logic.Term{logic.IntLit(int64(delim))}, call: func() []*logic.Term {
+					var err error
+					line, err = b.ReadBytes(delim)
+					if err != nil {
+						checkVouched(t, err)
+					}
+					return []*logic.Term{lengthTerm(len(line)), errorTerm(err)}
+				}, fresh: func() bool {
+					lo, hi := span(line)
+					if hi == lo {
+						return true
+					}
+					owned := reflect.ValueOf(b).Elem().FieldByName("buf")
+					return owned.Cap() == 0 || hi <= owned.Pointer() || lo >= owned.Pointer()+uintptr(owned.Cap())
+				}}
+			case "ReadString":
+				delim := []byte{'x', '\n', ' ', 0}[rng.Intn(4)]
+				bc = bufferCall{given: []*logic.Term{logic.IntLit(int64(delim))}, call: func() []*logic.Term {
+					line, err := b.ReadString(delim)
+					if err != nil {
+						checkVouched(t, err)
+					}
+					return []*logic.Term{lengthTerm(len(line)), errorTerm(err)}
+				}}
+			case "Next":
+				n := rng.Intn(b.Len() + 3)
+				if rng.Intn(5) == 0 {
+					n = -1 - rng.Intn(3)
+				}
+				var p []byte
+				bc = bufferCall{given: []*logic.Term{logic.IntLit(int64(n))}, call: func() []*logic.Term {
+					p = b.Next(n)
+					return []*logic.Term{lengthTerm(len(p))}
+				}, panics: n < 0, within: func() bool {
+					owned := reflect.ValueOf(b).Elem().FieldByName("buf")
+					lo, hi := span(p)
+					return hi == lo || owned.Cap() > 0 && owned.Pointer() <= lo && hi <= owned.Pointer()+uintptr(owned.Cap())
+				}}
+			case "Cap":
+				bc = bufferCall{call: func() []*logic.Term { return []*logic.Term{logic.IntLit(int64(b.Cap()))} }}
+			case "Available":
+				bc = bufferCall{call: func() []*logic.Term { return []*logic.Term{logic.IntLit(int64(b.Available()))} }}
 			}
 			bc.key = "(*bytes.Buffer)." + name
 			if checkBufferCall(t, pv, contracts[bc.key], b, b.Len, b.Cap, arrays, bc) && bc.key == key {
@@ -467,6 +560,48 @@ func checkBufferEntries(t *testing.T, pv *pkgVerifier, pkg *types.Package, key s
 	}
 	if checked < 50 {
 		t.Fatalf("%s was called with its requires true %d times; the harness should reach it more often", key, checked)
+	}
+}
+
+// checkNewBufferString runs the entry of bytes.NewBufferString, checking
+// that the returned Buffer is fresh, non-nil, and has declared length |s|.
+func checkNewBufferString(t *testing.T, pv *pkgVerifier, fn *funcInfo) {
+	rng := rand.New(rand.NewSource(46))
+	var earlier []any
+	for range 200 {
+		s := utf8Text(rng)
+		c := &sequenceCheck{t: t, pv: pv, fn: fn, given: map[*types.Var]*logic.Term{
+			fn.params[0]: logic.Bytes(s),
+		}}
+		if !c.holds(fn.requires) {
+			t.Fatalf("NewBufferString requires failed on %q", s)
+		}
+		buf := bytes.NewBufferString(s)
+		length := declaredLength(t, pv, buf)
+		if length != int64(buf.Len()) {
+			t.Fatalf("NewBufferString(%q): declared length %d != Len() %d", s, length, buf.Len())
+		}
+		c.length = func(v *types.Var, when logic.When) *logic.Term {
+			if v == fn.results[0] {
+				return logic.IntLit(length)
+			}
+			return nil
+		}
+		c.results = []*logic.Term{reference(buf == nil)}
+		fresh := buf != nil
+		if fresh {
+			prior := reach(earlier...)
+			for _, a := range reach(buf) {
+				for _, b := range prior {
+					if a[0] < b[1] && b[0] < a[1] {
+						fresh = false
+					}
+				}
+			}
+		}
+		c.fresh = map[*types.Var]bool{fn.results[0]: fresh}
+		c.ensure("bytes.NewBufferString")
+		earlier = append(earlier, buf)
 	}
 }
 

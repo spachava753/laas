@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // @Modifies s
@@ -260,4 +261,34 @@ func Base64Sized(enc *base64.Encoding, src []byte, s string) (encoded string, de
 // @Ensures |errs| = 0 -> err = nil
 func JoinedSized(errs []error) (err error) {
 	return errors.Join(errs...)
+}
+
+// @Ensures |parts| <= 2
+func BytesHeaderSplit(line []byte) (parts [][]byte) {
+	return bytes.SplitN(line, []byte(":"), 2)
+}
+
+// @Ensures |parts| <= |line| + 1
+func BytesAllSplitN(line []byte) (parts [][]byte) {
+	return bytes.SplitN(line, []byte(","), -1)
+}
+
+// @Ensures |parts| <= 3
+func BytesKeepAfterN(line []byte) (parts [][]byte) {
+	return bytes.SplitAfterN(line, []byte("\n"), 3)
+}
+
+// @Ensures |cloned| = |b|
+func BytesCloneAndBuffer(b []byte, s string) (cloned, line []byte) {
+	cloned = bytes.Clone(b)
+	buf := bytes.NewBufferString(s)
+	line, _ = buf.ReadBytes('\n')
+	return cloned, line
+}
+
+// @Ensures 2 <= |formatted| And |formatted| <= 25
+func TimeParseSized(layout, value, dur string) (formatted string) {
+	_, _ = time.Parse(layout, value)
+	d, _ := time.ParseDuration(dur)
+	return d.String()
 }

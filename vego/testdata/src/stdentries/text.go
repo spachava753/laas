@@ -5,6 +5,7 @@ package stdentries
 
 import (
 	"bytes"
+	"fmt"
 	"strings"
 )
 
@@ -298,4 +299,197 @@ func TitleShort(s string) (result string) {
 // @Ensures True
 func TitleUnbounded(s string) (result string) {
 	return strings.ToTitle(s) // want `precondition of ToTitle may not hold`
+}
+
+// BufferReadOps exercises NewBufferString, Cap, Available, Next, ReadString,
+// and ReadBytes on two fresh buffers in both orders.
+//
+// @Requires |s| <= 100 And |t| <= 100
+// @Ensures |line| <= |s|
+func BufferReadOps(s, t string, swap bool) (line []byte) {
+	var b1, b2 *bytes.Buffer
+	if swap {
+		b2 = bytes.NewBufferString(t)
+		b1 = bytes.NewBufferString(s)
+	} else {
+		b1 = bytes.NewBufferString(s)
+		b2 = bytes.NewBufferString(t)
+	}
+	_ = b1.Cap()
+	_ = b1.Available()
+	_ = b2.Next(1)
+	_, _ = b2.ReadString('\n')
+	line, _ = b1.ReadBytes('\n')
+	if len(line) > 0 {
+		line[0] = 'z'
+	}
+	return line
+}
+
+// BufferUnreadOps exercises ReadRune, UnreadRune, ReadByte, and UnreadByte.
+// ReadRune decreases |b| by at least 1 and UnreadRune increases it by at most 4.
+//
+// @Requires |s| <= 100
+// @Ensures n <= |s| + 3
+func BufferUnreadOps(s string) (n int) {
+	b := bytes.NewBufferString(s)
+	_, _, err := b.ReadRune()
+	if err == nil {
+		_ = b.UnreadRune()
+	}
+	_, err = b.ReadByte()
+	if err == nil {
+		_ = b.UnreadByte()
+	}
+	return b.Len()
+}
+
+// BufferNextNeg passes a possibly negative count to Buffer.Next.
+//
+// @Requires b != nil
+// @Modifies b
+// @Ensures True
+func BufferNextNeg(b *bytes.Buffer, n int) (out []byte) {
+	return b.Next(n) // want `precondition of Next may not hold: 0 <= n`
+}
+
+// BufferReadBytesUnbounded forgets the length bound of Buffer.ReadBytes.
+//
+// @Requires b != nil
+// @Modifies b
+// @Ensures True
+func BufferReadBytesUnbounded(b *bytes.Buffer) (line []byte) {
+	line, _ = b.ReadBytes('\n') // want `precondition of ReadBytes may not hold`
+	return line
+}
+
+// StringReaderOps exercises strings.NewReader and (*strings.Reader).* on two
+// fresh readers in both orders.
+//
+// @Requires |buf| >= 1
+// @Modifies buf
+// @Ensures 0 <= n And n <= |buf|
+func StringReaderOps(s, t string, buf []byte, swap bool) (n int) {
+	var r1, r2 *strings.Reader
+	if swap {
+		r2 = strings.NewReader(t)
+		r1 = strings.NewReader(s)
+	} else {
+		r1 = strings.NewReader(s)
+		r2 = strings.NewReader(t)
+	}
+	_ = r1.Len()
+	_ = r1.Size()
+	_, _, _ = r1.ReadRune()
+	_ = r1.UnreadRune()
+	_, _ = r2.ReadByte()
+	_ = r2.UnreadByte()
+	n, err := r1.Read(buf)
+	if err != nil {
+		_ = fmt.Errorf("read string: %w", err)
+	}
+	return n
+}
+
+// BytesReaderOps exercises (*bytes.Reader).*.
+//
+// @Requires br != nil And |buf| >= 1
+// @Modifies br, buf
+// @Ensures 0 <= n And n <= |buf|
+func BytesReaderOps(br *bytes.Reader, buf []byte) (n int) {
+	_ = br.Len()
+	_ = br.Size()
+	_, _, _ = br.ReadRune()
+	_ = br.UnreadRune()
+	_, _ = br.ReadByte()
+	_ = br.UnreadByte()
+	n, err := br.Read(buf)
+	if err != nil {
+		_ = fmt.Errorf("read bytes: %w", err)
+	}
+	return n
+}
+
+// ReaderNilRead calls ReadByte on a possibly nil *bytes.Reader.
+//
+// @Modifies r
+// @Ensures True
+func ReaderNilRead(r *bytes.Reader) (c byte) {
+	c, _ = r.ReadByte() // want `precondition of ReadByte may not hold: r != nil`
+	return c
+}
+
+// BytesSearchTrimOps exercises Compare, ContainsRune, IndexRune, ContainsAny,
+// IndexAny, Trim, TrimLeft, TrimRight, CutPrefix, and CutSuffix.
+//
+// @Ensures |out| <= |a|
+func BytesSearchTrimOps(a, b []byte) (out []byte) {
+	_ = bytes.Compare(a, b)
+	_ = bytes.ContainsRune(a, ':')
+	_ = bytes.IndexRune(a, ':')
+	_ = bytes.ContainsAny(a, ":/")
+	_ = bytes.IndexAny(a, ":/")
+	out = bytes.Trim(a, " ")
+	out = bytes.TrimLeft(out, " ")
+	out = bytes.TrimRight(out, " ")
+	out, _ = bytes.CutPrefix(out, b)
+	out, _ = bytes.CutSuffix(out, b)
+	return out
+}
+
+// BytesCopySplitOps exercises Fields, Split, SplitAfter, SplitN, SplitAfterN,
+// ToLower, ToUpper, ToTitle, and Clone.
+//
+// @Requires |a| <= 100 And |b| <= 100
+// @Ensures |cloned| = |a|
+func BytesCopySplitOps(a, b []byte, swap bool) (cloned []byte) {
+	_ = bytes.Fields(a)
+	_ = bytes.Split(a, b)
+	_ = bytes.SplitAfter(a, b)
+	_ = bytes.SplitN(a, b, 2)
+	_ = bytes.SplitAfterN(a, b, 2)
+	var low, up, title []byte
+	if swap {
+		up = bytes.ToUpper(b)
+		low = bytes.ToLower(a)
+		title = bytes.ToTitle(a)
+		cloned = bytes.Clone(a)
+	} else {
+		cloned = bytes.Clone(a)
+		low = bytes.ToLower(a)
+		up = bytes.ToUpper(b)
+		title = bytes.ToTitle(a)
+	}
+	if len(low) > 0 {
+		low[0] = 'a'
+	}
+	if len(up) > 0 {
+		up[0] = 'A'
+	}
+	if len(title) > 0 {
+		title[0] = 'T'
+	}
+	if len(cloned) > 0 {
+		cloned[0] = 'c'
+	}
+	return cloned
+}
+
+// BytesTrimQuietWrite writes to the slice returned by Trim without listing b in Modifies.
+//
+// @Ensures True
+func BytesTrimQuietWrite(b []byte) (out []byte) {
+	out = bytes.Trim(b, " ")
+	if len(out) > 0 {
+		out[0] = 'x' // want `out\[0\] is assigned, which BytesTrimQuietWrite may not modify`
+	}
+	return out
+}
+
+// BytesSplitNUnbounded passes an arbitrary positive n without bounding s.
+//
+// @Requires n > 0
+// @Ensures True
+func BytesSplitNUnbounded(s, sep []byte, n int) (parts [][]byte) {
+	return bytes.SplitN(s, sep, n) // want `precondition of SplitN may not hold`
 }

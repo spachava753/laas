@@ -85,6 +85,8 @@ var probedBy = map[string]string{
 	"os.IsPermission":                 "osPredicate, with a recordingError",
 	"os.IsTimeout":                    "osPredicate, with a recordingError whose Timeout it may call",
 	"(*sync/atomic.Value).Load":       "checkValueLoad, with a refusedProbe",
+	"(*time.Timer).Stop":              "checkTimerEntries; Timer.C is concrete <-chan Time with no interface methods",
+	"(*time.Timer).Reset":             "checkTimerEntries; Timer.C is concrete <-chan Time with no interface methods",
 }
 
 // TestRunsProbed fails when a shipped entry lists under runs or keeps a

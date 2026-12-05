@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/big"
 	"math/rand"
 	"sort"
 	"strconv"
@@ -518,4 +519,122 @@ func JoinTwo(e1, e2 error) (err error) {
 // @Ensures err = nil
 func JoinBadNil(e1, e2 error) (err error) {
 	return errors.Join(e1, e2) // want `postcondition may not hold: err = nil`
+}
+
+// TimeParseAndMethods exercises time.Parse, ParseInLocation, ParseDuration,
+// Sleep, Duration methods, and Time methods.
+//
+// @Requires loc != nil And |layout| <= 100 And |value| <= 100 And |durStr| <= 100
+// @Ensures 2 <= |formatted| And |formatted| <= 25
+func TimeParseAndMethods(layout, value, durStr string, loc *time.Location, d time.Duration) (formatted string) {
+	tm, err := time.Parse(layout, value)
+	if err != nil {
+		_ = fmt.Errorf("parse: %w", err)
+	}
+	tm2, err := time.ParseInLocation(layout, value, loc)
+	if err != nil {
+		_ = fmt.Errorf("parse loc: %w", err)
+	}
+	parsed, err := time.ParseDuration(durStr)
+	if err != nil {
+		_ = fmt.Errorf("parse dur: %w", err)
+	}
+	time.Sleep(0)
+	_ = d.Microseconds()
+	_ = d.Hours()
+	_ = d.Minutes()
+	abs := d.Abs()
+	// @Assert abs >= 0
+	_ = abs
+	_ = d.Round(time.Second)
+	_ = d.Truncate(time.Second)
+	formatted = parsed.String()
+	_ = tm.UTC()
+	_ = tm.Local()
+	gotLoc := tm.Location()
+	// @Assert gotLoc != nil
+	_ = gotLoc
+	_, _ = tm.Zone()
+	_ = tm.UnixNano()
+	_ = tm.UnixMicro()
+	_ = tm.Truncate(time.Second)
+	_ = tm.Round(time.Second)
+	_ = tm2.In(loc)
+	return formatted
+}
+
+// TimeInNilLoc passes a possibly nil location to Time.In.
+//
+// @Ensures True
+func TimeInNilLoc(tm time.Time, loc *time.Location) (out time.Time) {
+	return tm.In(loc) // want `precondition of In may not hold: loc != nil`
+}
+
+// TimeParseInNilLoc passes a possibly nil location to ParseInLocation.
+//
+// @Requires |layout| <= 100 And |value| <= 100
+// @Ensures True
+func TimeParseInNilLoc(layout, value string, loc *time.Location) (tm time.Time) {
+	tm, _ = time.ParseInLocation(layout, value, loc) // want `precondition of ParseInLocation may not hold: loc != nil`
+	return tm
+}
+
+// TimerTwoOrder creates two timers in both orders, resets and stops them.
+//
+// @Ensures True
+func TimerTwoOrder(d1, d2 time.Duration, swap bool) (stopped bool) {
+	var t1, t2 *time.Timer
+	if swap {
+		t2 = time.NewTimer(d2)
+		t1 = time.NewTimer(d1)
+	} else {
+		t1 = time.NewTimer(d1)
+		t2 = time.NewTimer(d2)
+	}
+	_ = t1.Reset(d2)
+	_ = t2.Reset(d1)
+	stopped = t1.Stop() || t2.Stop()
+	return stopped
+}
+
+// TimerUninitialized calls Stop on a zero-value Timer without ready(t).
+//
+// @Ensures True
+func TimerUninitialized() (stopped bool) {
+	var t time.Timer
+	return t.Stop() // want `precondition of Stop may not hold: ready\(t\)`
+}
+
+// BigIntOps creates two *big.Int values in both orders and calls all read-only methods.
+//
+// @Ensures sign = -1 Or sign = 0 Or sign = 1
+func BigIntOps(x, y int64, swap bool) (sign int) {
+	var a, b *big.Int
+	if swap {
+		b = big.NewInt(y)
+		a = big.NewInt(x)
+	} else {
+		a = big.NewInt(x)
+		b = big.NewInt(y)
+	}
+	_ = a.Int64()
+	_ = a.Uint64()
+	_ = a.IsInt64()
+	_ = a.IsUint64()
+	sign = a.Sign()
+	_ = a.BitLen()
+	cmp := a.Cmp(b)
+	// @Assert cmp = -1 Or cmp = 0 Or cmp = 1
+	_ = cmp
+	cmpAbs := b.CmpAbs(a)
+	// @Assert cmpAbs = -1 Or cmpAbs = 0 Or cmpAbs = 1
+	_ = cmpAbs
+	return sign
+}
+
+// BigIntNilSign calls Sign on a possibly nil *big.Int.
+//
+// @Ensures True
+func BigIntNilSign(x *big.Int) (sign int) {
+	return x.Sign() // want `precondition of Sign may not hold: x != nil`
 }

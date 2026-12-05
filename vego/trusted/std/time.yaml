@@ -1,6 +1,17 @@
 version: 1
 
-# Functions and methods of package time that take and return values.
+state:
+  time.Timer:
+    ready:
+      reason: >-
+        True when the Timer was created by time.NewTimer (not time.AfterFunc)
+        and has not been copied by value. A zero-value Timer panics in Stop
+        and Reset ("uninitialized Timer"), and Reset on a Timer created by
+        time.AfterFunc schedules its callback on another goroutine, so ready
+        excludes both.
+
+# Functions and methods of package time that take and return values, and
+# NewTimer / Stop / Reset under the ready state above.
 
 trusted:
   (time.Time).Date:
@@ -276,3 +287,218 @@ trusted:
     modifies: []
     ensures:
       - "result = d"
+
+  (time.Duration).Microseconds:
+    reason: >-
+      "Microseconds returns the duration as an integer microsecond count." It
+      computes int64(d) / 1e3 and reads only d.
+    modifies: []
+
+  (time.Duration).Hours:
+    reason: >-
+      "Hours returns the duration as a floating point number of hours."
+      Floats are opaque; reads only d.
+    modifies: []
+
+  (time.Duration).Minutes:
+    reason: >-
+      "Minutes returns the duration as a floating point number of minutes."
+      Floats are opaque; reads only d.
+    modifies: []
+
+  (time.Duration).Abs:
+    reason: >-
+      "Abs returns the absolute value of d. As a special case,
+      Duration(math.MinInt64) is converted to Duration(math.MaxInt64)." Read
+      from time/time.go in Go 1.26.6 and 1.27.3: never overflows and always
+      returns a non-negative duration.
+    modifies: []
+    ensures:
+      - "result >= 0"
+
+  (time.Duration).Round:
+    reason: >-
+      "Round returns the result of rounding d to the nearest multiple of m."
+      Read from time/time.go in Go 1.26.6 and 1.27.3: returns d unchanged if
+      m <= 0 and never panics.
+    modifies: []
+    ensures:
+      - "m <= 0 -> result = d"
+
+  (time.Duration).Truncate:
+    reason: >-
+      "Truncate returns the result of rounding d toward zero to a multiple of
+      m." Read from time/time.go in Go 1.26.6 and 1.27.3: returns d unchanged
+      if m <= 0 and never panics.
+    modifies: []
+    ensures:
+      - "m <= 0 -> result = d"
+
+  (time.Duration).String:
+    reason: >-
+      "String returns a string representing the duration in the form
+      \"72h3m0.5s\"." Read from time/time.go in Go 1.26.6 and 1.27.3: formats
+      into a stack [32]byte and returns string(arr[n:]) (Class W); shortest
+      is "0s" (2 bytes) and longest is "-2562047h47m16.854775808s" (25
+      bytes).
+    modifies: []
+    ensures:
+      - "2 <= |result| And |result| <= 25"
+
+  (time.Time).UTC:
+    reason: '"UTC returns t with the location set to UTC." Reads only t.'
+    modifies: []
+
+  (time.Time).Local:
+    reason: >-
+      "Local returns t with the location set to local time." Reads only t.
+    modifies: []
+
+  (time.Time).Location:
+    reason: >-
+      "Location returns the time zone information associated with t." Read
+      from time/time.go in Go 1.26.6 and 1.27.3: returns UTC when t.loc is
+      nil, so the result is never nil.
+    modifies: []
+    ensures:
+      - "result != nil"
+
+  (time.Time).Zone:
+    reason: >-
+      "Zone computes the time zone in effect at time t, returning the
+      abbreviated name of the zone and its offset in seconds east of UTC."
+      Reads t and its Location (lazy init of Local as for Date).
+    modifies: []
+
+  (time.Time).UnixNano:
+    reason: >-
+      "UnixNano returns t as a Unix time, the number of nanoseconds elapsed
+      since January 1, 1970 UTC." Undefined values are int64 values, not
+      panics.
+    modifies: []
+
+  (time.Time).UnixMicro:
+    reason: >-
+      "UnixMicro returns t as a Unix time, the number of microseconds elapsed
+      since January 1, 1970 UTC." Undefined values are int64 values, not
+      panics.
+    modifies: []
+
+  (time.Time).Truncate:
+    reason: >-
+      "Truncate returns the result of rounding t down to a multiple of d."
+      Returns t stripped of monotonic clock when d <= 0; never panics.
+    modifies: []
+
+  (time.Time).Round:
+    reason: >-
+      "Round returns the result of rounding t to the nearest multiple of d."
+      Returns t stripped of monotonic clock when d <= 0; never panics.
+    modifies: []
+
+  (time.Time).In:
+    reason: >-
+      "In returns a copy of t representing the same time instant, but with
+      the copy's location information set to loc for display purposes. In
+      panics if loc is nil."
+    requires:
+      - "loc != nil"
+    modifies: []
+
+  time.Parse:
+    reason: >-
+      "Parse parses a formatted string and returns the time value it
+      represents." Read from time/format.go in Go 1.26.6 and 1.27.3: every
+      error returned is a *time.ParseError (whose Error method reads only
+      its string fields and calls quote, so vouches holds); newParseError
+      clones value and Error() quotes layout and value (up to 4x + doubled
+      append + page rounding), bounded by 8 * (|layout| + |value|) + 65600
+      within MaxAlloc and MaxInt.
+    requires:
+      - "8 * (|layout| + |value|) + 65600 <= MaxAlloc"
+      - "8 * (|layout| + |value|) + 65600 <= MaxInt"
+    vouches: [result2]
+    modifies: []
+
+  time.ParseInLocation:
+    reason: >-
+      "ParseInLocation is like Parse but differs in two important ways."
+      Read from time/format.go in Go 1.26.6 and 1.27.3: panics if loc is nil
+      (e.g. in parseRFC3339 or setLoc); errors and allocation bounds are as
+      in time.Parse.
+    requires:
+      - "loc != nil"
+      - "8 * (|layout| + |value|) + 65600 <= MaxAlloc"
+      - "8 * (|layout| + |value|) + 65600 <= MaxInt"
+    vouches: [result2]
+    modifies: []
+
+  time.ParseDuration:
+    reason: >-
+      "ParseDuration parses a duration string." Read from time/format.go in
+      Go 1.26.6 and 1.27.3: every error returned is a *time.parseDurationError
+      (whose Error method formats message and quote(value), so vouches
+      holds); for unknown units message also embeds quote(u), so Error()
+      quotes both u and value (at most 4x each, ~8 * |s| + 33), bounded by
+      8 * |s| + 65600 within MaxAlloc and MaxInt.
+    requires:
+      - "8 * |s| + 65600 <= MaxAlloc"
+      - "8 * |s| + 65600 <= MaxInt"
+    vouches: [result2]
+    modifies: []
+
+  time.Sleep:
+    reason: >-
+      "Sleep pauses the current goroutine for at least the duration d. A
+      negative or zero duration causes Sleep to return immediately." Reads
+      only d and writes nothing a caller can see.
+    modifies: []
+
+  time.NewTimer:
+    reason: >-
+      "NewTimer creates a new Timer that will send the current time on its
+      channel after at least duration d." Read from time/sleep.go in Go
+      1.26.6 and 1.27.3: allocates a new initialized chan-based Timer (not
+      AfterFunc), so result != nil, fresh(result), and ready(result).
+    modifies: []
+    ensures:
+      - "result != nil"
+      - "fresh(result)"
+      - "ready(result)"
+
+  (*time.Timer).Stop:
+    reason: >-
+      "Stop prevents the Timer from firing." Read from time/sleep.go in Go
+      1.26.6 and 1.27.3: panics if t == nil or uninitialized (!t.initTimer);
+      when ready(t) holds (created by NewTimer, not AfterFunc), Stop cancels
+      the runtime timer without running any callback and keeps ready(t').
+      Timer.C is a concrete <-chan Time (counted by holdsCode), so t is
+      listed under runs and asserts: {t: []}.
+    requires:
+      - "t != nil"
+      - "ready(t)"
+    runs: [t]
+    asserts:
+      t: []
+    modifies: [t]
+    ensures:
+      - "ready(t')"
+
+  (*time.Timer).Reset:
+    reason: >-
+      "Reset changes the timer to expire after duration d." Read from
+      time/sleep.go in Go 1.26.6 and 1.27.3: panics if t == nil or
+      uninitialized (!t.initTimer); when ready(t) holds (created by
+      NewTimer, not AfterFunc), Reset reschedules only the channel send and
+      starts no user callback goroutine, keeping ready(t'). Timer.C is a
+      concrete <-chan Time (counted by holdsCode), so t is listed under runs
+      and asserts: {t: []}.
+    requires:
+      - "t != nil"
+      - "ready(t)"
+    runs: [t]
+    asserts:
+      t: []
+    modifies: [t]
+    ensures:
+      - "ready(t')"

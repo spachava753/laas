@@ -381,10 +381,16 @@ var harnesses = map[string]func(rng *rand.Rand) sample{
 		}
 		dst := make([]byte, dlen)
 		before := snapshot(enc, dst, src)
-		if enc == nil || len(dst) < need {
-			return sample{before: before, after: []any{enc, dst, src}}
+		var n int
+		var err error
+		var panicked any
+		func() {
+			defer func() { panicked = recover() }()
+			n, err = enc.Decode(dst, src)
+		}()
+		if panicked != nil {
+			return sample{before: before, after: []any{enc, dst, src}, panicked: panicked}
 		}
-		n, err := enc.Decode(dst, src)
 		return sample{before: before, after: []any{enc, dst, src}, results: []any{n, err}}
 	},
 	"(*encoding/base64.Encoding).DecodeString": func(rng *rand.Rand) sample {
@@ -1255,6 +1261,258 @@ var harnesses = map[string]func(rng *rand.Rand) sample{
 		s := utf8Text(rng)
 		return sample{before: []any{s}, results: []any{strings.ToTitle(s)}}
 	},
+	"strings.NewReader": func(rng *rand.Rand) sample {
+		s := utf8Text(rng)
+		return sample{before: []any{s}, results: []any{strings.NewReader(s)}}
+	},
+	"(*strings.Reader).Read": func(rng *rand.Rand) sample {
+		r := randomStringsReader(rng)
+		b := make([]byte, rng.Intn(8))
+		before := snapshot(r, b)
+		var n int
+		var err error
+		var panicked any
+		func() {
+			defer func() { panicked = recover() }()
+			n, err = r.Read(b)
+		}()
+		if panicked != nil {
+			return sample{before: before, after: []any{r, b}, panicked: panicked}
+		}
+		return sample{before: before, after: []any{r, b}, results: []any{n, err}}
+	},
+	"(*strings.Reader).Len":        stringsReaderHarness(func(r *strings.Reader) []any { return []any{r.Len()} }),
+	"(*strings.Reader).Size":       stringsReaderHarness(func(r *strings.Reader) []any { return []any{r.Size()} }),
+	"(*strings.Reader).ReadByte":   stringsReaderHarness(func(r *strings.Reader) []any { c, err := r.ReadByte(); return []any{c, err} }),
+	"(*strings.Reader).ReadRune":   stringsReaderHarness(func(r *strings.Reader) []any { ch, sz, err := r.ReadRune(); return []any{ch, sz, err} }),
+	"(*strings.Reader).UnreadByte": stringsReaderHarness(func(r *strings.Reader) []any { return []any{r.UnreadByte()} }),
+	"(*strings.Reader).UnreadRune": stringsReaderHarness(func(r *strings.Reader) []any { return []any{r.UnreadRune()} }),
+	"(*bytes.Reader).Read": func(rng *rand.Rand) sample {
+		r := randomBytesReader(rng)
+		b := make([]byte, rng.Intn(8))
+		before := snapshot(r, b)
+		var n int
+		var err error
+		var panicked any
+		func() {
+			defer func() { panicked = recover() }()
+			n, err = r.Read(b)
+		}()
+		if panicked != nil {
+			return sample{before: before, after: []any{r, b}, panicked: panicked}
+		}
+		return sample{before: before, after: []any{r, b}, results: []any{n, err}}
+	},
+	"(*bytes.Reader).Len":        bytesReaderHarness(func(r *bytes.Reader) []any { return []any{r.Len()} }),
+	"(*bytes.Reader).Size":       bytesReaderHarness(func(r *bytes.Reader) []any { return []any{r.Size()} }),
+	"(*bytes.Reader).ReadByte":   bytesReaderHarness(func(r *bytes.Reader) []any { c, err := r.ReadByte(); return []any{c, err} }),
+	"(*bytes.Reader).ReadRune":   bytesReaderHarness(func(r *bytes.Reader) []any { ch, sz, err := r.ReadRune(); return []any{ch, sz, err} }),
+	"(*bytes.Reader).UnreadByte": bytesReaderHarness(func(r *bytes.Reader) []any { return []any{r.UnreadByte()} }),
+	"(*bytes.Reader).UnreadRune": bytesReaderHarness(func(r *bytes.Reader) []any { return []any{r.UnreadRune()} }),
+	"bytes.Compare": bytesPairHarness(func(a, b []byte) []any { return []any{bytes.Compare(a, b)} }),
+	"bytes.ContainsRune": func(rng *rand.Rand) sample {
+		s := []string{utf8Text(rng), "a", ":", "é"}[rng.Intn(4)]
+		b := []byte(s)
+		r := randomCodePoint(rng)
+		if rng.Intn(2) == 0 && len(s) > 0 {
+			runes := []rune(s)
+			r = runes[rng.Intn(len(runes))]
+		}
+		before := snapshot(b, r)
+		return sample{before: before, after: []any{b, r}, results: []any{bytes.ContainsRune(b, r)}}
+	},
+	"bytes.IndexRune": func(rng *rand.Rand) sample {
+		s := []string{utf8Text(rng), "a", ":", "é"}[rng.Intn(4)]
+		b := []byte(s)
+		r := randomCodePoint(rng)
+		if rng.Intn(2) == 0 && len(s) > 0 {
+			runes := []rune(s)
+			r = runes[rng.Intn(len(runes))]
+		}
+		before := snapshot(b, r)
+		return sample{before: before, after: []any{b, r}, results: []any{bytes.IndexRune(b, r)}}
+	},
+	"bytes.ContainsAny": func(rng *rand.Rand) sample {
+		s, chars := randomPair(rng)
+		b := []byte(s)
+		before := snapshot(b, chars)
+		return sample{before: before, after: []any{b, chars}, results: []any{bytes.ContainsAny(b, chars)}}
+	},
+	"bytes.IndexAny": func(rng *rand.Rand) sample {
+		s, chars := randomPair(rng)
+		b := []byte(s)
+		before := snapshot(b, chars)
+		return sample{before: before, after: []any{b, chars}, results: []any{bytes.IndexAny(b, chars)}}
+	},
+	"bytes.Trim": func(rng *rand.Rand) sample {
+		s, cutset := randomPair(rng)
+		b := []byte(s)
+		before := snapshot(b, cutset)
+		return sample{before: before, after: []any{b, cutset}, results: []any{bytes.Trim(b, cutset)}}
+	},
+	"bytes.TrimLeft": func(rng *rand.Rand) sample {
+		s, cutset := randomPair(rng)
+		b := []byte(s)
+		before := snapshot(b, cutset)
+		return sample{before: before, after: []any{b, cutset}, results: []any{bytes.TrimLeft(b, cutset)}}
+	},
+	"bytes.TrimRight": func(rng *rand.Rand) sample {
+		s, cutset := randomPair(rng)
+		b := []byte(s)
+		before := snapshot(b, cutset)
+		return sample{before: before, after: []any{b, cutset}, results: []any{bytes.TrimRight(b, cutset)}}
+	},
+	"bytes.CutPrefix": bytesPairHarness(func(s, prefix []byte) []any {
+		after, found := bytes.CutPrefix(s, prefix)
+		return []any{after, found}
+	}),
+	"bytes.CutSuffix": bytesPairHarness(func(s, suffix []byte) []any {
+		b, found := bytes.CutSuffix(s, suffix)
+		return []any{b, found}
+	}),
+	"bytes.ToLower": func(rng *rand.Rand) sample {
+		s := []byte(utf8Text(rng))
+		before := snapshot(s)
+		return sample{before: before, after: []any{s}, results: []any{bytes.ToLower(s)}}
+	},
+	"bytes.ToUpper": func(rng *rand.Rand) sample {
+		s := []byte(utf8Text(rng))
+		before := snapshot(s)
+		return sample{before: before, after: []any{s}, results: []any{bytes.ToUpper(s)}}
+	},
+	"bytes.ToTitle": func(rng *rand.Rand) sample {
+		s := []byte(utf8Text(rng))
+		before := snapshot(s)
+		return sample{before: before, after: []any{s}, results: []any{bytes.ToTitle(s)}}
+	},
+	"bytes.Fields": func(rng *rand.Rand) sample {
+		s := []byte(utf8Text(rng))
+		before := snapshot(s)
+		return sample{before: before, after: []any{s}, results: []any{bytes.Fields(s)}}
+	},
+	"bytes.Split":      bytesPairHarness(func(s, sep []byte) []any { return []any{bytes.Split(s, sep)} }),
+	"bytes.SplitAfter": bytesPairHarness(func(s, sep []byte) []any { return []any{bytes.SplitAfter(s, sep)} }),
+	"bytes.SplitN": func(rng *rand.Rand) sample {
+		st, sept := randomPair(rng)
+		s, sep := []byte(st), []byte(sept)
+		n := []int{-2, -1, 0, 1, 2, 3, 10}[rng.Intn(7)]
+		before := snapshot(s, sep, n)
+		return sample{before: before, after: []any{s, sep, n}, results: []any{bytes.SplitN(s, sep, n)}}
+	},
+	"bytes.SplitAfterN": func(rng *rand.Rand) sample {
+		st, sept := randomPair(rng)
+		s, sep := []byte(st), []byte(sept)
+		n := []int{-2, -1, 0, 1, 2, 3, 10}[rng.Intn(7)]
+		before := snapshot(s, sep, n)
+		return sample{before: before, after: []any{s, sep, n}, results: []any{bytes.SplitAfterN(s, sep, n)}}
+	},
+	"bytes.Clone": func(rng *rand.Rand) sample {
+		var b []byte
+		if rng.Intn(4) != 0 {
+			b = []byte(randomText(rng))
+		}
+		before := snapshot(b)
+		return sample{before: before, after: []any{b}, results: []any{bytes.Clone(b)}}
+	},
+	"(time.Duration).Microseconds": durationHarness(time.Duration.Microseconds),
+	"(time.Duration).Hours":        durationHarness(time.Duration.Hours),
+	"(time.Duration).Minutes":      durationHarness(time.Duration.Minutes),
+	"(time.Duration).Abs":          durationHarness(time.Duration.Abs),
+	"(time.Duration).String":       durationHarness(time.Duration.String),
+	"(time.Duration).Round": func(rng *rand.Rand) sample {
+		d, m := randomDuration(rng), randomDuration(rng)
+		return sample{before: []any{d, m}, results: []any{d.Round(m)}}
+	},
+	"(time.Duration).Truncate": func(rng *rand.Rand) sample {
+		d, m := randomDuration(rng), randomDuration(rng)
+		return sample{before: []any{d, m}, results: []any{d.Truncate(m)}}
+	},
+	"(time.Time).UTC":      timeHarness(time.Time.UTC),
+	"(time.Time).Local":    timeHarness(time.Time.Local),
+	"(time.Time).Location": timeHarness(time.Time.Location),
+	"(time.Time).Zone": func(rng *rand.Rand) sample {
+		tm := randomTime(rng)
+		before := snapshot(tm)
+		name, off := tm.Zone()
+		return sample{before: before, after: []any{tm}, results: []any{name, off}}
+	},
+	"(time.Time).UnixNano":  timeHarness(time.Time.UnixNano),
+	"(time.Time).UnixMicro": timeHarness(time.Time.UnixMicro),
+	"(time.Time).Truncate": func(rng *rand.Rand) sample {
+		tm, d := randomTime(rng), randomDuration(rng)
+		before := snapshot(tm, d)
+		return sample{before: before, after: []any{tm, d}, results: []any{tm.Truncate(d)}}
+	},
+	"(time.Time).Round": func(rng *rand.Rand) sample {
+		tm, d := randomTime(rng), randomDuration(rng)
+		before := snapshot(tm, d)
+		return sample{before: before, after: []any{tm, d}, results: []any{tm.Round(d)}}
+	},
+	"(time.Time).In": func(rng *rand.Rand) sample {
+		tm, loc := randomTime(rng), randomLocation(rng)
+		if rng.Intn(5) == 0 {
+			loc = nil
+		}
+		before := snapshot(tm, loc)
+		var out time.Time
+		var panicked any
+		func() {
+			defer func() { panicked = recover() }()
+			out = tm.In(loc)
+		}()
+		if panicked != nil {
+			return sample{before: before, after: []any{tm, loc}, panicked: panicked}
+		}
+		return sample{before: before, after: []any{tm, loc}, results: []any{out}}
+	},
+	"time.Parse": func(rng *rand.Rand) sample {
+		layout := []string{time.RFC3339, time.RFC3339Nano, "2006-01-02", "15:04:05", "", randomText(rng)}[rng.Intn(6)]
+		value := []string{"2026-12-05T15:04:05Z", "2026-12-05", "15:04:05", "bad", "", utf8Text(rng)}[rng.Intn(6)]
+		tm, err := time.Parse(layout, value)
+		return sample{before: []any{layout, value}, results: []any{tm, err}}
+	},
+	"time.ParseInLocation": func(rng *rand.Rand) sample {
+		layout := []string{time.RFC3339, "2006-01-02", "15:04:05", "", randomText(rng)}[rng.Intn(5)]
+		value := []string{"2026-12-05T15:04:05Z", "2026-12-05", "15:04:05", "bad", "", utf8Text(rng)}[rng.Intn(6)]
+		loc := randomLocation(rng)
+		if rng.Intn(5) == 0 {
+			loc = nil
+		}
+		before := snapshot(layout, value, loc)
+		var tm time.Time
+		var err error
+		var panicked any
+		func() {
+			defer func() { panicked = recover() }()
+			tm, err = time.ParseInLocation(layout, value, loc)
+		}()
+		if panicked != nil {
+			return sample{before: before, after: []any{layout, value, loc}, panicked: panicked}
+		}
+		return sample{before: before, after: []any{layout, value, loc}, results: []any{tm, err}}
+	},
+	"time.ParseDuration": func(rng *rand.Rand) sample {
+		s := []string{"0", "1s", "-500ms", "2h45m", "1.5us", "1µs", "9999999999999999h", "", "bad", utf8Text(rng)}[rng.Intn(10)]
+		d, err := time.ParseDuration(s)
+		return sample{before: []any{s}, results: []any{d, err}}
+	},
+	"time.Sleep": func(rng *rand.Rand) sample {
+		d := []time.Duration{-time.Second, -1, 0, time.Nanosecond}[rng.Intn(4)]
+		time.Sleep(d)
+		return sample{before: []any{d}}
+	},
+	"math/big.NewInt": func(rng *rand.Rand) sample {
+		x := randomInt64(rng)
+		return sample{before: []any{x}, results: []any{big.NewInt(x)}}
+	},
+	"(*math/big.Int).Int64":    bigIntUnaryHarness(func(x *big.Int) any { return x.Int64() }),
+	"(*math/big.Int).Uint64":   bigIntUnaryHarness(func(x *big.Int) any { return x.Uint64() }),
+	"(*math/big.Int).IsInt64":  bigIntUnaryHarness(func(x *big.Int) any { return x.IsInt64() }),
+	"(*math/big.Int).IsUint64": bigIntUnaryHarness(func(x *big.Int) any { return x.IsUint64() }),
+	"(*math/big.Int).Sign":     bigIntUnaryHarness(func(x *big.Int) any { return x.Sign() }),
+	"(*math/big.Int).BitLen":   bigIntUnaryHarness(func(x *big.Int) any { return x.BitLen() }),
+	"(*math/big.Int).Cmp":      bigIntBinaryHarness(func(x, y *big.Int) any { return x.Cmp(y) }),
+	"(*math/big.Int).CmpAbs":   bigIntBinaryHarness(func(x, y *big.Int) any { return x.CmpAbs(y) }),
 	"regexp.Compile": func(rng *rand.Rand) sample {
 		// A pattern that compiles, one that does not parse, one with a
 		// repeat past the limit, and one nested too deep.
@@ -2246,6 +2504,9 @@ var reviewedErrorTypes = map[string]bool{
 	"context.deadlineExceededError": true,
 	// base64.CorruptInputError is an int64 whose Error formats its integer.
 	"base64.CorruptInputError": true,
+	// time.ParseError and time.parseDurationError format only their string fields via quote.
+	"*time.ParseError":         true,
+	"*time.parseDurationError": true,
 }
 
 // grounder converts Go values to the terms that denote them. Each error that
@@ -2469,6 +2730,9 @@ func shippedVerifier(t *testing.T) (*pkgVerifier, types.Importer) {
 
 func TestShippedContracts(t *testing.T) {
 	parallel(t)
+	// Warm time.Local once so isolated -run invocations do not observe its
+	// lazy sync.Once initialization changing snapshot(t)'s fingerprint.
+	_, _ = time.Now().Zone()
 	// No other parallel test reads scratch, which only harnesses of shipped
 	// entries do; one that did would have to run alone.
 	scratch = t.TempDir()
@@ -2560,6 +2824,14 @@ func checkShipped(t *testing.T, files bool, run func(key string) bool) {
 				}
 				if key == "unicode.Is" || key == "unicode.In" {
 					checkUnicodeRangeEntry(t, pv, key, contractOfKey(t, pv, pkg, key))
+					return
+				}
+				if key == "bytes.NewBufferString" {
+					checkNewBufferString(t, pv, contractOfKey(t, pv, pkg, key))
+					return
+				}
+				if key == "time.NewTimer" || key == "(*time.Timer).Stop" || key == "(*time.Timer).Reset" {
+					checkTimerEntries(t, pv, pkg, key)
 					return
 				}
 				if key == "(*sync/atomic.Value).Load" {
@@ -3488,36 +3760,63 @@ func TestEncodeRunePanics(t *testing.T) {
 	}
 }
 
-// TestSplitNEdge386 evaluates the requires of strings.SplitN and
-// strings.SplitAfterN with 32-bit sizes at |s| = MaxInt32, where genSplit's
-// len(s)+1 wraps to MinInt and panics in make when n > 0.
+// TestSplitNEdge386 evaluates the requires of strings.SplitN, strings.SplitAfterN,
+// bytes.SplitN, and bytes.SplitAfterN with 32-bit sizes at |s| = MaxInt32, where
+// genSplit's len(s)+1 wraps to MinInt and panics in make when n > 0.
 func TestSplitNEdge386(t *testing.T) {
 	parallel(t)
 	pv, imports := shippedVerifier(t)
 	narrow := narrowVerifier(pv)
-	pkg, err := imports.Import("strings")
+	for _, tc := range []struct {
+		pkg  string
+		keys []string
+	}{
+		{"strings", []string{"strings.SplitN", "strings.SplitAfterN"}},
+		{"bytes", []string{"bytes.SplitN", "bytes.SplitAfterN"}},
+	} {
+		pkg, err := imports.Import(tc.pkg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, key := range tc.keys {
+			fn := contractOfKey(t, narrow, pkg, key)
+			holds := func(length, n int) bool {
+				check := &sequenceCheck{t: t, pv: narrow, fn: fn, given: map[*types.Var]*logic.Term{
+					fn.params[0]: lengthTerm(length),
+					fn.params[1]: logic.Bytes(","),
+					fn.params[2]: logic.IntLit(int64(n)),
+				}}
+				return check.holds(fn.requires)
+			}
+			if !holds(math.MaxInt32-1, 2) {
+				t.Errorf("%s on 386 should hold at |s| = MaxInt32-1, n = 2", key)
+			}
+			if holds(math.MaxInt32, 2) {
+				t.Errorf("%s on 386 must reject |s| = MaxInt32, n = 2 (len(s)+1 wraps)", key)
+			}
+			if !holds(math.MaxInt32, 0) {
+				t.Errorf("%s on 386 should hold at |s| = MaxInt32, n = 0", key)
+			}
+		}
+	}
+	// bytes.Clone calls append([]byte{}, b...), whose growslice roundupsize
+	// wraps int(capmem) to negative on 386 at |b| = MaxInt32.
+	bytesPkg, err := imports.Import("bytes")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{"strings.SplitN", "strings.SplitAfterN"} {
-		fn := contractOfKey(t, narrow, pkg, key)
-		holds := func(length, n int) bool {
-			check := &sequenceCheck{t: t, pv: narrow, fn: fn, given: map[*types.Var]*logic.Term{
-				fn.params[0]: lengthTerm(length),
-				fn.params[1]: logic.Bytes(","),
-				fn.params[2]: logic.IntLit(int64(n)),
-			}}
-			return check.holds(fn.requires)
-		}
-		if !holds(math.MaxInt32-1, 2) {
-			t.Errorf("%s on 386 should hold at |s| = MaxInt32-1, n = 2", key)
-		}
-		if holds(math.MaxInt32, 2) {
-			t.Errorf("%s on 386 must reject |s| = MaxInt32, n = 2 (len(s)+1 wraps)", key)
-		}
-		if !holds(math.MaxInt32, 0) {
-			t.Errorf("%s on 386 should hold at |s| = MaxInt32, n = 0", key)
-		}
+	cloneFn := contractOfKey(t, narrow, bytesPkg, "bytes.Clone")
+	cloneHolds := func(length int) bool {
+		check := &sequenceCheck{t: t, pv: narrow, fn: cloneFn, given: map[*types.Var]*logic.Term{
+			cloneFn.params[0]: lengthTerm(length),
+		}}
+		return check.holds(cloneFn.requires)
+	}
+	if !cloneHolds(math.MaxInt32 - 65536) {
+		t.Errorf("bytes.Clone on 386 should hold at |b| = MaxInt32 - 65536")
+	}
+	if cloneHolds(math.MaxInt32) {
+		t.Errorf("bytes.Clone on 386 must reject |b| = MaxInt32 (growslice roundupsize wraps cap)")
 	}
 }
 
@@ -3577,6 +3876,7 @@ func binaryAppendHarness(order any, val func(*rand.Rand) any, call func([]byte, 
 func randomBase64Encoding(rng *rand.Rand) *base64.Encoding {
 	encs := []*base64.Encoding{
 		nil,
+		{},
 		base64.StdEncoding,
 		base64.URLEncoding,
 		base64.RawStdEncoding,
@@ -3619,4 +3919,247 @@ func joinErrorHarness(rng *rand.Rand) sample {
 		k2.check()
 	}
 	return sample{before: before, after: []any{errs}, results: []any{joined}}
+}
+
+func randomStringsReader(rng *rand.Rand) *strings.Reader {
+	switch rng.Intn(6) {
+	case 0:
+		return nil
+	case 1:
+		return strings.NewReader("")
+	case 2:
+		return strings.NewReader(utf8Text(rng))
+	case 3:
+		r := strings.NewReader(utf8Text(rng))
+		_, _ = r.ReadByte()
+		return r
+	case 4:
+		r := strings.NewReader(utf8Text(rng))
+		_, _, _ = r.ReadRune()
+		return r
+	default:
+		r := strings.NewReader(utf8Text(rng))
+		_, _ = r.Read(make([]byte, 32))
+		return r
+	}
+}
+
+func stringsReaderHarness(call func(*strings.Reader) []any) func(*rand.Rand) sample {
+	return func(rng *rand.Rand) sample {
+		r := randomStringsReader(rng)
+		before := snapshot(r)
+		var res []any
+		var panicked any
+		func() {
+			defer func() { panicked = recover() }()
+			res = call(r)
+		}()
+		if panicked != nil {
+			return sample{before: before, after: []any{r}, panicked: panicked}
+		}
+		return sample{before: before, after: []any{r}, results: res}
+	}
+}
+
+func randomBytesReader(rng *rand.Rand) *bytes.Reader {
+	switch rng.Intn(6) {
+	case 0:
+		return nil
+	case 1:
+		return bytes.NewReader(nil)
+	case 2:
+		return bytes.NewReader([]byte(utf8Text(rng)))
+	case 3:
+		r := bytes.NewReader([]byte(utf8Text(rng)))
+		_, _ = r.ReadByte()
+		return r
+	case 4:
+		r := bytes.NewReader([]byte(utf8Text(rng)))
+		_, _, _ = r.ReadRune()
+		return r
+	default:
+		r := bytes.NewReader([]byte(utf8Text(rng)))
+		_, _ = r.Read(make([]byte, 32))
+		return r
+	}
+}
+
+func bytesReaderHarness(call func(*bytes.Reader) []any) func(*rand.Rand) sample {
+	return func(rng *rand.Rand) sample {
+		r := randomBytesReader(rng)
+		before := snapshot(r)
+		var res []any
+		var panicked any
+		func() {
+			defer func() { panicked = recover() }()
+			res = call(r)
+		}()
+		if panicked != nil {
+			return sample{before: before, after: []any{r}, panicked: panicked}
+		}
+		return sample{before: before, after: []any{r}, results: res}
+	}
+}
+
+func randomBigInt(rng *rand.Rand) *big.Int {
+	switch rng.Intn(10) {
+	case 0:
+		return nil
+	case 1:
+		return new(big.Int)
+	case 2:
+		return big.NewInt(1)
+	case 3:
+		return big.NewInt(-1)
+	case 4:
+		return big.NewInt(math.MaxInt64)
+	case 5:
+		return big.NewInt(math.MinInt64)
+	case 6:
+		return new(big.Int).SetUint64(math.MaxUint64)
+	case 7:
+		return new(big.Int).Lsh(big.NewInt(1), 100)
+	case 8:
+		return new(big.Int).Neg(new(big.Int).Lsh(big.NewInt(1), 100))
+	default:
+		return big.NewInt(randomInt64(rng))
+	}
+}
+
+func bigIntUnaryHarness(call func(*big.Int) any) func(*rand.Rand) sample {
+	return func(rng *rand.Rand) sample {
+		x := randomBigInt(rng)
+		before := snapshot(x)
+		var res any
+		var panicked any
+		func() {
+			defer func() { panicked = recover() }()
+			res = call(x)
+		}()
+		if panicked != nil {
+			return sample{before: before, after: []any{x}, panicked: panicked}
+		}
+		return sample{before: before, after: []any{x}, results: []any{res}}
+	}
+}
+
+func bigIntBinaryHarness(call func(*big.Int, *big.Int) any) func(*rand.Rand) sample {
+	return func(rng *rand.Rand) sample {
+		x, y := randomBigInt(rng), randomBigInt(rng)
+		if rng.Intn(4) == 0 {
+			y = x
+		}
+		before := snapshot(x, y)
+		var res any
+		var panicked any
+		func() {
+			defer func() { panicked = recover() }()
+			res = call(x, y)
+		}()
+		if panicked != nil {
+			return sample{before: before, after: []any{x, y}, panicked: panicked}
+		}
+		return sample{before: before, after: []any{x, y}, results: []any{res}}
+	}
+}
+
+// checkTimerEntries runs the shipped entries of time.NewTimer, (*time.Timer).Stop,
+// and (*time.Timer).Reset, verifying the ready ghost state, fresh allocation,
+// and that nil or uninitialized (&time.Timer{}) receivers panic when called.
+func checkTimerEntries(t *testing.T, pv *pkgVerifier, pkg *types.Package, key string) {
+	fn := contractOfKey(t, pv, pkg, key)
+	var timers []*time.Timer
+	defer func() {
+		for _, tm := range timers {
+			tm.Stop()
+		}
+	}()
+	newSampleTimer := func(rng *rand.Rand) (*time.Timer, bool) {
+		switch rng.Intn(6) {
+		case 0:
+			return nil, false
+		case 1:
+			// Also sample nil with ready=true so dropping t != nil alone is caught.
+			return nil, true
+		case 2:
+			return &time.Timer{}, false
+		case 3:
+			tm := time.NewTimer(time.Hour)
+			timers = append(timers, tm)
+			return tm, true
+		case 4:
+			tm := time.NewTimer(0)
+			timers = append(timers, tm)
+			return tm, true
+		default:
+			tm := time.NewTimer(time.Hour)
+			tm.Stop()
+			timers = append(timers, tm)
+			return tm, true
+		}
+	}
+	var harness func(*rand.Rand) sample
+	switch key {
+	case "time.NewTimer":
+		harness = func(rng *rand.Rand) sample {
+			d := []time.Duration{-time.Second, 0, time.Nanosecond, time.Hour, time.Duration(math.MaxInt64)}[rng.Intn(5)]
+			tm := time.NewTimer(d)
+			timers = append(timers, tm)
+			return sample{
+				before:  []any{d},
+				results: []any{tm},
+				ghost: func(name, state string, primed bool) (bool, bool) {
+					return true, name == "result" && state == "ready"
+				},
+			}
+		}
+	case "(*time.Timer).Stop":
+		harness = func(rng *rand.Rand) sample {
+			tm, ready := newSampleTimer(rng)
+			before := snapshot(tm)
+			var res bool
+			var panicked any
+			func() {
+				defer func() { panicked = recover() }()
+				res = tm.Stop()
+			}()
+			ghost := func(name, state string, primed bool) (bool, bool) {
+				if name != "t" || state != "ready" {
+					return false, false
+				}
+				return ready, true
+			}
+			if panicked != nil {
+				return sample{before: before, after: []any{tm}, panicked: panicked, ghost: ghost}
+			}
+			return sample{before: before, after: []any{tm}, results: []any{res}, ghost: ghost}
+		}
+	case "(*time.Timer).Reset":
+		harness = func(rng *rand.Rand) sample {
+			tm, ready := newSampleTimer(rng)
+			d := []time.Duration{-time.Second, 0, time.Nanosecond, time.Hour}[rng.Intn(4)]
+			before := snapshot(tm, d)
+			var res bool
+			var panicked any
+			func() {
+				defer func() { panicked = recover() }()
+				res = tm.Reset(d)
+			}()
+			ghost := func(name, state string, primed bool) (bool, bool) {
+				if name != "t" || state != "ready" {
+					return false, false
+				}
+				return ready, true
+			}
+			if panicked != nil {
+				return sample{before: before, after: []any{tm, d}, panicked: panicked, ghost: ghost}
+			}
+			return sample{before: before, after: []any{tm, d}, results: []any{res}, ghost: ghost}
+		}
+	default:
+		t.Fatalf("unexpected timer key %s", key)
+	}
+	met := coverage{}
+	checkContract(t, pv, key, fn, harness, met)
+	met.require(t, fn)
 }

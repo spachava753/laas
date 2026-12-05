@@ -552,3 +552,484 @@ trusted:
       - "|result| <= |s| + (|s| + 1) * |new|"
       - "old = new -> result = s"
       - "fresh(result)"
+
+  bytes.NewBufferString:
+    reason: >-
+      "NewBufferString creates and initializes a new Buffer using string s as
+      its initial contents." Read from bytes/buffer.go in Go 1.26.6 and
+      1.27.3: returns &Buffer{buf: []byte(s)}, copying s into a new backing
+      array with off = 0, so the returned Buffer is non-nil, fresh, and has
+      length |s|.
+    modifies: []
+    ensures:
+      - "result != nil"
+      - "|result| = |s|"
+      - "fresh(result)"
+
+  (*bytes.Buffer).ReadRune:
+    reason: >-
+      "ReadRune reads and returns the next UTF-8-encoded Unicode code point
+      from the buffer. If no bytes are available, the error returned is
+      io.EOF." Read from bytes/buffer.go in Go 1.26.6 and 1.27.3: on an empty
+      buffer it resets and returns (0, 0, io.EOF); otherwise it decodes 1 to
+      4 bytes (at most |b|), advances off by size, and returns a valid non-
+      surrogate rune and nil error. io.EOF is made by errors.New, so vouches
+      holds.
+    requires:
+      - "b != nil"
+    vouches: [err]
+    modifies: [b]
+    ensures:
+      - "|b| = 0 -> r = 0 And size = 0 And err != nil And |b'| = 0"
+      - "|b| > 0 -> 1 <= size And size <= 4 And size <= |b| And err = nil And |b'| = |b| - size"
+      - "0 <= r And r <= 1114111"
+      - "~(55296 <= r And r <= 57343)"
+
+  (*bytes.Buffer).UnreadRune:
+    reason: >-
+      "UnreadRune unreads the last rune returned by ReadRune." Read from
+      bytes/buffer.go in Go 1.26.6 and 1.27.3: when lastRead <= opInvalid it
+      returns an errors.New error without changing off; otherwise it
+      decrements off by int(lastRead) (1..4) only if off >= int(lastRead), so
+      |b'| is in [|b|, |b| + 4] on nil error and equals |b| on error.
+    requires:
+      - "b != nil"
+    vouches: [result]
+    modifies: [b]
+    ensures:
+      - "result = nil -> |b| <= |b'| And |b'| <= |b| + 4"
+      - "result != nil -> |b'| = |b|"
+
+  (*bytes.Buffer).ReadByte:
+    reason: >-
+      "ReadByte reads and returns the next byte from the buffer. If no byte
+      is available, it returns error io.EOF." Read from bytes/buffer.go in Go
+      1.26.6 and 1.27.3: on an empty buffer it resets and returns (0, io.EOF);
+      otherwise it advances off by 1 and returns (c, nil).
+    requires:
+      - "b != nil"
+    vouches: [result2]
+    modifies: [b]
+    ensures:
+      - "|b| = 0 -> result1 = 0 And result2 != nil And |b'| = 0"
+      - "|b| > 0 -> result2 = nil And |b'| = |b| - 1"
+
+  (*bytes.Buffer).UnreadByte:
+    reason: >-
+      "UnreadByte unreads the last byte returned by the most recent
+      successful read operation that read at least one byte." Read from
+      bytes/buffer.go in Go 1.26.6 and 1.27.3: when lastRead == opInvalid it
+      returns errUnreadByte (made by errors.New) without changing off;
+      otherwise it decrements off if off > 0, so |b'| is in [|b|, |b| + 1]
+      on nil error and equals |b| on error.
+    requires:
+      - "b != nil"
+    vouches: [result]
+    modifies: [b]
+    ensures:
+      - "result = nil -> |b| <= |b'| And |b'| <= |b| + 1"
+      - "result != nil -> |b'| = |b|"
+
+  (*bytes.Buffer).ReadBytes:
+    reason: >-
+      "ReadBytes reads until the first occurrence of delim in the input,
+      returning a slice containing the data up to and including the
+      delimiter." Read from bytes/buffer.go in Go 1.26.6 and 1.27.3: calls
+      readSlice(delim) (returning nil or io.EOF) and copies via
+      append(nil, slice...), allocating at most |b| rounded up to a page;
+      the requires keep that within MaxAlloc and MaxInt. On empty buffer
+      append returns nil (fresh); otherwise it returns a fresh copy.
+    requires:
+      - "b != nil"
+      - "|b| + 65536 <= MaxAlloc"
+      - "|b| + 65536 <= MaxInt"
+    vouches: [err]
+    modifies: [b]
+    ensures:
+      - "|line| <= |b|"
+      - "|b'| = |b| - |line|"
+      - "err = nil -> 1 <= |line|"
+      - "err != nil -> |b'| = 0"
+      - "fresh(line)"
+
+  (*bytes.Buffer).ReadString:
+    reason: >-
+      "ReadString reads until the first occurrence of delim in the input,
+      returning a string containing the data up to and including the
+      delimiter." Read from bytes/buffer.go in Go 1.26.6 and 1.27.3: calls
+      readSlice(delim) and returns string(slice), err (nil or io.EOF).
+    requires:
+      - "b != nil"
+    vouches: [err]
+    modifies: [b]
+    ensures:
+      - "|line| <= |b|"
+      - "|b'| = |b| - |line|"
+      - "err = nil -> 1 <= |line|"
+      - "err != nil -> |b'| = 0"
+
+  (*bytes.Buffer).Next:
+    reason: >-
+      "Next returns a slice containing the next n bytes from the buffer,
+      advancing the buffer as if the bytes had been returned by Read. If
+      there are fewer than n bytes in the buffer, Next returns the entire
+      buffer." Read from bytes/buffer.go in Go 1.26.6 and 1.27.3: panics on
+      n < 0 in b.buf[b.off : b.off+n]; returned slice aliases b.buf.
+    requires:
+      - "b != nil"
+      - "0 <= n"
+    modifies: [b]
+    ensures:
+      - "|result| <= n And |result| <= |b|"
+      - "|b'| = |b| - |result|"
+      - "within(result, b)"
+
+  (*bytes.Buffer).Cap:
+    reason: >-
+      "Cap returns the capacity of the buffer's underlying byte slice."
+      Always at least the unread length |b|.
+    requires:
+      - "b != nil"
+    modifies: []
+    ensures:
+      - "result >= |b|"
+
+  (*bytes.Buffer).Available:
+    reason: >-
+      "Available returns how many bytes are unused in the buffer." It is
+      cap(b.buf) - len(b.buf), which is always non-negative.
+    requires:
+      - "b != nil"
+    modifies: []
+    ensures:
+      - "result >= 0"
+
+  (*bytes.Reader).Read:
+    reason: >-
+      "Read implements the io.Reader interface." Read from bytes/reader.go
+      in Go 1.26.6 and 1.27.3: returns (0, io.EOF) when r.i >= len(r.s);
+      otherwise copies at most len(b) bytes into b, advances r.i, and
+      returns (n, nil). Never writes r.s. io.EOF is made by errors.New.
+    requires:
+      - "r != nil"
+    vouches: [err]
+    modifies: [r, b]
+    ensures:
+      - "|b'| = |b|"
+      - "0 <= n And n <= |b|"
+      - "err != nil -> n = 0"
+
+  (*bytes.Reader).Len:
+    reason: >-
+      "Len returns the number of bytes of the unread portion of the slice."
+      Clamps to 0 if r.i >= len(r.s).
+    requires:
+      - "r != nil"
+    modifies: []
+    ensures:
+      - "result >= 0"
+
+  (*bytes.Reader).Size:
+    reason: >-
+      "Size returns the original length of the underlying byte slice."
+    requires:
+      - "r != nil"
+    modifies: []
+    ensures:
+      - "result >= 0"
+
+  (*bytes.Reader).ReadByte:
+    reason: >-
+      "ReadByte implements the io.ByteReader interface." Read from
+      bytes/reader.go in Go 1.26.6 and 1.27.3: returns (0, io.EOF) at end;
+      otherwise advances r.i by 1 and returns (b, nil).
+    requires:
+      - "r != nil"
+    vouches: [result2]
+    modifies: [r]
+    ensures:
+      - "result2 != nil -> result1 = 0"
+
+  (*bytes.Reader).ReadRune:
+    reason: >-
+      "ReadRune implements the io.RuneReader interface." Read from
+      bytes/reader.go in Go 1.26.6 and 1.27.3: returns (0, 0, io.EOF) at
+      end; otherwise decodes 1 to 4 bytes and returns a valid non-surrogate
+      rune and nil error.
+    requires:
+      - "r != nil"
+    vouches: [err]
+    modifies: [r]
+    ensures:
+      - "err != nil -> ch = 0 And size = 0"
+      - "err = nil -> 1 <= size And size <= 4"
+      - "0 <= ch And ch <= 1114111"
+      - "~(55296 <= ch And ch <= 57343)"
+
+  (*bytes.Reader).UnreadByte:
+    reason: >-
+      "UnreadByte complements ReadByte in implementing the io.ByteScanner
+      interface." Returns an errors.New error if at start; otherwise steps
+      r.i back by 1.
+    requires:
+      - "r != nil"
+    vouches: [result]
+    modifies: [r]
+
+  (*bytes.Reader).UnreadRune:
+    reason: >-
+      "UnreadRune complements ReadRune in implementing the io.RuneScanner
+      interface." Returns an errors.New error if at start or previous op was
+      not ReadRune; otherwise steps r.i back to r.prevRune.
+    requires:
+      - "r != nil"
+    vouches: [result]
+    modifies: [r]
+
+  bytes.Compare:
+    reason: >-
+      "Compare returns an integer comparing two byte slices
+      lexicographically. The result will be 0 if a == b, -1 if a < b, and +1
+      if a > b."
+    modifies: []
+    ensures:
+      - "result = -1 Or result = 0 Or result = 1"
+      - "result = 0 <-> a = b"
+
+  bytes.ContainsRune:
+    reason: >-
+      "ContainsRune reports whether the rune is contained in the UTF-8-
+      encoded byte slice b." Read from bytes.go in Go 1.26.6 and 1.27.3: it
+      is IndexRune(b, r) >= 0, which is IndexByte for ASCII and -1 for
+      invalid runes or empty b.
+    modifies: []
+    ensures:
+      - "result -> (|b| > 0 And 0 <= r And r <= 1114111 And ~(55296 <= r And r <= 57343))"
+      - "0 <= r And r < 128 -> (result <-> Exists k in [0, |b|) : b[k] = r)"
+
+  bytes.IndexRune:
+    reason: >-
+      "IndexRune interprets s as a sequence of UTF-8-encoded code points. It
+      returns the byte index of the first occurrence in s of the given rune.
+      It returns -1 if rune is not present in s." For ASCII it calls
+      IndexByte; for invalid runes it returns -1.
+    modifies: []
+    ensures:
+      - "-1 <= result And result < |s|"
+      - "(r < 0 Or r > 1114111 Or (55296 <= r And r <= 57343)) -> result = -1"
+      - "0 <= r And r < 128 -> (result >= 0 -> s[result] = r)"
+      - "0 <= r And r < 128 -> (Forall k in [0, |s|) : (result = -1 Or k < result) -> s[k] != r)"
+
+  bytes.ContainsAny:
+    reason: >-
+      "ContainsAny reports whether any of the UTF-8-encoded code points in
+      chars are within b." False when either b or chars is empty.
+    modifies: []
+    ensures:
+      - "result -> |b| > 0 And |chars| > 0"
+
+  bytes.IndexAny:
+    reason: >-
+      "IndexAny interprets s as a sequence of UTF-8-encoded Unicode code
+      points. It returns the byte index of the first occurrence in s of any
+      of the Unicode code points in chars. It returns -1 if chars is empty
+      or if there is no code point in common."
+    modifies: []
+    ensures:
+      - "-1 <= result And result < |s|"
+      - "|chars| = 0 -> result = -1"
+
+  bytes.Trim:
+    reason: >-
+      "Trim returns a subslice of s by slicing off all leading and trailing
+      UTF-8-encoded code points contained in cutset."
+    modifies: []
+    ensures:
+      - "|result| <= |s|"
+      - "|cutset| = 0 -> result = s"
+      - "within(result, s)"
+
+  bytes.TrimLeft:
+    reason: >-
+      "TrimLeft returns a subslice of s by slicing off all leading UTF-8-
+      encoded code points contained in cutset."
+    modifies: []
+    ensures:
+      - "|result| <= |s|"
+      - "Forall k in [0, |result|) : result[k] = s[|s| - |result| + k]"
+      - "|cutset| = 0 -> result = s"
+      - "within(result, s)"
+
+  bytes.TrimRight:
+    reason: >-
+      "TrimRight returns a subslice of s by slicing off all trailing UTF-8-
+      encoded code points contained in cutset."
+    modifies: []
+    ensures:
+      - "|result| <= |s|"
+      - "Forall k in [0, |result|) : result[k] = s[k]"
+      - "|cutset| = 0 -> result = s"
+      - "within(result, s)"
+
+  bytes.CutPrefix:
+    reason: >-
+      "CutPrefix returns s without the provided leading prefix byte slice
+      and reports whether it found the prefix." Returns a subslice of s.
+    modifies: []
+    ensures:
+      - "found <-> (|prefix| <= |s| And Forall k in [0, |prefix|) : s[k] = prefix[k])"
+      - "found -> (|after| = |s| - |prefix| And Forall k in [0, |after|) : after[k] = s[|prefix| + k])"
+      - "~found -> after = s"
+      - "within(after, s)"
+
+  bytes.CutSuffix:
+    reason: >-
+      "CutSuffix returns s without the provided trailing suffix byte slice
+      and reports whether it found the suffix." Returns a subslice of s.
+    modifies: []
+    ensures:
+      - "found <-> (|suffix| <= |s| And Forall k in [0, |suffix|) : s[|s| - |suffix| + k] = suffix[k])"
+      - "found -> (|before| = |s| - |suffix| And Forall k in [0, |before|) : before[k] = s[k])"
+      - "~found -> before = s"
+      - "within(before, s)"
+
+  bytes.ToLower:
+    reason: >-
+      "ToLower returns a copy of the byte slice s with all Unicode letters
+      mapped to their lower case." Read from bytes.go in Go 1.26.6 and
+      1.27.3: always returns a newly allocated copy; each byte becomes at
+      most three and buffer growth doubles plus page rounding.
+    requires:
+      - "6 * |s| + 65544 <= MaxAlloc"
+      - "6 * |s| + 65544 <= MaxInt"
+    modifies: []
+    ensures:
+      - "fresh(result)"
+
+  bytes.ToUpper:
+    reason: >-
+      "ToUpper returns a copy of the byte slice s with all Unicode letters
+      mapped to their upper case." Read from bytes.go in Go 1.26.6 and
+      1.27.3: always returns a newly allocated copy; each byte becomes at
+      most three and buffer growth doubles plus page rounding.
+    requires:
+      - "6 * |s| + 65544 <= MaxAlloc"
+      - "6 * |s| + 65544 <= MaxInt"
+    modifies: []
+    ensures:
+      - "fresh(result)"
+
+  bytes.ToTitle:
+    reason: >-
+      "ToTitle treats s as UTF-8-encoded bytes and returns a copy with all
+      the Unicode letters mapped to their title case." Read from bytes.go in
+      Go 1.26.6 and 1.27.3: always returns a newly allocated copy; each byte
+      becomes at most three and buffer growth doubles plus page rounding.
+    requires:
+      - "6 * |s| + 65544 <= MaxAlloc"
+      - "6 * |s| + 65544 <= MaxInt"
+    modifies: []
+    ensures:
+      - "fresh(result)"
+
+  bytes.Fields:
+    reason: >-
+      "Fields interprets s as a sequence of UTF-8-encoded code points. It
+      splits the slice s around each instance of one or more consecutive
+      white space characters, returning a slice of subslices of s." Read
+      from bytes.go in Go 1.26.6 and 1.27.3: allocates at most
+      make([][]byte, |s|/2+1) (24 bytes/elem on 64-bit) or delegates to
+      FieldsFunc (16*|s|+65568). Elements alias s, so fresh is not claimed.
+    requires:
+      - "24 * |s| + 65568 <= MaxAlloc"
+    modifies: []
+    ensures:
+      - "|result| <= |s| / 2 + 1"
+      - "Forall i in [0, |result|) : 1 <= |result[i]| And |result[i]| <= |s|"
+
+  bytes.Split:
+    reason: >-
+      "Split slices s into all subslices separated by sep and returns a
+      slice of the subslices between those separators." Read from bytes.go
+      in Go 1.26.6 and 1.27.3 (genSplit): allocates make([][]byte, n) with
+      n <= |s| + 1 (24 bytes/elem on 64-bit, 12 on 32-bit). Elements alias
+      s, so fresh is not claimed.
+    requires:
+      - "24 * (|s| + 1) <= MaxAlloc"
+    modifies: []
+    ensures:
+      - "|result| <= |s| + 1"
+      - "|result| = 0 <-> (|s| = 0 And |sep| = 0)"
+      - "Forall i in [0, |result|) : |result[i]| <= |s|"
+      - "(|sep| > 0 And |s| < |sep|) -> (|result| = 1 And result[0] = s)"
+
+  bytes.SplitAfter:
+    reason: >-
+      "SplitAfter slices s into all subslices after each instance of sep and
+      returns a slice of those subslices." Allocation and aliasing are as in
+      bytes.Split.
+    requires:
+      - "24 * (|s| + 1) <= MaxAlloc"
+    modifies: []
+    ensures:
+      - "|result| <= |s| + 1"
+      - "|result| = 0 <-> (|s| = 0 And |sep| = 0)"
+      - "Forall i in [0, |result|) : |result[i]| <= |s|"
+      - "(|sep| > 0 And |s| < |sep|) -> (|result| = 1 And result[0] = s)"
+
+  bytes.SplitN:
+    reason: >-
+      "SplitN slices s into subslices separated by sep and returns a slice
+      of the subslices between those separators." Read from bytes.go in Go
+      1.26.6 and 1.27.3 (genSplit): as in strings.SplitN, allocates
+      make([][]byte, k) (24 bytes/elem on 64-bit, 12 on 32-bit) with
+      k = min(n, len(s)+1) when n > 0; |s| < MaxInt guards the 32-bit
+      len(s)+1 wrap, and declared bounds unwritten capacity when n > 0.
+      Elements alias s, so fresh is not claimed.
+    requires:
+      - "n = 0 Or (n > 0 And 24 * n <= MaxAlloc And |s| < MaxInt) Or 24 * (|s| + 1) <= MaxAlloc"
+    declared:
+      - "n <= 0 Or 24 * n <= 5 * Memory + 65536 Or 24 * (|s| + 1) <= 5 * Memory + 65536"
+    modifies: []
+    ensures:
+      - "n = 0 -> |result| = 0"
+      - "n > 0 -> |result| <= n"
+      - "|result| <= |s| + 1"
+      - "n != 0 -> (|result| = 0 <-> (|s| = 0 And |sep| = 0))"
+      - "Forall i in [0, |result|) : |result[i]| <= |s|"
+      - "(n != 0 And |sep| > 0 And |s| < |sep|) -> (|result| = 1 And result[0] = s)"
+
+  bytes.SplitAfterN:
+    reason: >-
+      "SplitAfterN slices s into subslices after each instance of sep and
+      returns a slice of those subslices." Allocation, 32-bit guard,
+      declared bound, and aliasing are as in bytes.SplitN.
+    requires:
+      - "n = 0 Or (n > 0 And 24 * n <= MaxAlloc And |s| < MaxInt) Or 24 * (|s| + 1) <= MaxAlloc"
+    declared:
+      - "n <= 0 Or 24 * n <= 5 * Memory + 65536 Or 24 * (|s| + 1) <= 5 * Memory + 65536"
+    modifies: []
+    ensures:
+      - "n = 0 -> |result| = 0"
+      - "n > 0 -> |result| <= n"
+      - "|result| <= |s| + 1"
+      - "n != 0 -> (|result| = 0 <-> (|s| = 0 And |sep| = 0))"
+      - "Forall i in [0, |result|) : |result[i]| <= |s|"
+      - "(n != 0 And |sep| > 0 And |s| < |sep|) -> (|result| = 1 And result[0] = s)"
+
+  bytes.Clone:
+    reason: >-
+      "Clone returns a copy of b[:len(b)]. The result may have additional
+      unused capacity. Clone(nil) returns nil." Read from bytes.go in Go
+      1.26.6 and 1.27.3: append([]byte{}, b...) copies b into a fresh slice
+      (or returns nil for nil b); growslice rounds capacity up by at most a
+      page, which must fit both MaxAlloc and MaxInt (on 32-bit targets
+      roundupsize at |b| = MaxInt32 wraps int(capmem) to a negative capacity).
+    requires:
+      - "|b| + 65536 <= MaxAlloc"
+      - "|b| + 65536 <= MaxInt"
+    modifies: []
+    ensures:
+      - "|result| = |b|"
+      - "Forall k in [0, |b|) : result[k] = b[k]"
+      - "fresh(result)"

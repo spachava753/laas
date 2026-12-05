@@ -423,3 +423,15 @@ func SplitNUnbounded(s string, n int) (parts []string) {
 func SplitAfterNUnbounded(s string, n int) (parts []string) {
 	return strings.SplitAfterN(s, "=", n) // want `vego: precondition of SplitAfterN may not hold under the declared memory:`
 }
+
+// @Requires n > 0
+// @Ensures True
+func BytesSplitNUnbounded(s []byte, n int) (parts [][]byte) {
+	return bytes.SplitN(s, []byte("="), n) // want `vego: precondition of SplitN may not hold under the declared memory:`
+}
+
+// @Requires n > 0
+// @Ensures True
+func BytesSplitAfterNUnbounded(s []byte, n int) (parts [][]byte) {
+	return bytes.SplitAfterN(s, []byte("="), n) // want `vego: precondition of SplitAfterN may not hold under the declared memory:`
+}

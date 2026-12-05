@@ -705,3 +705,94 @@ trusted:
       - "6 * |s| + 65544 <= MaxAlloc"
       - "6 * |s| + 65544 <= MaxInt"
     modifies: []
+
+  strings.NewReader:
+    reason: >-
+      "NewReader returns a new Reader reading from s." Read from
+      strings/reader.go in Go 1.26.6 and 1.27.3: returns &Reader{s, 0, -1};
+      strings are immutable so the new Reader is fresh and non-nil.
+    modifies: []
+    ensures:
+      - "result != nil"
+      - "fresh(result)"
+
+  (*strings.Reader).Read:
+    reason: >-
+      "Read implements the io.Reader interface." Read from strings/reader.go
+      in Go 1.26.6 and 1.27.3: returns (0, io.EOF) when r.i >= len(r.s);
+      otherwise copies at most len(b) bytes into b, advances r.i, and
+      returns (n, nil).
+    requires:
+      - "r != nil"
+    vouches: [err]
+    modifies: [r, b]
+    ensures:
+      - "|b'| = |b|"
+      - "0 <= n And n <= |b|"
+      - "err != nil -> n = 0"
+
+  (*strings.Reader).Len:
+    reason: >-
+      "Len returns the number of bytes of the unread portion of the string."
+      Clamps to 0 if r.i >= len(r.s).
+    requires:
+      - "r != nil"
+    modifies: []
+    ensures:
+      - "result >= 0"
+
+  (*strings.Reader).Size:
+    reason: >-
+      "Size returns the original length of the underlying string."
+    requires:
+      - "r != nil"
+    modifies: []
+    ensures:
+      - "result >= 0"
+
+  (*strings.Reader).ReadByte:
+    reason: >-
+      "ReadByte implements the io.ByteReader interface." Read from
+      strings/reader.go in Go 1.26.6 and 1.27.3: returns (0, io.EOF) at end;
+      otherwise advances r.i by 1 and returns (b, nil).
+    requires:
+      - "r != nil"
+    vouches: [result2]
+    modifies: [r]
+    ensures:
+      - "result2 != nil -> result1 = 0"
+
+  (*strings.Reader).ReadRune:
+    reason: >-
+      "ReadRune implements the io.RuneReader interface." Read from
+      strings/reader.go in Go 1.26.6 and 1.27.3: returns (0, 0, io.EOF) at
+      end; otherwise decodes 1 to 4 bytes and returns a valid non-surrogate
+      rune and nil error.
+    requires:
+      - "r != nil"
+    vouches: [err]
+    modifies: [r]
+    ensures:
+      - "err != nil -> ch = 0 And size = 0"
+      - "err = nil -> 1 <= size And size <= 4"
+      - "0 <= ch And ch <= 1114111"
+      - "~(55296 <= ch And ch <= 57343)"
+
+  (*strings.Reader).UnreadByte:
+    reason: >-
+      "UnreadByte implements the io.ByteScanner interface." Returns an
+      errors.New error if at start; otherwise steps r.i back by 1.
+    requires:
+      - "r != nil"
+    vouches: [result]
+    modifies: [r]
+
+  (*strings.Reader).UnreadRune:
+    reason: >-
+      "UnreadRune implements the io.RuneScanner interface." Returns an
+      errors.New error if at start or previous op was not ReadRune;
+      otherwise steps r.i back to r.prevRune.
+    requires:
+      - "r != nil"
+    vouches: [result]
+    modifies: [r]
