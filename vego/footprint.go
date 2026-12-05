@@ -526,6 +526,17 @@ func (v *fnVerifier) directlyAt(val value, t types.Type, ref *logic.Term, positi
 		return inRange(val[0], v.extent(val, t))
 	case *types.Map:
 		return logic.And(logic.Ne(val[0], zero), logic.Eq(ref, val[0]), logic.Eq(position.Term(), logic.IntLit(0)))
+	case *types.Array:
+		if !structArray(t) || !holdsMemory(u.Elem()) {
+			return logic.False()
+		}
+		n := int(u.Len())
+		stride := len(val) / n
+		cases := make([]*logic.Term, n)
+		for k := range n {
+			cases[k] = v.directlyAt(val[k*stride:(k+1)*stride], u.Elem(), ref, position)
+		}
+		return logic.Or(cases...)
 	case *types.Struct:
 		var cases []*logic.Term
 		for i := range u.NumFields() {
@@ -697,6 +708,17 @@ func (v *fnVerifier) reachedBy(rel *logic.Term, val value, t types.Type) *logic.
 		return inRange(val[0], v.extent(val, t))
 	case *types.Map:
 		return logic.Implies(logic.Ne(val[0], zero), logic.Select(logic.Select(rel, val[0]), logic.IntLit(0)))
+	case *types.Array:
+		if !structArray(t) {
+			return logic.True()
+		}
+		n := int(u.Len())
+		stride := len(val) / n
+		facts := make([]*logic.Term, n)
+		for k := range n {
+			facts[k] = v.reachedBy(rel, val[k*stride:(k+1)*stride], u.Elem())
+		}
+		return logic.And(facts...)
 	case *types.Struct:
 		var facts []*logic.Term
 		for i := range u.NumFields() {
@@ -724,6 +746,8 @@ func holdsMemory(t types.Type) bool {
 	switch u := t.Underlying().(type) {
 	case *types.Slice, *types.Map:
 		return true
+	case *types.Array:
+		return holdsMemory(u.Elem())
 	case *types.Struct:
 		for field := range u.Fields() {
 			if holdsMemory(field.Type()) {

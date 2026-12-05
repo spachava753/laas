@@ -914,6 +914,9 @@ func (e *specEnv) Path(name string, steps []logic.Step, when logic.When) (*logic
 		return found.val[0], nil
 	}
 	if isArray(found.typ) {
+		if !numberArray(found.typ) {
+			return nil, fmt.Errorf("%s is an array of %s, which a formula cannot compare or use as a whole; index it and name a field", spell(name, steps), found.typ.Underlying().(*types.Array).Elem())
+		}
 		// An array is the sequence of its elements, compared element by
 		// element; floats are not, since == of floats is not equality.
 		if found.val[0].Sort == logic.FloatSeq {
@@ -1199,8 +1202,8 @@ func (e *specEnv) genericAt(name string, steps []logic.Step) *types.TypeParam {
 	t := e.fn.genericTypes[root]
 	for _, step := range steps {
 		switch u := coreType(t).(type) {
-		case *types.Slice:
-			t = u.Elem()
+		case *types.Slice, *types.Array:
+			t = u.(interface{ Elem() types.Type }).Elem()
 		case *types.Map:
 			t = u.Elem()
 		default:
@@ -1370,6 +1373,12 @@ func (e *specEnv) location(found reached) (ref, position *logic.Term, inMemory b
 			offset += e.v.fieldOffset(h.from, h.field)
 		case sliceLike(h.from):
 			ref, at, offset, inMemory = cur[0], e.v.elementAt(cur, h.from, h.index), 0, true
+		case isArray(h.from) && structArray(h.from):
+			if inMemory {
+				size := e.v.pass.TypesSizes.Sizeof(h.from.Underlying().(*types.Array).Elem())
+				at = logic.Add(at, logic.Add(logic.IntLit(offset), logic.Mul(h.index, logic.IntLit(size))))
+				offset = 0
+			}
 		default:
 			inMemory = false
 		}
@@ -1396,9 +1405,12 @@ func (e *specEnv) arraySlice(found reached, spelled string) (reached, error) {
 	if !inMemory {
 		return found, fmt.Errorf("%s is an array that is not reached through a pointer or an element of a slice, so no slice shares its memory", spelled)
 	}
-	run := e.v.cellsOf(found.typ)[0]
-	n := logic.IntLit(run.run)
-	found.val, found.typ = value{ref, run.start(at), n, n}, types.NewSlice(found.typ.Underlying().(*types.Array).Elem())
+	n := logic.IntLit(arrayLen(found.typ))
+	start := at
+	if !structArray(found.typ) {
+		start = e.v.cellsOf(found.typ)[0].start(at)
+	}
+	found.val, found.typ = value{ref, start, n, n}, types.NewSlice(found.typ.Underlying().(*types.Array).Elem())
 	return found, nil
 }
 
@@ -2039,6 +2051,9 @@ func (v *fnVerifier) follow(sink *state, mem memory, cur value, hops []hop) (val
 			// index.
 			cur, _ = v.element(reads, mem, cur, h.from, h.index)
 			ground = ground && !hasBound(h.index)
+		case isArray(h.from) && structArray(h.from):
+			ground = ground && !hasBound(h.index)
+			cur = unrolledAt(cur, h.from, h.index)
 		default:
 			ground = ground && !hasBound(h.index)
 			cur = value{logic.Select(cur[0], h.index)}
@@ -2317,6 +2332,20 @@ func (v *fnVerifier) walkTarget(fn *funcInfo, m *modTarget, param *types.Var, ro
 			cur.cells = v.cellsOf(elemType(h.from))
 			inStruct = elemType(h.from)
 			offset = 0
+		case isArray(h.from) && structArray(h.from):
+			elem := h.from.Underlying().(*types.Array).Elem()
+			first = false
+			if !symbolic {
+				if inMemory {
+					cur.at = logic.Add(cur.at, logic.Add(logic.IntLit(offset), logic.Mul(h.index, logic.IntLit(v.pass.TypesSizes.Sizeof(elem)))))
+				}
+				cur.val = unrolledAt(cur.val, h.from, h.index)
+			}
+			if inMemory {
+				cur.cells = v.cellsOf(elem)
+				inStruct = elem
+				offset = 0
+			}
 		case isArray(h.from):
 			whole := m.text
 			if at := strings.LastIndex(whole, "["); at > 0 {
@@ -2419,6 +2448,11 @@ func (v *fnVerifier) walkTarget(fn *funcInfo, m *modTarget, param *types.Var, ro
 	default:
 		form.cells, form.direct = cur.cells, first
 		form.lo, form.hi = bounds(cur.cells)
+		if isStructType(final) || isArray(final) {
+			if size := v.pass.TypesSizes.Sizeof(final); size > 0 {
+				form.lo, form.hi = offset, offset+size
+			}
+		}
 		if v.ownsMemory(final) && isStructType(final) {
 			form.owner, form.typ = true, types.NewPointer(final)
 		}

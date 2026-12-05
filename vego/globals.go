@@ -648,6 +648,23 @@ func (pv *pkgVerifier) knownOf(e ast.Expr, t types.Type, top bool) knownValue {
 			made.Len, made.Cap, made.Sized = length, length, length > 0 && sized(u.Elem())
 			return made
 		case *types.Array:
+			if structArray(t) {
+				array := knownValue{Kind: knownArray, Len: u.Len()}
+				next := int64(0)
+				for _, elt := range e.Elts {
+					value := elt
+					if kv, ok := elt.(*ast.KeyValueExpr); ok {
+						index, exact := constant.Int64Val(constant.ToInt(pv.info.Types[kv.Key].Value))
+						if !exact {
+							return knownValue{}
+						}
+						next, value = index, kv.Value
+					}
+					array.Elems, array.Indices = append(array.Elems, pv.knownOf(value, u.Elem(), false)), append(array.Indices, next)
+					next++
+				}
+				return array
+			}
 			// A literal of constants, which is the whole array.
 			if _, plain := plainElem(u.Elem()); !plain || len(e.Elts) > maxKnownElems {
 				return knownValue{}
@@ -1154,6 +1171,25 @@ func (v *fnVerifier) noteKnown(sink *state, val value, t types.Type, known known
 			}
 		}
 	case knownArray:
+		if structArray(t) {
+			u := t.Underlying().(*types.Array)
+			n := int(u.Len())
+			stride := len(val) / n
+			set := make([]bool, n)
+			for i, element := range known.Elems {
+				idx := int(known.Indices[i])
+				if idx >= 0 && idx < n {
+					v.noteKnown(sink, val[idx*stride:(idx+1)*stride], u.Elem(), element)
+					set[idx] = true
+				}
+			}
+			for k := range n {
+				if !set[k] {
+					v.noteKnown(sink, val[k*stride:(k+1)*stride], u.Elem(), knownValue{Kind: knownZero})
+				}
+			}
+			return
+		}
 		// The literal, element by element, on the zero array.
 		array := zeroValue(t)[0]
 		for i, element := range known.Elems {

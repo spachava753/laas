@@ -1464,6 +1464,17 @@ func (v *fnVerifier) contentFacts(mem memory, val value, t types.Type, brk *logi
 			}
 		}
 		return logic.And(facts...)
+	case *types.Array:
+		if !structArray(t) {
+			break
+		}
+		n := int(u.Len())
+		stride := len(val) / n
+		facts := make([]*logic.Term, n)
+		for k := range n {
+			facts[k] = v.contentFacts(mem, val[k*stride:(k+1)*stride], u.Elem(), brk, follow)
+		}
+		return logic.And(facts...)
 	case *types.Map:
 		// Whatever a map has for a key, present or not, is a complete value
 		// of the value type.

@@ -225,6 +225,8 @@ func throughTypeParam(what string, t types.Type, steps []logic.Step, isState fun
 			switch u := coreType(t).(type) {
 			case *types.Slice:
 				t = u.Elem()
+			case *types.Array:
+				t = u.Elem()
 			case *types.Map:
 				t = u.Elem()
 			default:

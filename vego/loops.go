@@ -179,8 +179,14 @@ func (v *fnVerifier) effects(nodes ...ast.Node) *effects {
 			if id, ok := ast.Unparen(e).(*ast.Ident); ok && v.info.Defs[id] != nil {
 				break
 			}
-			lo, hi := bounds(lv.cells)
-			eff.sites = append(eff.sites, site{cells: lv.cells, root: lv.box, lo: lo, hi: hi})
+			cells := lv.cells
+			if lv.slice != nil && isArray(v.info.TypeOf(lv.slice)) {
+				// Writing an element of an unrolled array inside a boxed
+				// local forgets the array's cells counted from the local.
+				cells = v.place(lv.slice).cells
+			}
+			lo, hi := bounds(cells)
+			eff.sites = append(eff.sites, site{cells: cells, root: lv.box, lo: lo, hi: hi})
 		case lv.kind == placeLocal:
 			eff.whole[lv.local] = true
 			if appendedTo != lv.local || len(lv.leaves) != len(mustLayout(lv.local.Type())) {
@@ -198,7 +204,14 @@ func (v *fnVerifier) effects(nodes ...ast.Node) *effects {
 				}
 			}
 		case lv.kind == placeMem:
-			eff.sites = append(eff.sites, site{cells: lv.cells, elem: elemType(v.info.TypeOf(lv.slice)), root: v.localVar(lv.slice)})
+			t := v.info.TypeOf(lv.slice)
+			var elem types.Type
+			if isArray(t) {
+				elem = t.Underlying().(*types.Array).Elem()
+			} else {
+				elem = elemType(t)
+			}
+			eff.sites = append(eff.sites, site{cells: lv.cells, elem: elem, root: v.localVar(lv.slice)})
 		case lv.kind == placeMap:
 			eff.sites = append(eff.sites, site{mapType: lv.mapType, root: v.localVar(lv.slice)})
 		}
@@ -1118,9 +1131,9 @@ func (v *fnVerifier) rangeStmt(s *ast.RangeStmt, spec *loopSpec, st *state, k fu
 		// first iteration, unless only the index is asked for and the
 		// length is a constant (a range expression without calls).
 		n := logic.IntLit(arrayLen(ranged))
-		var array *logic.Term
+		var arrayVal value
 		if element != nil || !constantLen(v.info, s.X) {
-			array = v.eval(s.X, st, nil)[0]
+			arrayVal = v.eval(s.X, st, nil)
 		}
 		v.closeUnit(st)
 		shape.limit = n
@@ -1130,7 +1143,11 @@ func (v *fnVerifier) rangeStmt(s *ast.RangeStmt, spec *loopSpec, st *state, k fu
 				v.bind(st, key, value{counter})
 			}
 			if element != nil {
-				current := logic.Select(array, counter)
+				if structArray(ranged) {
+					v.bind(st, element, unrolledAt(arrayVal, ranged, counter))
+					return
+				}
+				current := logic.Select(arrayVal[0], counter)
 				st.assume(v.typeFact(current, elem))
 				v.bind(st, element, value{current})
 			}

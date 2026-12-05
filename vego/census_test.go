@@ -297,7 +297,7 @@ var (
 	pMapIface map[any]int
 	pArrayPointers [2]*S
 	pArrayArrays [2][2]int
-	pArrayStructs [2]struct{ x int }
+	pArrayStructs [9]struct{ x int }
 	pArrayIfaces [2]any
 	pBigStruct struct{ big [64]string }
 )

@@ -848,6 +848,8 @@ func collectOwners(t types.Type, owners, seen map[types.Type]bool) {
 	switch u := t.Underlying().(type) {
 	case *types.Slice:
 		collectOwners(u.Elem(), owners, seen)
+	case *types.Array:
+		collectOwners(u.Elem(), owners, seen)
 	case *types.Map:
 		collectOwners(u.Key(), owners, seen)
 		collectOwners(u.Elem(), owners, seen)
@@ -899,6 +901,11 @@ func ownerHolding(owners map[types.Type]bool, t types.Type) types.Type {
 					return owner
 				}
 			}
+		}
+	}
+	if u, isArr := t.Underlying().(*types.Array); isArr && holdsMemory(u.Elem()) {
+		if owner := ownerHolding(owners, u.Elem()); owner != nil {
+			return owner
 		}
 	}
 	return nil

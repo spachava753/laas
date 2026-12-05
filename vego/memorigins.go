@@ -658,6 +658,8 @@ func reachesCode(t types.Type, seen map[types.Type]bool) bool {
 		return true
 	case *types.Slice:
 		return reachesCode(u.Elem(), seen)
+	case *types.Array:
+		return reachesCode(u.Elem(), seen)
 	case *types.Map:
 		return reachesCode(u.Key(), seen) || reachesCode(u.Elem(), seen)
 	case *types.Struct:

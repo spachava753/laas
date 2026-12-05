@@ -303,7 +303,8 @@ func (v *fnVerifier) inMemory(e ast.Expr) bool {
 		_, ok := pointee(v.info.TypeOf(e.X))
 		return ok
 	case *ast.IndexExpr:
-		return sliceLike(v.info.TypeOf(e.X))
+		t := v.info.TypeOf(e.X)
+		return (sliceLike(t) && !isArray(elemType(t))) || (isArray(t) && v.inMemory(e.X))
 	case *ast.SelectorExpr:
 		selection := v.info.Selections[e]
 		if selection == nil || selection.Kind() != types.FieldVal {
@@ -529,6 +530,9 @@ func (v *fnVerifier) binaryExpr(e *ast.BinaryExpr, st *state, guard []*logic.Ter
 		return logic.Or(left, v.expr(e.Y, st, append(slices.Clip(guard), logic.Not(left))))
 	}
 	if t := v.info.TypeOf(e.X); isArray(t) {
+		if !numberArray(t) {
+			v.unsupported(e.OpPos, withDetail(rOpOther, e.Op.String()), fmt.Sprintf("comparing values of array type %s with %s is not supported yet; compare their elements", t, e.Op))
+		}
 		// Two arrays are equal when their elements are; see binary.
 		left := v.eval(e.X, st, guard)[0]
 		return v.binary(e.Op, left, v.evalAs(e.Y, t, st, guard)[0], v.info.TypeOf(e), e.OpPos, st, guard)
@@ -568,9 +572,12 @@ func (v *fnVerifier) indexExpr(e *ast.IndexExpr, st *state, guard []*logic.Term)
 			return element
 		})
 	case isArray(t):
-		array, index := v.eval(e.X, st, guard)[0], v.expr(e.Index, st, guard)
+		arrVal, index := v.eval(e.X, st, guard), v.expr(e.Index, st, guard)
 		v.checkIndex(st, guard, logic.IntLit(arrayLen(t)), index, e.Pos())
-		element := logic.Select(array, index)
+		if structArray(t) {
+			return unrolledAt(arrVal, t, index)
+		}
+		element := logic.Select(arrVal[0], index)
 		st.assume(logic.Implies(logic.And(guard...), v.typeFact(element, v.info.TypeOf(e))))
 		return value{element}
 	case sliceLike(t):
@@ -649,6 +656,10 @@ func (v *fnVerifier) memArray(e ast.Expr) bool {
 // length as length and capacity. Nothing is read.
 func (v *fnVerifier) arrayHeader(e ast.Expr, st *state, guard []*logic.Term) value {
 	lv := v.lvalue(e, st, guard)
+	if structArray(lv.typ) {
+		n := logic.IntLit(arrayLen(lv.typ))
+		return value{lv.ref, logic.Add(lv.at, logic.IntLit(lv.offset)), n, n}
+	}
 	run := lv.cells[0]
 	n := logic.IntLit(run.run)
 	return value{lv.ref, run.start(lv.at), n, n}
@@ -720,6 +731,25 @@ func (v *fnVerifier) literal(e *ast.CompositeLit, t types.Type, st *state, guard
 		}
 		return val
 	case *types.Array:
+		if structArray(t) {
+			val := zeroValue(t)
+			stride := len(val) / int(u.Len())
+			next := int64(0)
+			for _, element := range e.Elts {
+				initial := element
+				if pair, keyed := element.(*ast.KeyValueExpr); keyed {
+					key, exact := constant.Int64Val(v.info.Types[pair.Key].Value)
+					if !exact {
+						v.unsupported(pair.Key.Pos(), rLiteral, "this index of an array literal is not supported")
+					}
+					next, initial = key, pair.Value
+				}
+				elemVal := v.settled(st, guard, v.evalAs(initial, u.Elem(), st, guard), u.Elem())
+				copy(val[int(next)*stride:], elemVal)
+				next++
+			}
+			return val
+		}
 		// The zero array, with each element the literal gives stored at
 		// its index: the one its key names, or the one after the element
 		// before it.
@@ -959,6 +989,16 @@ func (v *fnVerifier) conversion(e *ast.CallExpr, st *state, guard []*logic.Term)
 		header := v.eval(e.Args[0], st, guard)
 		n := logic.IntLit(arrayLen(to))
 		v.check(st, guard, logic.Le(n, header[2]), e.Pos(), "the conversion may panic: %s may be shorter than %s", types.ExprString(e.Args[0]), types.TypeString(to, types.RelativeTo(v.pass.Pkg)))
+		if structArray(to) {
+			return v.readAt(st, guard, start, "the elements of "+types.ExprString(e.Args[0]), e.Pos(), func(sink *state, mem memory) value {
+				var out value
+				for k := range arrayLen(to) {
+					elem, _ := v.element(sink, mem, header, from, logic.IntLit(k))
+					out = append(out, elem...)
+				}
+				return out
+			})
+		}
 		return v.readAt(st, guard, start, "the elements of "+types.ExprString(e.Args[0]), e.Pos(), func(sink *state, mem memory) value {
 			elements, _ := v.view(sink, mem, header, from)
 			return value{logic.Subseq(elements, logic.IntLit(0), n)}

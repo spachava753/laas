@@ -164,7 +164,7 @@ type point struct{ x, y int }
 
 // @Ensures True
 func Points() (r int) {
-	var ps [2]point // want `cannot verify Points: ps has unsupported type \[2\]arrays.point; \[2\]arrays.point is an array of arrays.point, and only arrays of numbers and booleans are supported yet; use a slice of arrays.point instead`
+	var ps [9]point // want `cannot verify Points: ps has unsupported type \[9\]arrays.point; \[9\]arrays.point is an array of 9 arrays.point, and arrays of structs are supported up to 8 elements; use a slice of arrays.point instead`
 	return ps[0].x
 }
 

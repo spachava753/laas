@@ -104,9 +104,17 @@ func unsupportedHint(t types.Type) string {
 	if path, holder, array := arrayField(t, map[types.Type]bool{}); path == "itself" {
 		return fmt.Sprintf("; %s is an array, and arrays are not supported yet", holder)
 	} else if path != "" {
-		elem := array.Underlying().(*types.Array).Elem()
-		if zeroSized(elem) {
+		arr := array.Underlying().(*types.Array)
+		elem := arr.Elem()
+		switch {
+		case zeroSized(elem):
 			return fmt.Sprintf("; %s holds an array of %s in %s, whose elements take no bytes, and an array in a struct cannot have elements of size zero", holder, elem, path)
+		case isStructType(elem) && arr.Len() > maxUnrolledArray:
+			return fmt.Sprintf("; %s holds an array of %d %s in %s, and arrays of structs are supported up to %d elements", holder, arr.Len(), elem, path, maxUnrolledArray)
+		case isStructType(elem) && func() bool { _, ok := holdsState(elem); return ok }():
+			return fmt.Sprintf("; %s holds an array of %s in %s, whose elements hold a state or own memory, which arrays of structs do not support", holder, elem, path)
+		case isStructType(elem) && holdsUnrolledArray(elem):
+			return fmt.Sprintf("; %s holds an array of %s in %s, whose elements hold another unrolled array, which is not supported", holder, elem, path)
 		}
 		return fmt.Sprintf("; %s holds an array of %s in %s, and arrays in structs are supported only for elements that are numbers or booleans yet", holder, elem, path)
 	}
@@ -126,7 +134,7 @@ func arrayHint(t types.Type) string {
 			return fmt.Sprintf("; %s points to an array, and pointers to arrays are not supported yet; use a slice of the array, as in a[:]", t)
 		}
 	case *types.Array:
-		if _, plain := plainElem(u.Elem()); !plain && u.Len() != 0 {
+		if _, plain := plainElem(u.Elem()); !plain && u.Len() != 0 && !structArray(t) {
 			instead := ""
 			switch elem := u.Elem(); {
 			case isArray(elem):
@@ -134,6 +142,16 @@ func arrayHint(t types.Type) string {
 				instead = fmt.Sprintf("; use one array of %d elements indexed i*%d + j, or a slice of slices, instead", u.Len()*arrayLen(elem), arrayLen(elem))
 			case readableElem(elem):
 				instead = fmt.Sprintf("; use a slice of %s instead", elem)
+			}
+			switch elem := u.Elem(); {
+			case isStructType(elem) && zeroSized(elem):
+				return fmt.Sprintf("; %s is an array of %s, whose elements take no bytes, and arrays of zero-sized structs are not supported%s", t, elem, instead)
+			case isStructType(elem) && u.Len() > maxUnrolledArray:
+				return fmt.Sprintf("; %s is an array of %d %s, and arrays of structs are supported up to %d elements%s", t, u.Len(), elem, maxUnrolledArray, instead)
+			case isStructType(elem) && func() bool { _, ok := holdsState(elem); return ok }():
+				return fmt.Sprintf("; %s is an array of %s, whose elements hold a state or own memory, which arrays of structs do not support%s", t, elem, instead)
+			case isStructType(elem) && holdsUnrolledArray(elem):
+				return fmt.Sprintf("; %s is an array of %s, whose elements hold another unrolled array, which is not supported%s", t, elem, instead)
 			}
 			return fmt.Sprintf("; %s is an array of %s, and only arrays of numbers and booleans are supported yet%s", t, u.Elem(), instead)
 		}

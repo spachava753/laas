@@ -1494,10 +1494,22 @@ func (b *sampler) add(t types.Type, to binding, depth int) {
 	case sliceLike(t):
 		b.addSlice(t, to)
 	case isArray(t):
-		// An array whose elements are all alike, as those of a sample
-		// slice are.
+		// An array of structs is sampled element by element; an array of
+		// plain elements has elements all alike, as those of a sample slice.
 		elem := t.Underlying().(*types.Array).Elem()
-		if elemSort, _ := plainElem(elem); elemSort != logic.Float {
+		if structArray(t) {
+			n := int(arrayLen(t))
+			stride := len(mustLayout(elem))
+			for k := range n {
+				base := k * stride
+				b.add(elem, binding{
+					set:  func(s *witness, j int, term *logic.Term) { to.set(s, base+j, term) },
+					name: func(j int) string { return to.name(base + j) },
+				}, depth)
+			}
+			return
+		}
+		if elemSort, ok := plainElem(elem); ok && elemSort != logic.Float {
 			scalar([]*logic.Term{logic.Fill(logic.IntLit(arrayLen(t)), b.scalarOf(elem))})
 		}
 	case isMap(t):

@@ -1447,6 +1447,15 @@ func (v *fnVerifier) checkWriteOr(st *state, guard []*logic.Term, w written, pos
 						by = append(by, logic.And(logic.Eq(w.ref, v.frame[i].ref), logic.Le(c.lo, position), logic.Lt(position, c.hi)))
 					}
 				}
+				if t := v.frame[i]; ranged && t.mod != without && t.single && t.span.Set() &&
+					slices.ContainsFunc(covers[i], func(c stretch) bool { return c.key == part.key }) {
+					// A ranged write (such as a callee modifying s.A[:] of
+					// an unrolled [N]S array field) is covered by the whole
+					// contiguous span of a struct or array target in Modifies.
+					if lo, hi, ok := t.span.In(regionOfKey(part.key)); ok {
+						by = append(by, logic.And(logic.Eq(w.ref, t.ref), logic.Le(lo, position), logic.Lt(position, hi)))
+					}
+				}
 			}
 			covered := logic.Or(by...)
 			if len(premises) > 0 {
@@ -1941,6 +1950,18 @@ func (pv *pkgVerifier) structsWithin(t types.Type) []structAt {
 	if cached, ok := pv.within[t]; ok {
 		return cached
 	}
+	if arr, isArr := t.Underlying().(*types.Array); isArr && structArray(t) {
+		size := pv.pass.TypesSizes.Sizeof(arr.Elem())
+		var found []structAt
+		for k := range arr.Len() {
+			for _, inner := range pv.structsWithin(arr.Elem()) {
+				inner.off += k * size
+				found = append(found, inner)
+			}
+		}
+		pv.within[t] = found
+		return found
+	}
 	u, isStruct := t.Underlying().(*types.Struct)
 	if !isStruct {
 		pv.within[t] = nil
@@ -2065,6 +2086,11 @@ func (pv *pkgVerifier) holdsRepeated(t types.Type) bool {
 	}
 	if known, ok := pv.holdsRep[t]; ok {
 		return known
+	}
+	if arr, isArr := t.Underlying().(*types.Array); isArr {
+		res := pv.holdsRepeated(arr.Elem())
+		pv.holdsRep[t] = res
+		return res
 	}
 	u, isStruct := t.Underlying().(*types.Struct)
 	if !isStruct {

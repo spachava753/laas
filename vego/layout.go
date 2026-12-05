@@ -437,6 +437,18 @@ func layoutOf(t types.Type) ([]leaf, bool) {
 		if sort, ok := plainElem(u.Elem()); ok {
 			return []leaf{{sort: logic.SeqOf(sort), typ: t, part: partArray}}, true
 		}
+		if structArray(t) {
+			inner, _ := layoutOf(u.Elem())
+			leaves := make([]leaf, 0, int(u.Len())*len(inner))
+			for k := range u.Len() {
+				prefix := fmt.Sprintf("[%d]", k)
+				for _, lf := range inner {
+					lf.path = prefix + lf.path
+					leaves = append(leaves, lf)
+				}
+			}
+			return leaves, true
+		}
 	case *types.Slice:
 		return []leaf{
 			{"#ref", logic.Ref, t, partRef}, {"#off", logic.Int, t, partOff},
@@ -515,14 +527,102 @@ func elemLayout(t types.Type) ([]leaf, bool) {
 }
 
 // fieldLayout is layoutOf for the type of a struct field. An array there is
-// modelled when its elements are numbers or booleans (numberArray), and
-// not otherwise; a pointer to such an array is modelled as a slice
-// (arrayPointer).
+// modelled when its elements are numbers or booleans (numberArray) or up to
+// 8 non-zero-sized stateless structs (structArray), and not otherwise; a
+// pointer to a number/boolean array is modelled as a slice (arrayPointer).
 func fieldLayout(t types.Type) ([]leaf, bool) {
-	if isArray(t) && !numberArray(t) {
+	if isArray(t) && !numberArray(t) && !structArray(t) {
 		return nil, false
 	}
 	return layoutOf(t)
+}
+
+// maxUnrolledArray is the largest length of an array of structs (or, in step
+// 3c, references) modelled by unrolling its elements at their byte offsets.
+const maxUnrolledArray = 8
+
+// structArray reports whether a type is an array of 1..maxUnrolledArray
+// structs that is modelled by unrolling its elements into inline struct
+// values at exact byte offsets (F42, step 3b). Zero-sized structs, structs
+// that hold a state or own memory, and structs that themselves hold an
+// unrolled array are refused.
+func structArray(t types.Type) bool {
+	if t == nil {
+		return false
+	}
+	u, ok := t.Underlying().(*types.Array)
+	if !ok || u.Len() <= 0 || u.Len() > maxUnrolledArray {
+		return false
+	}
+	elem := u.Elem()
+	if !isStructType(elem) || zeroSized(elem) {
+		return false
+	}
+	if _, stateful := holdsState(elem); stateful {
+		return false
+	}
+	if holdsUnrolledArray(elem) {
+		return false
+	}
+	_, modelled := layoutOf(elem)
+	return modelled
+}
+
+// holdsUnrolledArray reports whether a value of type t is or holds through
+// struct fields an array other than a numberArray or zero-length array.
+// Used to prevent nested unrolled arrays (8x8 blowup).
+func holdsUnrolledArray(t types.Type) bool {
+	switch u := t.Underlying().(type) {
+	case *types.Array:
+		return u.Len() != 0 && !numberArray(t)
+	case *types.Struct:
+		for field := range u.Fields() {
+			if field.Name() != "_" && holdsUnrolledArray(field.Type()) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// unrolledAt extracts element index (0 <= index < N) from an unrolled array
+// value val of type t ([N]S), returning a direct slice when index is a
+// constant in bounds and a length-N Ite chain per leaf otherwise.
+func unrolledAt(val value, t types.Type, index *logic.Term) value {
+	n := int(arrayLen(t))
+	stride := len(val) / n
+	if index.Op == logic.OpIntLit && index.Big == nil && index.Val >= 0 && index.Val < int64(n) {
+		lo := int(index.Val) * stride
+		return slices.Clip(val[lo : lo+stride])
+	}
+	out := make(value, stride)
+	for j := range stride {
+		term := val[(n-1)*stride+j]
+		for k := n - 2; k >= 0; k-- {
+			term = logic.Ite(logic.Eq(index, logic.IntLit(int64(k))), val[k*stride+j], term)
+		}
+		out[j] = term
+	}
+	return out
+}
+
+// unrolledSet returns a copy of unrolled array value val of type t with
+// element index replaced by elemVal.
+func unrolledSet(val value, t types.Type, index *logic.Term, elemVal value) value {
+	n := int(arrayLen(t))
+	stride := len(val) / n
+	out := slices.Clone(val)
+	if index.Op == logic.OpIntLit && index.Big == nil && index.Val >= 0 && index.Val < int64(n) {
+		copy(out[int(index.Val)*stride:], elemVal)
+		return out
+	}
+	for k := range n {
+		eq := logic.Eq(index, logic.IntLit(int64(k)))
+		for j := range stride {
+			out[k*stride+j] = logic.Ite(eq, elemVal[j], val[k*stride+j])
+		}
+	}
+	return out
 }
 
 // numberArray reports whether a type is an array of numbers or booleans:
@@ -602,7 +702,7 @@ func heldReason(t types.Type) string {
 func holdsArray(t types.Type) bool {
 	switch u := t.Underlying().(type) {
 	case *types.Array:
-		return u.Len() != 0 && !numberArray(t)
+		return u.Len() != 0 && !numberArray(t) && !structArray(t)
 	case *types.Struct:
 		for field := range u.Fields() {
 			if field.Name() != "_" && holdsArray(field.Type()) {
@@ -806,6 +906,18 @@ func (pv *pkgVerifier) cellsOf(t types.Type) []cell {
 	u, isStruct := t.Underlying().(*types.Struct)
 	leaves, _ := layoutOf(t)
 	if array, ok := t.Underlying().(*types.Array); ok {
+		if structArray(t) {
+			elemCells := pv.cellsOf(array.Elem())
+			size := pv.pass.TypesSizes.Sizeof(array.Elem())
+			cells := make([]cell, 0, int(array.Len())*len(elemCells))
+			for k := range array.Len() {
+				for _, c := range elemCells {
+					c.off += k * size
+					cells = append(cells, c)
+				}
+			}
+			return cells
+		}
 		elem := pv.cellsOf(array.Elem())[0]
 		elem.run, elem.unit = array.Len(), pv.pass.TypesSizes.Sizeof(array.Elem())
 		return []cell{elem}
@@ -837,11 +949,12 @@ func (pv *pkgVerifier) cellsOf(t types.Type) []cell {
 			continue
 		}
 		if isArray(field.Type()) {
-			// The run of the array, in the region of its elements, from
-			// the field's offset.
-			run := pv.cellsOf(field.Type())[0]
-			run.off += offsets[i]
-			cells = append(cells, run)
+			// The run of a number array, or the unrolled cells of a struct
+			// array, shifted by the field's offset.
+			for _, c := range pv.cellsOf(field.Type()) {
+				c.off += offsets[i]
+				cells = append(cells, c)
+			}
 			continue
 		}
 		if _, nested := field.Type().Underlying().(*types.Struct); nested {
@@ -920,6 +1033,13 @@ func (pv *pkgVerifier) offsetsOf(outer, inner types.Type) []int64 {
 	walk = func(t types.Type, base int64) {
 		if types.IdenticalIgnoreTags(t.Underlying(), inner.Underlying()) {
 			offsets = append(offsets, base)
+		}
+		if arr, ok := t.Underlying().(*types.Array); ok && structArray(t) {
+			size := pv.pass.TypesSizes.Sizeof(arr.Elem())
+			for k := range arr.Len() {
+				walk(arr.Elem(), base+k*size)
+			}
+			return
 		}
 		st, ok := t.Underlying().(*types.Struct)
 		if !ok {

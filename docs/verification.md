@@ -3730,7 +3730,9 @@ func (h *histogram) Count(b byte) {
 
 A pointer to an element, such as `&h.counts[b]`, points to that element alone, and a callee that writes through it changes no other element. A pointer to such a struct converts to an interface or an error as any other pointer to a struct does, and the struct's footprint holds its arrays.
 
-A struct that holds an array of anything but numbers and booleans, such as `[2]string`, is not supported yet:
+A struct (or local value) can also hold an array of 1 to 8 non-zero-sized structs whose elements hold no state, own no memory, and hold no other unrolled array (`[3]item`, `[8]event`). Indexing, slicing (`s.a[:]`), taking element addresses (`&s.a[i]`), calling pointer-receiver methods (`s.a[i].Reset()`), `range`, `Modifies s.a` / `Modifies s.a[i]`, and formulas (`s.a[i].f`, `|s.a|`, `within(&s.a[i], s)`) are supported; comparing two arrays of structs with `==` or `=` is not supported.
+
+A struct that holds an array of strings, references, more than 8 structs, zero-sized structs, or stateful/owned structs, such as `[2]string`, is not supported yet:
 
 ```go
 type names struct {
@@ -3786,7 +3788,7 @@ Two parameters of type `*[N]T` are not assumed apart (unlike slices); state `apa
 
 ### What arrays do not support yet
 
-An array of anything but numbers and booleans is not supported:
+An array of anything other than numbers, booleans, or 1 to 8 stateless non-zero-sized structs is not supported:
 
 ```go
 // @Ensures True

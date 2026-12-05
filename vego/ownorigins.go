@@ -908,7 +908,7 @@ func (v *fnVerifier) ownLiteral(fl *ownFlow, lit *ast.CompositeLit, f *ownFact, 
 			}
 			continue
 		}
-		if !isStruct {
+		if !isStruct && !isArray(object) {
 			v.ownStoreMemory(fl, value, kind, f, "stored into what the literal at "+v.placeOf(lit.Pos())+" makes")
 			continue
 		}
@@ -1468,6 +1468,8 @@ func (v *fnVerifier) ownDeeper(result, arg types.Type) bool {
 		}
 		switch u := t.Underlying().(type) {
 		case *types.Slice:
+			return walk(u.Elem(), false)
+		case *types.Array:
 			return walk(u.Elem(), false)
 		case *types.Map:
 			return walk(u.Key(), false) || walk(u.Elem(), false)

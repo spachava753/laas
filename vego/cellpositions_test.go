@@ -111,6 +111,12 @@ func subValues(sizes types.Sizes, t types.Type, off int64) []subValue {
 			out = append(out, subValues(sizes, field.Type(), off+offsets[i])...)
 		case *types.Array:
 			out = append(out, subValue{field.Type(), off + offsets[i]})
+			if arr := field.Type().Underlying().(*types.Array); structArray(field.Type()) {
+				esize := sizes.Sizeof(arr.Elem())
+				for k := range arr.Len() {
+					out = append(out, subValues(sizes, arr.Elem(), off+offsets[i]+k*esize)...)
+				}
+			}
 		}
 	}
 	return out
@@ -209,7 +215,11 @@ func layoutTypes(r *rand.Rand, pkg *types.Package, n int) []types.Type {
 		for i := range 1 + r.Intn(4) {
 			ft := leaf()
 			if depth > 0 && r.Intn(3) == 0 {
-				ft = structOf(depth - 1)
+				if inner := structOf(depth - 1); depth == 1 && r.Intn(3) == 0 && !zeroSized(inner) && !holdsUnrolledArray(inner) {
+					ft = types.NewArray(inner, int64(1+r.Intn(4)))
+				} else {
+					ft = inner
+				}
 			}
 			name := fmt.Sprintf("F%d", i)
 			if r.Intn(2) == 0 {
@@ -251,6 +261,23 @@ func TestCellPositions(t *testing.T) {
 		}
 		if checked < 1000 {
 			t.Fatalf("%s: only %d of the generated types were laid out", goarch, checked)
+		}
+		// Explicit 386-critical shape: element struct S holds [2]int64
+		// alongside int32 so Sizeof(S) == 20 (not a multiple of 8 on 386),
+		// placed inside [4]S after a byte field.
+		elem := types.NewStruct([]*types.Var{
+			types.NewField(token.NoPos, pkg, "X", types.Typ[types.Int32], false),
+			types.NewField(token.NoPos, pkg, "W", types.NewArray(types.Typ[types.Int64], 2), false),
+		}, nil)
+		outer := types.NewStruct([]*types.Var{
+			types.NewField(token.NoPos, pkg, "Pad", types.Typ[types.Byte], false),
+			types.NewField(token.NoPos, pkg, "A", types.NewArray(elem, 4), false),
+			types.NewField(token.NoPos, pkg, "Tail", types.Typ[types.Int16], false),
+		}, nil)
+		for _, count := range []int64{1, 3} {
+			if problems := checkLayout(pv, outer, count, layoutOfVerifier); len(problems) > 0 {
+				t.Fatalf("%s [4]struct{X int32; W [2]int64}: %v", goarch, problems[0])
+			}
 		}
 	}
 }

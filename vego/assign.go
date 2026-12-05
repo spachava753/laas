@@ -61,6 +61,8 @@ type lvalue struct {
 	// other fields locate the whole array.
 	element      ast.Expr
 	elementIndex *logic.Term
+	arrayType    types.Type
+	elemLo       int
 }
 
 // place determines what kind of storage an assignment target is, without
@@ -127,7 +129,12 @@ func (v *fnVerifier) place(e ast.Expr) lvalue {
 			if lv.element != nil || !(lv.kind == placeLocal || lv.kind == placeMem) || lv.global != nil || lv.boxGlobal != nil {
 				v.unsupported(e.Pos(), rAssignTarget, fmt.Sprintf("only elements of arrays that local variables hold or that lie in a struct can be assigned, not those of %s", types.ExprString(e.X)))
 			}
-			lv.pos, lv.text, lv.element, lv.typ = e.Pos(), types.ExprString(e), e.Index, t.Underlying().(*types.Array).Elem()
+			elem := t.Underlying().(*types.Array).Elem()
+			if structArray(t) && lv.kind == placeMem {
+				lv = lvalue{kind: placeMem, pos: e.Pos(), text: types.ExprString(e), box: lv.box, slice: e.X, index: e.Index, typ: elem, cells: v.cellsOf(elem)}
+				break
+			}
+			lv.pos, lv.text, lv.element, lv.arrayType, lv.typ = e.Pos(), types.ExprString(e), e.Index, t, elem
 			break
 		}
 		if isMap(t) && mapModelled(t) {
@@ -205,7 +212,12 @@ func (v *fnVerifier) fieldPlace(e *ast.SelectorExpr) lvalue {
 		if lv.kind == placeMem {
 			lv.cells, lv.offset = lv.cells[lo:hi], lv.offset+v.fieldOffset(lv.typ, index)
 		}
-		lv.lo, lv.typ = lv.lo+lo, field.Type()
+		if lv.kind == placeLocal && lv.element != nil {
+			lv.elemLo += lo
+		} else {
+			lv.lo += lo
+		}
+		lv.typ = field.Type()
 	}
 	return lv
 }
@@ -225,6 +237,12 @@ func (v *fnVerifier) lvalue(e ast.Expr, st *state, guard []*logic.Term) lvalue {
 		pointer := v.boxedPointer(st, lv.boxGlobal)
 		lv.ref, lv.at = pointer[0], pointer[1]
 		lv.cells = ownPlace(lv.cells)
+	case lv.kind == placeMem && lv.slice != nil && isArray(v.info.TypeOf(lv.slice)):
+		header := v.arrayHeader(lv.slice, st, guard)
+		index := v.expr(lv.index, st, guard)
+		v.checkIndex(st, guard, header[2], index, lv.pos)
+		slice := types.NewSlice(v.info.TypeOf(lv.slice).Underlying().(*types.Array).Elem())
+		lv.ref, lv.at = header[0], v.elementAt(header, slice, index)
 	case lv.box != nil:
 		// A variable that an assignment creates has no place yet.
 		if id, ok := ast.Unparen(e).(*ast.Ident); ok && v.info.Defs[id] != nil {
@@ -263,7 +281,7 @@ func (v *fnVerifier) lvalue(e ast.Expr, st *state, guard []*logic.Term) lvalue {
 	}
 	if lv.element != nil {
 		lv.elementIndex = v.expr(lv.element, st, guard)
-		n := arrayLen(v.info.TypeOf(ast.Unparen(e).(*ast.IndexExpr).X))
+		n := arrayLen(lv.arrayType)
 		v.checkIndex(st, guard, logic.IntLit(n), lv.elementIndex, lv.pos)
 	}
 	return lv
@@ -288,6 +306,8 @@ func (v *fnVerifier) holderOf(lv lvalue) types.Type {
 		// The storage of an assigned package-level variable lies in
 		// regions of its own.
 		return nil
+	case lv.slice != nil && isArray(v.info.TypeOf(lv.slice)):
+		holder = v.info.TypeOf(lv.slice).Underlying().(*types.Array).Elem()
 	case lv.box != nil:
 		holder = storedAs(lv.box.Type())
 	case lv.boxGlobal != nil:
@@ -338,6 +358,15 @@ func (v *fnVerifier) loadRecorded(lv lvalue, st *state, guard []*logic.Term, sta
 			v.unsupported(lv.pos, rAssignInPlace, "this operand cannot be read and updated in place")
 		}
 		if lv.element != nil {
+			if structArray(lv.arrayType) {
+				arrLen := len(mustLayout(lv.arrayType))
+				arrVal := whole[lv.lo : lv.lo+arrLen]
+				if _, captured := v.captured[lv.local]; captured {
+					arrVal = v.readCapturedPart(st, guard, start, lv.local, lv.lo, arrLen, lv.text, lv.pos)
+				}
+				elemVal := unrolledAt(arrVal, lv.arrayType, lv.elementIndex)
+				return elemVal[lv.elemLo : lv.elemLo+len(lv.leaves)]
+			}
 			array := whole[lv.lo]
 			if _, captured := v.captured[lv.local]; captured {
 				array = v.readCapturedPart(st, guard, start, lv.local, lv.lo, 1, lv.text, lv.pos)[0]
@@ -405,10 +434,19 @@ func (v *fnVerifier) store(lv lvalue, val value, st *state) {
 			whole = zeroValue(lv.local.Type())
 		}
 		if lv.element != nil {
-			// What is written, and where, may have been read from the
-			// array, as in a[i] = a[i-1] + 1; see apart.
-			array := whole[lv.lo]
-			whole[lv.lo] = logic.Store(array, v.apart(st, lv.elementIndex, array.Sort), v.apart(st, val[0], array.Sort))
+			if structArray(lv.arrayType) {
+				arrLen := len(mustLayout(lv.arrayType))
+				arrVal := whole[lv.lo : lv.lo+arrLen]
+				elemVal := slices.Clone(unrolledAt(arrVal, lv.arrayType, lv.elementIndex))
+				copy(elemVal[lv.elemLo:], val)
+				updated := unrolledSet(arrVal, lv.arrayType, lv.elementIndex, elemVal)
+				copy(whole[lv.lo:], updated)
+			} else {
+				// What is written, and where, may have been read from the
+				// array, as in a[i] = a[i-1] + 1; see apart.
+				array := whole[lv.lo]
+				whole[lv.lo] = logic.Store(array, v.apart(st, lv.elementIndex, array.Sort), v.apart(st, val[0], array.Sort))
+			}
 		} else {
 			copy(whole[lv.lo:], val)
 		}
