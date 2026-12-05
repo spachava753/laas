@@ -96,6 +96,7 @@ func (pv *pkgVerifier) solveErrOrigins() *pkgErrOrigins {
 
 	var verified []*funcInfo
 	unsafeByFn := map[*funcInfo]map[*types.Var]bool{}
+	reassignedByFn := map[*funcInfo]map[*types.Var]bool{}
 	for _, fn := range pv.order {
 		if fn.decl == nil || fn.decl.Body == nil || fn.closure != nil {
 			continue
@@ -112,7 +113,7 @@ func (pv *pkgVerifier) solveErrOrigins() *pkgErrOrigins {
 			}
 		}
 		pe.fnReturns[fn.obj] = rets
-		unsafeByFn[fn] = pv.unsafeErrVars(sig, fn.decl.Body)
+		unsafeByFn[fn], reassignedByFn[fn] = pv.unsafeErrVars(sig, fn.decl.Body)
 	}
 
 	// Converge same-package verified helper error return summaries.
@@ -122,11 +123,12 @@ func (pv *pkgVerifier) solveErrOrigins() *pkgErrOrigins {
 		for _, fn := range verified {
 			sig := fn.obj.Type().(*types.Signature)
 			w := &errOriginWalker{
-				pv:      pv,
-				pe:      pe,
-				sig:     sig,
-				unsafe:  unsafeByFn[fn],
-				returns: make([]errOriginResult, sig.Results().Len()),
+				pv:         pv,
+				pe:         pe,
+				sig:        sig,
+				unsafe:     unsafeByFn[fn],
+				reassigned: reassignedByFn[fn],
+				returns:    make([]errOriginResult, sig.Results().Len()),
 			}
 			for i := range sig.Results().Len() {
 				if isError(sig.Results().At(i).Type()) {
@@ -166,12 +168,13 @@ func (pv *pkgVerifier) solveErrOrigins() *pkgErrOrigins {
 	for _, fn := range verified {
 		sig := fn.obj.Type().(*types.Signature)
 		w := &errOriginWalker{
-			pv:       pv,
-			pe:       pe,
-			sig:      sig,
-			unsafe:   unsafeByFn[fn],
-			returns:  make([]errOriginResult, sig.Results().Len()),
-			snapshot: true,
+			pv:         pv,
+			pe:         pe,
+			sig:        sig,
+			unsafe:     unsafeByFn[fn],
+			reassigned: reassignedByFn[fn],
+			returns:    make([]errOriginResult, sig.Results().Len()),
+			snapshot:   true,
 		}
 		w.walkBody(fn.decl.Body)
 	}
@@ -179,23 +182,32 @@ func (pv *pkgVerifier) solveErrOrigins() *pkgErrOrigins {
 }
 
 // unsafeErrVars identifies variables in body whose error origin cannot be
-// tracked flow-sensitively: parameters, addressed variables, variables
-// assigned inside nested function literals (including defers), and any
-// variable assigned in a function containing goto.
-func (pv *pkgVerifier) unsafeErrVars(sig *types.Signature, body *ast.BlockStmt) map[*types.Var]bool {
+// tracked flow-sensitively (unsafe: parameters, addressed variables, variables
+// assigned inside nested function literals including defers, and any variable
+// in a function containing goto) and variables reassigned anywhere in body
+// (reassigned: clobbered upon entering nested function literals, S2-3).
+func (pv *pkgVerifier) unsafeErrVars(sig *types.Signature, body *ast.BlockStmt) (map[*types.Var]bool, map[*types.Var]bool) {
 	unsafe := map[*types.Var]bool{}
+	reassigned := map[*types.Var]bool{}
 	if sig.Recv() != nil {
 		unsafe[sig.Recv()] = true
+		reassigned[sig.Recv()] = true
 	}
 	for p := range sig.Params().Variables() {
 		unsafe[p] = true
+		reassigned[p] = true
+	}
+	// Named results can be overwritten by explicit return statements before
+	// a deferred literal executes, so nested literals cannot trust their value.
+	for r := range sig.Results().Variables() {
+		reassigned[r] = true
 	}
 	hasGoto := false
 	litDepth := 0
-	markAssigned := func(e ast.Expr) {
+	markVar := func(dst map[*types.Var]bool, e ast.Expr) {
 		if id, ok := ast.Unparen(e).(*ast.Ident); ok {
 			if v, ok := pv.info.Uses[id].(*types.Var); ok && !v.IsField() {
-				unsafe[v] = true
+				dst[v] = true
 			}
 		}
 	}
@@ -211,27 +223,39 @@ func (pv *pkgVerifier) unsafeErrVars(sig *types.Signature, body *ast.BlockStmt) 
 				switch inner := inner.(type) {
 				case *ast.AssignStmt:
 					for _, lhs := range inner.Lhs {
-						markAssigned(lhs)
+						markVar(unsafe, lhs)
+						markVar(reassigned, lhs)
 					}
 				case *ast.RangeStmt:
-					markAssigned(inner.Key)
-					markAssigned(inner.Value)
+					markVar(unsafe, inner.Key)
+					markVar(unsafe, inner.Value)
+					markVar(reassigned, inner.Key)
+					markVar(reassigned, inner.Value)
 				case *ast.UnaryExpr:
 					if inner.Op == token.AND {
-						markAssigned(inner.X)
+						markVar(unsafe, inner.X)
+						markVar(reassigned, inner.X)
 					}
 				}
 				return true
 			})
 			litDepth--
 			return
+		case *ast.AssignStmt:
+			for _, lhs := range n.Lhs {
+				markVar(reassigned, lhs)
+			}
+		case *ast.RangeStmt:
+			markVar(reassigned, n.Key)
+			markVar(reassigned, n.Value)
 		case *ast.BranchStmt:
 			if n.Tok == token.GOTO {
 				hasGoto = true
 			}
 		case *ast.UnaryExpr:
 			if n.Op == token.AND {
-				markAssigned(n.X)
+				markVar(unsafe, n.X)
+				markVar(reassigned, n.X)
 			}
 		}
 		ast.Inspect(n, func(child ast.Node) bool {
@@ -243,13 +267,21 @@ func (pv *pkgVerifier) unsafeErrVars(sig *types.Signature, body *ast.BlockStmt) 
 				return false
 			}
 			switch child := child.(type) {
+			case *ast.AssignStmt:
+				for _, lhs := range child.Lhs {
+					markVar(reassigned, lhs)
+				}
+			case *ast.RangeStmt:
+				markVar(reassigned, child.Key)
+				markVar(reassigned, child.Value)
 			case *ast.BranchStmt:
 				if child.Tok == token.GOTO {
 					hasGoto = true
 				}
 			case *ast.UnaryExpr:
 				if child.Op == token.AND {
-					markAssigned(child.X)
+					markVar(unsafe, child.X)
+					markVar(reassigned, child.X)
 				}
 			}
 			return true
@@ -262,15 +294,17 @@ func (pv *pkgVerifier) unsafeErrVars(sig *types.Signature, body *ast.BlockStmt) 
 			if id, ok := n.(*ast.Ident); ok {
 				if v, ok := pv.info.Defs[id].(*types.Var); ok && !v.IsField() {
 					unsafe[v] = true
+					reassigned[v] = true
 				}
 				if v, ok := pv.info.Uses[id].(*types.Var); ok && !v.IsField() {
 					unsafe[v] = true
+					reassigned[v] = true
 				}
 			}
 			return true
 		})
 	}
-	return unsafe
+	return unsafe, reassigned
 }
 
 type errEnv struct {
@@ -337,6 +371,7 @@ type errOriginWalker struct {
 	pe           *pkgErrOrigins
 	sig          *types.Signature
 	unsafe       map[*types.Var]bool
+	reassigned   map[*types.Var]bool
 	returns      []errOriginResult
 	snapshot     bool
 	breaks       []errLabelTarget
@@ -667,8 +702,13 @@ func (w *errOriginWalker) recordReturn(ret *ast.ReturnStmt, env *errEnv) {
 	if len(ret.Results) == 1 && resTuple.Len() > 1 {
 		vals := w.evalMulti(ret.Results[0], resTuple.Len(), env)
 		for i := range resTuple.Len() {
-			if isError(resTuple.At(i).Type()) {
-				w.returns[i] = errOriginJoin(w.returns[i], vals[i])
+			v := resTuple.At(i)
+			if isError(v.Type()) {
+				r := vals[i]
+				if w.unsafe[v] {
+					r = errOriginUnknown()
+				}
+				w.returns[i] = errOriginJoin(w.returns[i], r)
 			}
 		}
 		return
@@ -676,6 +716,9 @@ func (w *errOriginWalker) recordReturn(ret *ast.ReturnStmt, env *errEnv) {
 	for i, expr := range ret.Results {
 		val := w.evalExpr(expr, env)
 		if i < resTuple.Len() && isError(resTuple.At(i).Type()) {
+			if w.unsafe[resTuple.At(i)] {
+				val = errOriginUnknown()
+			}
 			w.returns[i] = errOriginJoin(w.returns[i], val)
 		}
 	}
@@ -760,9 +803,15 @@ func (w *errOriginWalker) evalExpr(e ast.Expr, env *errEnv) errOriginResult {
 		return errOriginUnknown()
 	case *ast.FuncLit:
 		// Walk nested literal body with an isolated walker so its returns and
-		// breaks never affect the enclosing function (outer vars assigned in
-		// any literal are already in w.unsafe).
+		// breaks never affect the enclosing function. Outer variables reassigned
+		// anywhere in the enclosing function (or named results) are clobbered to
+		// unknown because the literal may run after a later assignment (S2-3).
 		litEnv := env.clone()
+		for v := range w.reassigned {
+			if isError(v.Type()) && (v.Pos() < n.Pos() || v.Pos() >= n.End()) {
+				litEnv.vars[v] = errOriginUnknown()
+			}
+		}
 		if n.Type.Params != nil {
 			for _, f := range n.Type.Params.List {
 				for _, name := range f.Names {
@@ -787,12 +836,13 @@ func (w *errOriginWalker) evalExpr(e ast.Expr, env *errEnv) errOriginResult {
 			litRet = make([]errOriginResult, litSig.Results().Len())
 		}
 		child := &errOriginWalker{
-			pv:       w.pv,
-			pe:       w.pe,
-			sig:      litSig,
-			unsafe:   w.unsafe,
-			returns:  litRet,
-			snapshot: w.snapshot,
+			pv:         w.pv,
+			pe:         w.pe,
+			sig:        litSig,
+			unsafe:     w.unsafe,
+			reassigned: w.reassigned,
+			returns:    litRet,
+			snapshot:   w.snapshot,
 		}
 		child.walkStmts(n.Body.List, litEnv)
 		return errOriginUnknown()
@@ -938,6 +988,9 @@ func (w *errOriginWalker) evalCall(call *ast.CallExpr, env *errEnv) []errOriginR
 	}
 	// fmt.Errorf wraps any %w operand (any error-typed or interface-typed arg).
 	if errorConstructor(callee) && callee.Name() == "Errorf" {
+		if call.Ellipsis.IsValid() {
+			return out
+		}
 		if len(call.Args) == 1 {
 			if tup, ok := w.pv.info.TypeOf(call.Args[0]).(*types.Tuple); ok && tup.Len() > 1 {
 				return out
@@ -979,7 +1032,7 @@ func (w *errOriginWalker) evalCall(call *ast.CallExpr, env *errEnv) []errOriginR
 			if i < origSig.Results().Len() && isError(sig.Results().At(i).Type()) {
 				v := origSig.Results().At(i)
 				if slices.ContainsFunc(entry.vouches, func(f trustFormula) bool {
-					return f.text == v.Name() || f.text == "result" || f.text == fmt.Sprintf("result%d", i+1)
+					return f.text == v.Name() || (origSig.Results().Len() == 1 && f.text == "result") || f.text == fmt.Sprintf("result%d", i+1)
 				}) {
 					out[i] = errOriginKnown()
 				}
@@ -1015,6 +1068,9 @@ func (pv *pkgVerifier) errorOriginAtCall(arg ast.Expr, verifiedNode bool) errOri
 		if errorConstructor(callee) {
 			if callee.Name() == "New" {
 				return errOriginKnown()
+			}
+			if e.Ellipsis.IsValid() {
+				return errOriginUnknown()
 			}
 			// fmt.Errorf: only known if every non-format arg cannot wrap unknown code.
 			res := errOriginKnown()

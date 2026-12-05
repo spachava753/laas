@@ -421,7 +421,8 @@ func (pv *pkgVerifier) scanMutations(im *pkgImmutability) {
 		}
 	}
 
-	recordFieldOrTypeTarget := func(lhs ast.Expr, tok token.Token, reason string) {
+	var recordFieldOrTypeTarget func(lhs ast.Expr, tok token.Token, reason string)
+	recordFieldOrTypeTarget = func(lhs ast.Expr, tok token.Token, reason string) {
 		lhs = ast.Unparen(lhs)
 		switch lhs := lhs.(type) {
 		case *ast.Ident:
@@ -461,6 +462,15 @@ func (pv *pkgVerifier) scanMutations(im *pkgImmutability) {
 			pv.markWholeMutated(im, pv.info.TypeOf(lhs), reason, nil)
 		case *ast.IndexExpr:
 			pv.markWholeMutated(im, pv.info.TypeOf(lhs), reason, nil)
+			if xt := pv.info.TypeOf(lhs.X); xt != nil {
+				if _, isArr := xt.Underlying().(*types.Array); isArr {
+					recordFieldOrTypeTarget(lhs.X, token.ASSIGN, reason)
+				} else if el, isPtr := ptrElem(xt); isPtr {
+					if _, isArr := el.Underlying().(*types.Array); isArr {
+						recordFieldOrTypeTarget(lhs.X, token.ASSIGN, reason)
+					}
+				}
+			}
 		}
 	}
 
@@ -3669,9 +3679,9 @@ func (w *rankWalker) evalFieldSelect(e *ast.SelectorExpr, sel *types.Selection, 
 	if id, ok := ast.Unparen(e.X).(*ast.Ident); ok {
 		if v, ok := w.pv.info.Uses[id].(*types.Var); ok {
 			if pIdx, isParam := w.paramIndex[v]; isParam && v != w.recvVar && !w.assigned[v] && !w.addressed[v] {
-				// If p is a *S with immutable field f, preserve paramField so a static
-				// caller passing its own receiver `flush(e)` avoids a false self-loop.
-				if elem, isPtr := ptrElem(v.Type()); isPtr && len(sel.Index()) == 1 {
+				// If p is a *S with immutable non-container field f, preserve paramField so a static
+				// caller passing its own receiver `flush(e)` avoids a false self-loop (S2-1).
+				if elem, isPtr := ptrElem(v.Type()); isPtr && len(sel.Index()) == 1 && !w.pv.isMutableCallableContainer(ft) {
 					if ok, _ := w.pv.immutableStructField(elem, sel.Index()[0]); ok {
 						return fieldRankSet(fieldKey{kind: fieldKeyParam, paramIdx: pIdx, field: e.Sel.Name})
 					}
@@ -3732,6 +3742,12 @@ func recvFieldChain(info *types.Info, e *ast.SelectorExpr, recvVar *types.Var) (
 
 // evalReceiverFieldChain handles `r.f` (and inline `r.a.f`) on the method's own receiver.
 func (w *rankWalker) evalReceiverFieldChain(e *ast.SelectorExpr, chain []fieldStep) rankSet {
+	// S2-1: A field whose type reaches mutable callable memory (e.g. []Fn,
+	// map[K]Fn, *Fn, [1]*Fn, *mutableStruct) shares backing storage even if the
+	// field header is never reassigned or copied by value.
+	if w.pv.isMutableCallableContainer(w.pv.info.TypeOf(e)) {
+		return unboundedRankSet(fmt.Sprintf("field %s reaches mutable callable memory", types.ExprString(e)))
+	}
 	var allIdx []int
 	var names []string
 	for _, step := range chain {
@@ -4433,7 +4449,7 @@ func (w *rankWalker) applyStaticCall(call *ast.CallExpr, callee *types.Func, arg
 			}
 		}
 		ownFn := w.pv.funcs[origin]
-		if (ownFn != nil && w.pv.modifiesMutableCallable(ownFn)) || (entry != nil && w.pv.entryModifiesMutableCallable(entry, origin)) {
+		if ownFn == nil || !ownFn.annotated() || w.pv.modifiesMutableCallable(ownFn) || (entry != nil && w.pv.entryModifiesMutableCallable(entry, origin)) {
 			w.invalidateMutableContainers(env, fmt.Sprintf("call %s may modify mutable callable memory", origin.Name()))
 		}
 	case imported != nil && imported.imported != nil && imported.imported.Rank.Known:
@@ -5212,11 +5228,11 @@ func (pv *pkgVerifier) rankRefusalForLiteral(lit *ast.FuncLit) string {
 }
 
 // callNodeRankBounded reports whether node is strictly rank-bounded for the
-// call graph (Step 2): its rankNode is bounded, it is not a trusted-with-body
-// function or recursive closure, and (D3) it does not rely on value-receiver
-// copy semantics (valRecvOnly) that a pointer wrapper *S/*F could bypass.
+// call graph (Step 2): it is verified (annotated, not trusted-with-body), its
+// rankNode is bounded, and (D3) it does not rely on value-receiver copy
+// semantics (valRecvOnly) that a pointer wrapper *S/*F could bypass.
 func (pv *pkgVerifier) callNodeRankBounded(node *callNode) bool {
-	if node == nil {
+	if !pv.nodeVerified(node) {
 		return false
 	}
 	r := pv.solveRanks()
@@ -5225,9 +5241,6 @@ func (pv *pkgVerifier) callNodeRankBounded(node *callNode) bool {
 		return res != nil && res.bounded && !res.valRecvOnly
 	}
 	if node.fn == nil || node.fn.closure != nil {
-		return false
-	}
-	if pv.entryFor(node.fn.obj.FullName()) != nil {
 		return false
 	}
 	origin := pv.originOf(node.fn.obj)

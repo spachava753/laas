@@ -1314,3 +1314,76 @@ func (zeroCodeSelf) Apply(other SelfReceiver) {
 func MakeZeroCodeArgSelf() (out SelfReceiver) {
 	return zeroCodeSelf{} // want `cannot verify MakeZeroCodeArgSelf:.*conversion overhead cycle zeroCodeSelf -> zeroCodeSelf`
 }
+
+// --- Probe 35: S2-1 — slice field on pointer and value receiver structs ---
+
+type sliceFieldPtrBox struct {
+	bsPtr []Fn
+}
+
+// @Requires s != nil
+// @Ensures True
+func (s *sliceFieldPtrBox) Run() {
+	if len(s.bsPtr) > 0 && s.bsPtr[0] != nil {
+		s.bsPtr[0]() // want `this call may not end`
+	}
+}
+
+// MakeSliceFieldPtr must refuse *sliceFieldPtrBox because s.bsPtr is a mutable
+// slice container whose elements can be mutated after boxing (S2-1).
+//
+// @Ensures out != nil
+func MakeSliceFieldPtr() (out Runner) {
+	bs := make([]Fn, 1)
+	return &sliceFieldPtrBox{bsPtr: bs} // want `cannot verify MakeSliceFieldPtr:.*field s\.bsPtr reaches mutable callable memory`
+}
+
+type sliceFieldValBox struct {
+	bsVal []Fn
+}
+
+// @Ensures True
+func (s sliceFieldValBox) Run() {
+	if len(s.bsVal) > 0 && s.bsVal[0] != nil {
+		s.bsVal[0]() // want `this call may not end`
+	}
+}
+
+// MakeSliceFieldVal must refuse value conversion sliceFieldValBox because
+// copying the slice header shares the mutable backing array (S2-1).
+//
+// @Ensures out != nil
+func MakeSliceFieldVal() (out Runner) {
+	bs := make([]Fn, 1)
+	return sliceFieldValBox{bsVal: bs} // want `cannot verify MakeSliceFieldVal:.*field s\.bsVal reaches mutable callable memory`
+}
+
+// --- Probe 36: S2-1 — slice field via parameter helper (Case 2) ---
+
+type sliceParamBox struct {
+	other   SelfFn
+	bsParam []SelfFn
+}
+
+// @Requires s != nil
+// @Ensures True
+func pickSliceParam(s *sliceParamBox) (out SelfFn) {
+	if len(s.bsParam) > 0 {
+		return s.bsParam[0]
+	}
+	return nil
+}
+
+// MakeSliceFieldParam must refuse *sliceParamBox delegating s.bsParam to a
+// parameter helper (S2-1 Case 2: fieldKeyParam must not apply to mutable slice).
+//
+// @Ensures r != nil
+func MakeSliceFieldParam() (r SelfFn) {
+	return func(param SelfFn) { // want `cannot verify MakeSliceFieldParam:.*parameter #0 is used 2 times`
+		s := &sliceParamBox{other: param, bsParam: nil}
+		g := pickSliceParam(s)
+		if g != nil {
+			g(param)
+		}
+	}
+}

@@ -161,17 +161,66 @@ func LoopDeferOverwrite(param error) {
 	rankcyclelib.InspectErr(err) // want `this call may not end`
 }
 
-// triggerAllLoops has a Bump() method so InspectErr(unknownErr) reaches all Probe 6 loops.
+// triggerAllLoops has a Bump() method so InspectErr(unknownErr) reaches all Probe 6 & 8-10 loops.
 type triggerAllLoops struct{}
 
 // @Requires s != nil
 // @Ensures True
 func (triggerAllLoops) Bump(s VouchSrc) {
-	LoopParamErr(nil)       // want `this call may not end`
-	LoopSourceVouches(s)    // want `this call may not end`
-	LoopDeferOverwrite(nil) // want `this call may not end`
+	LoopParamErr(nil)                // want `this call may not end`
+	LoopSourceVouches(s)             // want `this call may not end`
+	LoopDeferOverwrite(nil)          // want `this call may not end`
+	LoopDeferCapReassign(nil)        // want `this call may not end`
+	LoopBoundLitCapReassign(nil)     // want `this call may not end`
+	_ = LoopDeferNamedResultCap(nil) // want `this call may not end`
+	LoopHelperDeferExplicit(nil)     // want `this call may not end`
 	SafeKnownErr()
 	SafeConcreteErr()
+}
+
+// --- Probe 8 (S2-3): Outer error var reassigned after defer / bound literal ---
+
+// @Ensures True
+func LoopDeferCapReassign(param error) {
+	e := errors.New("ok")
+	defer func() {
+		rankcyclelib.InspectErr(e) // want `this call may not end`
+	}()
+	e = param
+}
+
+// @Ensures True
+func LoopBoundLitCapReassign(param error) {
+	e := errors.New("ok")
+	check := func() {
+		rankcyclelib.InspectErr(e) // want `this call may not end`
+	}
+	e = param
+	check()
+}
+
+// @Ensures param = nil -> err = nil
+func LoopDeferNamedResultCap(param error) (err error) {
+	defer func() {
+		rankcyclelib.InspectErr(err) // want `this call may not end`
+	}()
+	return param
+}
+
+// --- Probe 9 (S2-4): Explicit return with deferred overwrite of named result ---
+
+// @Ensures param = nil -> err = nil
+func helperDeferExplicit(param error) (err error) {
+	defer func() {
+		err = param
+	}()
+	return errors.New("ok")
+}
+
+// @Ensures True
+func LoopHelperDeferExplicit(param error) {
+	e := helperDeferExplicit(param)
+	rankcyclelib.InspectErr(e) // want `this call may not end`
 }
 
 // SafeKnownErr verifies the positive direction of D7 in the same package:

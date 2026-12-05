@@ -6332,8 +6332,12 @@ rankcyclebad	(rankcyclebad.triggerAllLoops).Bump	2	737	0
 rankcyclebad	io.Writer.Write	5	18168	0
 rankcyclebad	rankcyclebad.ExportedFn	3	255	0
 rankcyclebad	rankcyclebad.HelperIface.Step	3	255	0
+rankcyclebad	rankcyclebad.LoopBoundLitCapReassign	3	396	0
+rankcyclebad	rankcyclebad.LoopDeferCapReassign	3	396	0
+rankcyclebad	rankcyclebad.LoopDeferNamedResultCap	10	3062	0
 rankcyclebad	rankcyclebad.LoopDeferOverwrite	3	396	0
 rankcyclebad	rankcyclebad.LoopDirect	1	46	0
+rankcyclebad	rankcyclebad.LoopHelperDeferExplicit	3	584	0
 rankcyclebad	rankcyclebad.LoopParamErr	3	192	0
 rankcyclebad	rankcyclebad.LoopSourceVouches	6	3004	0
 rankcyclebad	rankcyclebad.LoopWrapped	2	97	0
@@ -6343,6 +6347,7 @@ rankcyclebad	rankcyclebad.SafeKnownErr	3	396	0
 rankcyclebad	rankcyclebad.SibIface.Ping	3	255	0
 rankcyclebad	rankcyclebad.VouchSrc.Err	5	3805	0
 rankcyclebad	rankcyclebad.badHelper	4	1832	0
+rankcyclebad	rankcyclebad.helperDeferExplicit	7	3336	0
 rankcyclebad	rankcyclelib.InspectErr	1	70	0
 rankcyclebadclient	(*rankcyclebadclient.clientStrWrap).Write	19	47014	0
 rankcyclebadclient	(*rankcyclebadclient.clientWrap).Write	18	42743	0
@@ -6373,6 +6378,10 @@ rankcyclelib	rankcyclelib.WriteTag	7	11683	0
 rankcyclemidlib	(*rankcyclemidlib.midWriter).Write	22	58561	0
 rankcyclemidlib	io.Reader.Read	6	1014374	1
 rankcyclemidlib	rankcyclemidlib.KeepImport	2	166	0
+rankcycleunannotclient	(*rankcycleunannotclient.clientRunner).Run	5	4940	0
+rankcycleunannotclient	rankcycleunannotclient.UseAnchor	2	166	0
+rankcycleunannotlib	rankcycleunannotlib.Anchor	2	141	0
+rankcycleunannotlib	rankcycleunannotlib.UnannotRunner.Run	3	255	0
 rankval	(*rankval.countWriter).Write	15	14729	0
 rankval	(*rankval.emitA).Emit	19	25389	0
 rankval	(*rankval.emitB).Emit	13	12528	0
@@ -6444,6 +6453,7 @@ rankvalbad	(*rankvalbad.opStateEmit).RunState	16	38945	0
 rankvalbad	(*rankvalbad.ptrRecvBox).Pick	2	554	0
 rankvalbad	(*rankvalbad.revWrap).Put	8	19841	0
 rankvalbad	(*rankvalbad.selfPasser).Run	2	1551	0
+rankvalbad	(*rankvalbad.sliceFieldPtrBox).Run	11	8550	0
 rankvalbad	(*rankvalbad.stepWrap).Run	6	3776	0
 rankvalbad	(*rankvalbad.storeBomb2Seq).Run	23	29858	0
 rankvalbad	(*rankvalbad.storeBombSeq).Run	13	12021	0
@@ -6460,6 +6470,7 @@ rankvalbad	(rankvalbad.helperRecvBox).Inner	1	46	0
 rankvalbad	(rankvalbad.helperRecvBox).Outer	1	46	0
 rankvalbad	(rankvalbad.midPtrOuter).Run	8	7221	0
 rankvalbad	(rankvalbad.prePtrOuter).Run	6	3148	0
+rankvalbad	(rankvalbad.sliceFieldValBox).Run	8	4871	0
 rankvalbad	(rankvalbad.valRecvBox).Pick	1	46	0
 rankvalbad	(rankvalbad.zeroCodeSelf).Apply	1	497	0
 rankvalbad	fmt.Sprintf	1	4468	0
@@ -6512,6 +6523,9 @@ rankvalbad	rankvalbad.MakeReturnBomb2	1	83	0
 rankvalbad	rankvalbad.MakeRevWrap	1	514	0
 rankvalbad	rankvalbad.MakeSelfPasser	1	83	0
 rankvalbad	rankvalbad.MakeSliceCapture	1	565	0
+rankvalbad	rankvalbad.MakeSliceFieldParam	1	46	0
+rankvalbad	rankvalbad.MakeSliceFieldPtr	7	305	0
+rankvalbad	rankvalbad.MakeSliceFieldVal	7	305	0
 rankvalbad	rankvalbad.MakeSortFuncDup	1	46	0
 rankvalbad	rankvalbad.MakeStoreBomb	1	83	0
 rankvalbad	rankvalbad.MakeStoreBomb2	1	118	0
@@ -6545,6 +6559,7 @@ rankvalbad	rankvalbad.convFunc	3	558	0
 rankvalbad	rankvalbad.deferSetResult	1	83	0
 rankvalbad	rankvalbad.holdSelfPair	1	83	0
 rankvalbad	rankvalbad.pickParamPtr	2	554	0
+rankvalbad	rankvalbad.pickSliceParam	5	2035	0
 rankvalbad	slices.Reverse	1	4196	0
 rankvalbad	slices.SortFunc	0	0	0
 rankvalclient	(*rankvalclient.clientWrap).Run	6	5156	0
