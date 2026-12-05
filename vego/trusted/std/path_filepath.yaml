@@ -124,3 +124,61 @@ trusted:
       - "|dir| + |file| = |path|"
       - "Forall k in [0, |dir|) : dir[k] = path[k]"
       - "Forall k in [0, |file|) : file[k] = path[|dir| + k]"
+
+  path/filepath.IsAbs:
+    reason: >-
+      "IsAbs reports whether the path is absolute." On every OS (Unix,
+      Windows, Plan 9, read from internal/filepathlite in Go 1.26.6 and
+      1.27.3), the empty path is not absolute. Not said: which non-empty
+      paths are absolute, which differs between systems.
+    modifies: []
+    ensures:
+      - "|path| = 0 -> ~result"
+
+  path/filepath.FromSlash:
+    reason: >-
+      "FromSlash returns the result of replacing each slash ('/') character
+      in path with a separator character." Read from internal/filepathlite in
+      Go 1.26.6 and 1.27.3: Separator is a single ASCII byte on every OS, so
+      replacing '/' with it preserves byte length. Not said: the bytes of the
+      result, which depend on Separator.
+    modifies: []
+    ensures:
+      - "|result| = |path|"
+
+  path/filepath.ToSlash:
+    reason: >-
+      "ToSlash returns the result of replacing each separator character in
+      path with a slash ('/') character." Read from internal/filepathlite in
+      Go 1.26.6 and 1.27.3: Separator is a single ASCII byte on every OS, so
+      replacing it with '/' preserves byte length. Not said: the bytes of the
+      result, which depend on Separator.
+    modifies: []
+    ensures:
+      - "|result| = |path|"
+
+  path/filepath.IsLocal:
+    reason: >-
+      "IsLocal reports whether path, using lexical analysis only, has all of
+      these properties: is within the subtree rooted at the directory in
+      which path is evaluated; is not empty; when passed to Join will produce
+      a path that is also local..." On every OS (read from
+      internal/filepathlite in Go 1.26.6 and 1.27.3), the empty path is not
+      local. Not said: which non-empty paths are local, which differs between
+      systems.
+    modifies: []
+    ensures:
+      - "|path| = 0 -> ~result"
+
+  path/filepath.Match:
+    reason: >-
+      "Match reports whether name matches the shell file name pattern. ...
+      The only possible returned error is ErrBadPattern, when pattern is
+      malformed." Read from path/filepath/match.go in Go 1.26.6 and 1.27.3:
+      every error return is (false, ErrBadPattern), and ErrBadPattern is made
+      by errors.New, so vouches holds. Not said: which names match a valid
+      pattern.
+    vouches: [err]
+    modifies: []
+    ensures:
+      - "err != nil -> ~matched And is(err, ErrBadPattern)"

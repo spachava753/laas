@@ -409,3 +409,17 @@ func TwoBufiosMayAliasUnverified(w1, w2 io.Writer) (err error) {
 	}
 	return emit(b2, "b") // want `converting b2 to io.Writer requires ready\(b2\)` `emit may modify the footprint of b2, which TwoBufiosMayAliasUnverified may not modify`
 }
+
+// SplitN with an arbitrary positive limit may reserve more than the declared
+// memory allows when n is unbounded.
+// @Requires n > 0
+// @Ensures True
+func SplitNUnbounded(s string, n int) (parts []string) {
+	return strings.SplitN(s, "=", n) // want `vego: precondition of SplitN may not hold under the declared memory:`
+}
+
+// @Requires n > 0
+// @Ensures True
+func SplitAfterNUnbounded(s string, n int) (parts []string) {
+	return strings.SplitAfterN(s, "=", n) // want `vego: precondition of SplitAfterN may not hold under the declared memory:`
+}

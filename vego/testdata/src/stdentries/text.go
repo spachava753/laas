@@ -218,3 +218,84 @@ func Copies(b []byte, count int) (result []byte) {
 	}
 	return result
 }
+
+// SplitHeader splits a header line into at most two parts without bounding s.
+//
+// @Ensures 1 <= |parts| And |parts| <= 2
+func SplitHeader(line string) (parts []string) {
+	return strings.SplitN(line, ":", 2)
+}
+
+// SplitTwoOrder splits two strings in both orders and mutates each fresh slice.
+//
+// @Ensures |a| <= 2 And |b| <= 2
+func SplitTwoOrder(s, t string, swap bool) (a, b []string) {
+	if swap {
+		b = strings.SplitN(t, "=", 2)
+		a = strings.SplitAfterN(s, "=", 2)
+	} else {
+		a = strings.SplitAfterN(s, "=", 2)
+		b = strings.SplitN(t, "=", 2)
+	}
+	if len(a) > 0 {
+		a[0] = "k"
+	}
+	if len(b) > 0 {
+		b[0] = "v"
+	}
+	return a, b
+}
+
+// SplitNTooBig asks for an unbounded number of parts without bounding s.
+//
+// @Requires n > 0
+// @Ensures True
+func SplitNTooBig(s string, n int) (parts []string) {
+	return strings.SplitN(s, ",", n) // want `precondition of SplitN may not hold`
+}
+
+// StripBoth trims leading prefix and trailing suffix using CutPrefix/CutSuffix.
+//
+// @Ensures |result| <= |s|
+func StripBoth(s string) (result string) {
+	s, _ = strings.CutPrefix(s, "http://")
+	s, _ = strings.CutSuffix(s, "/")
+	return strings.Trim(s, " \t")
+}
+
+// CutPrefixWrong claims after is always shorter even when prefix was not found.
+//
+// @Ensures |after| < |s|
+func CutPrefixWrong(s string) (after string) {
+	after, _ = strings.CutPrefix(s, "x")
+	return after // want `postcondition may not hold: \|after\| < \|s\|`
+}
+
+// FindRune checks ContainsRune, IndexRune, ContainsAny, and IndexAny.
+//
+// @Ensures i >= 0 -> s[i] = ':'
+func FindRune(s string) (i int) {
+	if !strings.ContainsRune(s, ':') {
+		return -1
+	}
+	if !strings.ContainsAny(s, ":/") {
+		return -1
+	}
+	_ = strings.IndexAny(s, ":/")
+	return strings.IndexRune(s, ':')
+}
+
+// TitleShort converts a short string to title case.
+//
+// @Requires |s| <= 100
+// @Ensures True
+func TitleShort(s string) (result string) {
+	return strings.ToTitle(s)
+}
+
+// TitleUnbounded forgets the length bound of ToTitle.
+//
+// @Ensures True
+func TitleUnbounded(s string) (result string) {
+	return strings.ToTitle(s) // want `precondition of ToTitle may not hold`
+}

@@ -67,3 +67,79 @@ trusted:
     ensures:
       - "0 <= r And r < 128 -> (result <-> ('a' <= r And r <= 'z'))"
       - "(r < 0 Or r > 1114111) -> ~result"
+
+  unicode.IsNumber:
+    reason: >-
+      "IsNumber reports whether the rune is a number (category N)." The
+      numbers of ASCII are '0' to '9', and a negative value or one above
+      MaxRune is no character. Not said: which other characters are numbers.
+    modifies: []
+    ensures:
+      - "0 <= r And r < 128 -> (result <-> ('0' <= r And r <= '9'))"
+      - "(r < 0 Or r > 1114111) -> ~result"
+
+  unicode.IsPrint:
+    reason: >-
+      "IsPrint reports whether the rune is defined as printable by Go." The
+      printable characters of ASCII are space (0x20) through tilde (0x7E),
+      and a negative value or one above MaxRune is no character. Not said:
+      which other characters are printable.
+    modifies: []
+    ensures:
+      - "0 <= r And r < 128 -> (result <-> (32 <= r And r <= 126))"
+      - "(r < 0 Or r > 1114111) -> ~result"
+
+  unicode.ToLower:
+    reason: >-
+      "ToLower maps the rune to lower case." Read from the source of Go
+      1.26.6 and 1.27.3 (unicode/letter.go, ToLower and to): ASCII upper case
+      letters 'A' to 'Z' map to 'a' to 'z'; every other value at most
+      MaxASCII (including negative values) and every value above MaxRune is
+      returned unchanged. Not said: case mappings of non-ASCII code points.
+    modifies: []
+    ensures:
+      - "('A' <= r And r <= 'Z') -> result = r + 32"
+      - "(r < 128 And ~('A' <= r And r <= 'Z')) -> result = r"
+      - "r > 1114111 -> result = r"
+
+  unicode.ToUpper:
+    reason: >-
+      "ToUpper maps the rune to upper case." Read from the source of Go
+      1.26.6 and 1.27.3 (unicode/letter.go, ToUpper and to): ASCII lower case
+      letters 'a' to 'z' map to 'A' to 'Z'; every other value at most
+      MaxASCII (including negative values) and every value above MaxRune is
+      returned unchanged. Not said: case mappings of non-ASCII code points.
+    modifies: []
+    ensures:
+      - "('a' <= r And r <= 'z') -> result = r - 32"
+      - "(r < 128 And ~('a' <= r And r <= 'z')) -> result = r"
+      - "r > 1114111 -> result = r"
+
+  unicode.Is:
+    reason: >-
+      "Is reports whether the rune is in the specified table of ranges." Read
+      from the source of Go 1.26.6 and 1.27.3 (unicode/letter.go, Is, is16,
+      is32): it dereferences rangeTab and computes (r - Lo) % Stride when
+      Stride != 1, so rangeTab must be non-nil and every Range16 and Range32
+      entry must have Stride > 0 to avoid nil dereference or division by
+      zero. Not said: membership in the table.
+    requires:
+      - "rangeTab != nil"
+      - "Forall i in [0, |rangeTab.R16|) : rangeTab.R16[i].Stride > 0"
+      - "Forall i in [0, |rangeTab.R32|) : rangeTab.R32[i].Stride > 0"
+    modifies: []
+
+  unicode.In:
+    reason: >-
+      "In reports whether the rune is a member of one of the ranges." Read
+      from the source of Go 1.26.6 and 1.27.3 (unicode/graphic.go, In): it
+      calls Is on each element of ranges until one returns true, so every
+      element must meet the requires of unicode.Is. With no ranges, it
+      returns false. Not said: membership in non-empty ranges.
+    requires:
+      - "Forall i in [0, |ranges|) : ranges[i] != nil"
+      - "Forall i in [0, |ranges|) : Forall j in [0, |ranges[i].R16|) : ranges[i].R16[j].Stride > 0"
+      - "Forall i in [0, |ranges|) : Forall j in [0, |ranges[i].R32|) : ranges[i].R32[j].Stride > 0"
+    modifies: []
+    ensures:
+      - "|ranges| = 0 -> ~result"

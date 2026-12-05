@@ -14,3 +14,65 @@ trusted:
     ensures:
       - "result >= 0"
     modifies: []
+
+  math/rand.Float64:
+    reason: >-
+      "Float64 returns, as a float64, a pseudo-random number in the half-open
+      interval [0.0,1.0) from the default Source." Floats are opaque.
+    modifies: []
+
+  math/rand.Float32:
+    reason: >-
+      "Float32 returns, as a float32, a pseudo-random number in the half-open
+      interval [0.0,1.0) from the default Source." Floats are opaque.
+    modifies: []
+
+  math/rand.Uint32:
+    reason: >-
+      "Uint32 returns a pseudo-random 32-bit value as a uint32 from the
+      default Source."
+    modifies: []
+
+  math/rand.Uint64:
+    reason: >-
+      "Uint64 returns a pseudo-random 64-bit value as a uint64 from the
+      default Source."
+    modifies: []
+
+  math/rand.Int63:
+    reason: >-
+      "Int63 returns a non-negative pseudo-random 63-bit integer as an int64
+      from the default Source."
+    ensures:
+      - "result >= 0"
+    modifies: []
+
+  math/rand.Int63n:
+    reason: >-
+      "Int63n returns, as an int64, a non-negative pseudo-random number in
+      the half-open interval [0,n) from the default Source. It panics if n <=
+      0."
+    requires:
+      - "n > 0"
+    ensures:
+      - "0 <= result And result < n"
+    modifies: []
+
+  math/rand.Int31:
+    reason: >-
+      "Int31 returns a non-negative pseudo-random 31-bit integer as an int32
+      from the default Source."
+    ensures:
+      - "result >= 0"
+    modifies: []
+
+  math/rand.Int31n:
+    reason: >-
+      "Int31n returns, as an int32, a non-negative pseudo-random number in
+      the half-open interval [0,n) from the default Source. It panics if n <=
+      0."
+    requires:
+      - "n > 0"
+    ensures:
+      - "0 <= result And result < n"
+    modifies: []

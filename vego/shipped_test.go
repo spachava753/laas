@@ -204,6 +204,38 @@ var harnesses = map[string]func(rng *rand.Rand) sample{
 	"math/rand.Int": func(*rand.Rand) sample {
 		return sample{results: []any{rand.Int()}}
 	},
+	"math/rand.Float64": func(*rand.Rand) sample {
+		return sample{results: []any{rand.Float64()}}
+	},
+	"math/rand.Float32": func(*rand.Rand) sample {
+		return sample{results: []any{rand.Float32()}}
+	},
+	"math/rand.Uint32": func(*rand.Rand) sample {
+		return sample{results: []any{rand.Uint32()}}
+	},
+	"math/rand.Uint64": func(*rand.Rand) sample {
+		return sample{results: []any{rand.Uint64()}}
+	},
+	"math/rand.Int63": func(*rand.Rand) sample {
+		return sample{results: []any{rand.Int63()}}
+	},
+	"math/rand.Int63n": func(rng *rand.Rand) sample {
+		n := []int64{-1, 0, 1, 2, 100, math.MaxInt64}[rng.Intn(6)]
+		if n <= 0 {
+			return sample{before: []any{n}}
+		}
+		return sample{before: []any{n}, results: []any{rand.Int63n(n)}}
+	},
+	"math/rand.Int31": func(*rand.Rand) sample {
+		return sample{results: []any{rand.Int31()}}
+	},
+	"math/rand.Int31n": func(rng *rand.Rand) sample {
+		n := []int32{-1, 0, 1, 2, 100, math.MaxInt32}[rng.Intn(6)]
+		if n <= 0 {
+			return sample{before: []any{n}}
+		}
+		return sample{before: []any{n}, results: []any{rand.Int31n(n)}}
+	},
 	"strings.Contains": func(rng *rand.Rand) sample {
 		s, substr := randomText(rng), randomText(rng)
 		return sample{before: []any{s, substr}, results: []any{strings.Contains(s, substr)}}
@@ -550,11 +582,57 @@ var harnesses = map[string]func(rng *rand.Rand) sample{
 		s := utf8Text(rng)
 		return sample{before: []any{s}, results: []any{utf8.ValidString(s)}}
 	},
+	"unicode/utf8.Valid": func(rng *rand.Rand) sample {
+		p := []byte(utf8Text(rng))
+		before := snapshot(p)
+		return sample{before: before, after: []any{p}, results: []any{utf8.Valid(p)}}
+	},
+	"unicode/utf8.ValidRune": func(rng *rand.Rand) sample {
+		r := randomCodePoint(rng)
+		return sample{before: []any{r}, results: []any{utf8.ValidRune(r)}}
+	},
+	"unicode/utf8.RuneCount": func(rng *rand.Rand) sample {
+		p := []byte(utf8Text(rng))
+		before := snapshot(p)
+		return sample{before: before, after: []any{p}, results: []any{utf8.RuneCount(p)}}
+	},
+	"unicode/utf8.DecodeLastRuneInString": func(rng *rand.Rand) sample {
+		s := utf8Text(rng)
+		r, size := utf8.DecodeLastRuneInString(s)
+		return sample{before: []any{s}, results: []any{r, size}}
+	},
+	"unicode/utf8.DecodeLastRune": func(rng *rand.Rand) sample {
+		p := []byte(utf8Text(rng))
+		before := snapshot(p)
+		r, size := utf8.DecodeLastRune(p)
+		return sample{before: before, after: []any{p}, results: []any{r, size}}
+	},
+	"unicode/utf8.EncodeRune": func(rng *rand.Rand) sample {
+		r := randomCodePoint(rng)
+		need := utf8.RuneLen(r)
+		if need < 0 {
+			need = 3 // RuneError
+		}
+		n := []int{0, 1, 2, 3, 4, 5, 8}[rng.Intn(7)]
+		p := make([]byte, n)
+		for i := range p {
+			p[i] = byte(rng.Intn(256))
+		}
+		before := snapshot(p, r)
+		if len(p) < need {
+			return sample{before: before, after: []any{p, r}}
+		}
+		return sample{before: before, after: []any{p, r}, results: []any{utf8.EncodeRune(p, r)}}
+	},
 	"unicode.IsSpace":  runePredicate(unicode.IsSpace),
 	"unicode.IsDigit":  runePredicate(unicode.IsDigit),
 	"unicode.IsLetter": runePredicate(unicode.IsLetter),
 	"unicode.IsUpper":  runePredicate(unicode.IsUpper),
 	"unicode.IsLower":  runePredicate(unicode.IsLower),
+	"unicode.IsNumber": runePredicate(unicode.IsNumber),
+	"unicode.IsPrint":  runePredicate(unicode.IsPrint),
+	"unicode.ToLower":  runeTransform(unicode.ToLower),
+	"unicode.ToUpper":  runeTransform(unicode.ToUpper),
 	"strconv.Quote": func(rng *rand.Rand) sample {
 		s := utf8Text(rng) + []string{"", "\x01", "\n", "\"", "\\", "\u0085", "\U0001F600", "\u00ff"}[rng.Intn(8)]
 		return sample{before: []any{s}, results: []any{strconv.Quote(s)}}
@@ -592,6 +670,137 @@ var harnesses = map[string]func(rng *rand.Rand) sample{
 		}
 		return sample{before: before, after: []any{dst, i, base}, results: []any{strconv.AppendInt(dst, i, base)}}
 	},
+	"strconv.FormatUint": func(rng *rand.Rand) sample {
+		edges := []uint64{0, 1, 9, 10, 35, 36, math.MaxUint32, math.MaxInt64, math.MaxUint64}
+		var i uint64
+		if rng.Intn(2) == 0 {
+			i = edges[rng.Intn(len(edges))]
+		} else {
+			i = rng.Uint64()
+		}
+		base := []int{2, 10, 10, 16, 36, rng.Intn(40)}[rng.Intn(6)]
+		if base < 2 || base > 36 {
+			return sample{before: []any{i, base}}
+		}
+		return sample{before: []any{i, base}, results: []any{strconv.FormatUint(i, base)}}
+	},
+	"strconv.AppendUint": func(rng *rand.Rand) sample {
+		edges := []uint64{0, 1, 9, 10, 35, 36, math.MaxUint32, math.MaxInt64, math.MaxUint64}
+		var i uint64
+		if rng.Intn(2) == 0 {
+			i = edges[rng.Intn(len(edges))]
+		} else {
+			i = rng.Uint64()
+		}
+		dst, base := roomyBytes(rng), []int{2, 10, 10, 16, 36, rng.Intn(40)}[rng.Intn(6)]
+		before := snapshot(dst, i, base)
+		if base < 2 || base > 36 {
+			return sample{before: before, after: []any{dst, i, base}}
+		}
+		return sample{before: before, after: []any{dst, i, base}, results: []any{strconv.AppendUint(dst, i, base)}}
+	},
+	"strconv.FormatBool": func(rng *rand.Rand) sample {
+		b := rng.Intn(2) == 0
+		return sample{before: []any{b}, results: []any{strconv.FormatBool(b)}}
+	},
+	"strconv.CanBackquote": func(rng *rand.Rand) sample {
+		s := utf8Text(rng) + []string{"", "`", "\t", "\n", "\r", "\x00", "\x1f", "\x7f", "\ufeff", "abc"}[rng.Intn(10)]
+		return sample{before: []any{s}, results: []any{strconv.CanBackquote(s)}}
+	},
+	"strconv.UnquoteChar": func(rng *rand.Rand) sample {
+		s := []string{"", `"`, `'`, `\`, `\n`, `\x41`, `\u00e9`, `\U0001F600`, `\007`, `\q`, "a", "é", "世", randomLiteral(rng)}[rng.Intn(14)]
+		q := []byte{'"', '\'', 0, 'x'}[rng.Intn(4)]
+		v, mb, tail, err := strconv.UnquoteChar(s, q)
+		return sample{before: []any{s, q}, results: []any{v, mb, tail, err}}
+	},
+	"strconv.AppendQuote": func(rng *rand.Rand) sample {
+		dst := roomyBytes(rng)
+		s := utf8Text(rng) + []string{"", "\x01", "\n", "\"", "\\", "\u0085", "\U0001F600", "\u00ff"}[rng.Intn(8)]
+		before := snapshot(dst, s)
+		return sample{before: before, after: []any{dst, s}, results: []any{strconv.AppendQuote(dst, s)}}
+	},
+	"strconv.ParseFloat": func(rng *rand.Rand) sample {
+		s := []string{"", "0", "-0", "3.14", "-1e-324", "1e500", "-1e500", "NaN", "+Inf", "-Inf", "0x1.fp3", "1_000.5", "bad", "1.2x", randomText(rng)}[rng.Intn(15)]
+		bitSize := []int{32, 64, 0, -1, 128}[rng.Intn(5)]
+		f, err := strconv.ParseFloat(s, bitSize)
+		return sample{before: []any{s, bitSize}, results: []any{f, err}}
+	},
+	"strconv.FormatFloat": func() func(rng *rand.Rand) sample {
+		edges := []struct {
+			f       float64
+			fm      byte
+			prec    int
+			bitSize int
+		}{
+			{-math.SmallestNonzeroFloat64, 'f', -1, 64},
+			{-math.SmallestNonzeroFloat64, 'f', math.MinInt, 64},
+			{-math.MaxFloat64, 'f', 0, 64},
+			{-math.MaxFloat64, 'f', 10, 64},
+			{math.NaN(), 'f', -1, 64},
+			{math.Inf(-1), 'e', math.MinInt, 64},
+			{0, 'z', math.MinInt, 64},
+			{1.5, 'f', 2, 0},
+		}
+		next := 0
+		return func(rng *rand.Rand) sample {
+			var f float64
+			var fm byte
+			var prec, bitSize int
+			if next < len(edges) {
+				e := edges[next]
+				next++
+				f, fm, prec, bitSize = e.f, e.fm, e.prec, e.bitSize
+			} else {
+				f = randomFormatFloat(rng)
+				fm = []byte{'f', 'e', 'E', 'g', 'G', 'b', 'x', 'X', 'z', '%'}[rng.Intn(10)]
+				prec = []int{math.MinInt, -2, -1, 0, 1, 2, 10, 50}[rng.Intn(8)]
+				bitSize = []int{32, 64, 64, 0, 16, 128}[rng.Intn(6)]
+			}
+			if bitSize != 32 && bitSize != 64 {
+				return sample{before: []any{f, fm, prec, bitSize}}
+			}
+			return sample{before: []any{f, fm, prec, bitSize}, results: []any{strconv.FormatFloat(f, fm, prec, bitSize)}}
+		}
+	}(),
+	"strconv.AppendFloat": func() func(rng *rand.Rand) sample {
+		edges := []struct {
+			f       float64
+			fm      byte
+			prec    int
+			bitSize int
+		}{
+			{-math.SmallestNonzeroFloat64, 'f', -1, 64},
+			{-math.SmallestNonzeroFloat64, 'f', math.MinInt, 64},
+			{-math.MaxFloat64, 'f', 0, 64},
+			{-math.MaxFloat64, 'f', 10, 64},
+			{math.NaN(), 'f', -1, 64},
+			{math.Inf(-1), 'e', math.MinInt, 64},
+			{0, 'z', math.MinInt, 64},
+			{1.5, 'f', 2, 0},
+		}
+		next := 0
+		return func(rng *rand.Rand) sample {
+			dst := roomyBytes(rng)
+			var f float64
+			var fm byte
+			var prec, bitSize int
+			if next < len(edges) {
+				e := edges[next]
+				next++
+				f, fm, prec, bitSize = e.f, e.fm, e.prec, e.bitSize
+			} else {
+				f = randomFormatFloat(rng)
+				fm = []byte{'f', 'e', 'E', 'g', 'G', 'b', 'x', 'X', 'z', '%'}[rng.Intn(10)]
+				prec = []int{math.MinInt, -2, -1, 0, 1, 2, 10, 50}[rng.Intn(8)]
+				bitSize = []int{32, 64, 64, 0, 16, 128}[rng.Intn(6)]
+			}
+			before := snapshot(dst, f, fm, prec, bitSize)
+			if bitSize != 32 && bitSize != 64 {
+				return sample{before: before, after: []any{dst, f, fm, prec, bitSize}}
+			}
+			return sample{before: before, after: []any{dst, f, fm, prec, bitSize}, results: []any{strconv.AppendFloat(dst, f, fm, prec, bitSize)}}
+		}
+	}(),
 	"sort.Strings": func(rng *rand.Rand) sample {
 		x := randomElements(rng)
 		before := snapshot(x)
@@ -624,6 +833,37 @@ var harnesses = map[string]func(rng *rand.Rand) sample{
 	"math.IsInf": func(rng *rand.Rand) sample {
 		f, sign := randomFloat(rng), rng.Intn(5)-2
 		return sample{before: []any{f, sign}, results: []any{math.IsInf(f, sign)}}
+	},
+	"math.Cos":   floatHarness(math.Cos),
+	"math.Sin":   floatHarness(math.Sin),
+	"math.Atan2": floatPairHarness(math.Atan2),
+	"math.Cbrt":  floatHarness(math.Cbrt),
+	"math.Modf": func(rng *rand.Rand) sample {
+		f := randomFloat(rng)
+		i, frac := math.Modf(f)
+		return sample{before: []any{f}, results: []any{i, frac}}
+	},
+	"math.Log10":    floatHarness(math.Log10),
+	"math.Copysign": floatPairHarness(math.Copysign),
+	"math.Signbit": func(rng *rand.Rand) sample {
+		x := randomFloat(rng)
+		return sample{before: []any{x}, results: []any{math.Signbit(x)}}
+	},
+	"math.Float64bits": func(rng *rand.Rand) sample {
+		f := randomFloat(rng)
+		return sample{before: []any{f}, results: []any{math.Float64bits(f)}}
+	},
+	"math.Float64frombits": func(rng *rand.Rand) sample {
+		b := rng.Uint64()
+		return sample{before: []any{b}, results: []any{math.Float64frombits(b)}}
+	},
+	"math.Float32bits": func(rng *rand.Rand) sample {
+		f := float32(randomFloat(rng))
+		return sample{before: []any{f}, results: []any{math.Float32bits(f)}}
+	},
+	"math.Float32frombits": func(rng *rand.Rand) sample {
+		b := rng.Uint32()
+		return sample{before: []any{b}, results: []any{math.Float32frombits(b)}}
 	},
 	"(time.Time).Date": func(rng *rand.Rand) sample {
 		t := randomTime(rng)
@@ -831,9 +1071,62 @@ var harnesses = map[string]func(rng *rand.Rand) sample{
 		rel, err := filepath.Rel(base, targ)
 		return sample{before: []any{base, targ}, results: []any{rel, err}}
 	},
+	"path/filepath.IsAbs":     pathHarness(filepath.IsAbs),
+	"path/filepath.FromSlash": pathHarness(filepath.FromSlash),
+	"path/filepath.ToSlash":   pathHarness(filepath.ToSlash),
+	"path/filepath.IsLocal":   pathHarness(filepath.IsLocal),
+	"path/filepath.Match": func(rng *rand.Rand) sample {
+		pattern := []string{"*", "*.go", "a?c", "[a-z]*", "[", "[z-a]", "\\", "", randomPathText(rng)}[rng.Intn(9)]
+		name := randomPathText(rng)
+		matched, err := filepath.Match(pattern, name)
+		return sample{before: []any{pattern, name}, results: []any{matched, err}}
+	},
 	"strings.TrimLeft":   textHarness(func(s, t string) []any { return []any{strings.TrimLeft(s, t)} }),
 	"strings.TrimRight":  textHarness(func(s, t string) []any { return []any{strings.TrimRight(s, t)} }),
 	"strings.SplitAfter": textHarness(func(s, t string) []any { return []any{strings.SplitAfter(s, t)} }),
+	"strings.SplitN": func(rng *rand.Rand) sample {
+		s, sep := randomPair(rng)
+		n := []int{-2, -1, 0, 1, 2, 3, 10}[rng.Intn(7)]
+		return sample{before: []any{s, sep, n}, results: []any{strings.SplitN(s, sep, n)}}
+	},
+	"strings.SplitAfterN": func(rng *rand.Rand) sample {
+		s, sep := randomPair(rng)
+		n := []int{-2, -1, 0, 1, 2, 3, 10}[rng.Intn(7)]
+		return sample{before: []any{s, sep, n}, results: []any{strings.SplitAfterN(s, sep, n)}}
+	},
+	"strings.ContainsRune": func(rng *rand.Rand) sample {
+		s := []string{utf8Text(rng), "a", ":", "é"}[rng.Intn(4)]
+		r := randomCodePoint(rng)
+		if rng.Intn(2) == 0 && len(s) > 0 {
+			runes := []rune(s)
+			r = runes[rng.Intn(len(runes))]
+		}
+		return sample{before: []any{s, r}, results: []any{strings.ContainsRune(s, r)}}
+	},
+	"strings.IndexRune": func(rng *rand.Rand) sample {
+		s := []string{utf8Text(rng), "a", ":", "é"}[rng.Intn(4)]
+		r := randomCodePoint(rng)
+		if rng.Intn(2) == 0 && len(s) > 0 {
+			runes := []rune(s)
+			r = runes[rng.Intn(len(runes))]
+		}
+		return sample{before: []any{s, r}, results: []any{strings.IndexRune(s, r)}}
+	},
+	"strings.Trim":        textHarness(func(s, t string) []any { return []any{strings.Trim(s, t)} }),
+	"strings.IndexAny":    textHarness(func(s, t string) []any { return []any{strings.IndexAny(s, t)} }),
+	"strings.ContainsAny": textHarness(func(s, t string) []any { return []any{strings.ContainsAny(s, t)} }),
+	"strings.CutPrefix": textHarness(func(s, t string) []any {
+		after, found := strings.CutPrefix(s, t)
+		return []any{after, found}
+	}),
+	"strings.CutSuffix": textHarness(func(s, t string) []any {
+		before, found := strings.CutSuffix(s, t)
+		return []any{before, found}
+	}),
+	"strings.ToTitle": func(rng *rand.Rand) sample {
+		s := utf8Text(rng)
+		return sample{before: []any{s}, results: []any{strings.ToTitle(s)}}
+	},
 	"regexp.Compile": func(rng *rand.Rand) sample {
 		// A pattern that compiles, one that does not parse, one with a
 		// repeat past the limit, and one nested too deep.
@@ -940,6 +1233,22 @@ func runePredicate(predicate func(rune) bool) func(rng *rand.Rand) sample {
 	}
 }
 
+// runeTransform returns a harness that calls a rune-to-rune mapping of
+// package unicode on every value from -2 to 300 in turn, and then on random
+// code points.
+func runeTransform(transform func(rune) rune) func(rng *rand.Rand) sample {
+	next := rune(-2)
+	return func(rng *rand.Rand) sample {
+		r := next
+		if next <= 300 {
+			next++
+		} else {
+			r = randomCodePoint(rng)
+		}
+		return sample{before: []any{r}, results: []any{transform(r)}}
+	}
+}
+
 // randomLiteral returns a quoted literal of each form, with escapes,
 // invalid bytes, and carriage returns, or text that is no literal.
 func randomLiteral(rng *rand.Rand) string {
@@ -1003,6 +1312,18 @@ func randomFloat(rng *rand.Rand) float64 {
 		return edges[rng.Intn(len(edges))]
 	}
 	return math.Float64frombits(rng.Uint64())
+}
+
+// randomFormatFloat includes the signed extremes (-SmallestNonzeroFloat64 and
+// -MaxFloat64) that produce the longest outputs of FormatFloat and AppendFloat.
+func randomFormatFloat(rng *rand.Rand) float64 {
+	edges := []float64{0, math.Copysign(0, -1), 1, -1, math.Inf(1), math.Inf(-1), math.NaN(),
+		math.MaxFloat64, -math.MaxFloat64, math.SmallestNonzeroFloat64, -math.SmallestNonzeroFloat64,
+		math.MaxFloat32, -math.MaxFloat32, math.SmallestNonzeroFloat32, -math.SmallestNonzeroFloat32}
+	if rng.Intn(2) == 0 {
+		return edges[rng.Intn(len(edges))]
+	}
+	return randomFloat(rng)
 }
 
 // floatHarness calls a function of package math of one float.
@@ -1766,12 +2087,13 @@ var scratch string
 // by key, with their values. A contract that names another fails the test
 // until it is added here.
 var shippedVariables = map[string]error{
-	"strconv.ErrSyntax":        strconv.ErrSyntax,
-	"strconv.ErrRange":         strconv.ErrRange,
-	"io.EOF":                   io.EOF,
-	"io/fs.ErrNotExist":        fs.ErrNotExist,
-	"context.Canceled":         context.Canceled,
-	"context.DeadlineExceeded": context.DeadlineExceeded,
+	"strconv.ErrSyntax":           strconv.ErrSyntax,
+	"strconv.ErrRange":            strconv.ErrRange,
+	"io.EOF":                      io.EOF,
+	"io/fs.ErrNotExist":           fs.ErrNotExist,
+	"context.Canceled":            context.Canceled,
+	"context.DeadlineExceeded":    context.DeadlineExceeded,
+	"path/filepath.ErrBadPattern": filepath.ErrBadPattern,
 }
 
 // reviewedErrorTypes are the dynamic types that may occur in the tree of an
@@ -2098,6 +2420,10 @@ func checkShipped(t *testing.T, files bool, run func(key string) bool) {
 					checkQueryEntry(t, pv, contractOfKey(t, pv, pkg, key))
 					return
 				}
+				if key == "unicode.Is" || key == "unicode.In" {
+					checkUnicodeRangeEntry(t, pv, key, contractOfKey(t, pv, pkg, key))
+					return
+				}
 				if key == "(*sync/atomic.Value).Load" {
 					checkValueLoad(t, pv, pkg, key)
 					return
@@ -2417,6 +2743,10 @@ func unchanged(before, after any) bool {
 	if x, isFloat := before.(float64); isFloat {
 		y, isFloat := after.(float64)
 		return isFloat && math.Float64bits(x) == math.Float64bits(y)
+	}
+	if x, isFloat := before.(float32); isFloat {
+		y, isFloat := after.(float32)
+		return isFloat && math.Float32bits(x) == math.Float32bits(y)
 	}
 	return reflect.DeepEqual(before, after)
 }
@@ -2814,5 +3144,235 @@ func TestMustCompilePanics(t *testing.T) {
 	}
 	if failed < 10 {
 		t.Errorf("only %d of the patterns fail to compile", failed)
+	}
+}
+
+// checkUnicodeRangeEntry runs the entries of unicode.Is and unicode.In on
+// nil, empty, invalid-stride, and valid RangeTables (including high-bit R32
+// ranges), grounding the nested RangeTable slice fields through c.path.
+func checkUnicodeRangeEntry(t *testing.T, pv *pkgVerifier, key string, fn *funcInfo) {
+	rng := rand.New(rand.NewSource(46))
+	tables := []*unicode.RangeTable{
+		nil,
+		{},
+		{R16: []unicode.Range16{{Lo: 'a', Hi: 'z', Stride: 0}}},
+		{R32: []unicode.Range32{{Lo: 0x10000, Hi: 0x10010, Stride: 0}}},
+		{R16: []unicode.Range16{{Lo: 'a', Hi: 'z', Stride: 1}, {Lo: 'A', Hi: 'Z', Stride: 2}}},
+		{R32: []unicode.Range32{{Lo: 0x10000, Hi: 0x10010, Stride: 1}, {Lo: 0x80000000, Hi: 0xFFFFFFFF, Stride: 1}}},
+		unicode.Latin,
+		unicode.Greek,
+		unicode.Number,
+	}
+	intSeq := func(xs []int64) *logic.Term {
+		seq := logic.Fill(logic.IntLit(0), logic.IntLit(0))
+		for _, x := range xs {
+			seq = logic.Push(seq, logic.IntLit(x))
+		}
+		return seq
+	}
+	strides16 := func(tab *unicode.RangeTable) *logic.Term {
+		if tab == nil {
+			return intSeq(nil)
+		}
+		xs := make([]int64, len(tab.R16))
+		for i, r := range tab.R16 {
+			xs[i] = int64(r.Stride)
+		}
+		return intSeq(xs)
+	}
+	strides32 := func(tab *unicode.RangeTable) *logic.Term {
+		if tab == nil {
+			return intSeq(nil)
+		}
+		xs := make([]int64, len(tab.R32))
+		for i, r := range tab.R32 {
+			xs[i] = int64(r.Stride)
+		}
+		return intSeq(xs)
+	}
+	calls, rejected := 0, 0
+	hitRunes := []rune{'a', 'a', 'a', 0x10005, 'm', -1, 'Z', 0, 0x110000}
+	for iter := range 400 {
+		var r rune
+		if iter < len(hitRunes) || rng.Intn(2) == 0 {
+			r = hitRunes[iter%len(hitRunes)]
+		} else {
+			r = randomCodePoint(rng)
+		}
+		if key == "unicode.Is" {
+			var tab *unicode.RangeTable
+			if iter < len(tables) {
+				tab = tables[iter]
+			} else {
+				tab = tables[rng.Intn(len(tables))]
+			}
+			c := &sequenceCheck{t: t, pv: pv, fn: fn, given: map[*types.Var]*logic.Term{
+				fn.params[0]: reference(tab == nil),
+				fn.params[1]: logic.IntLit(int64(r)),
+			}}
+			s16, s32 := strides16(tab), strides32(tab)
+			c.path = func(name string, steps []logic.Step, when logic.When) *logic.Term {
+				if name != fn.params[0].Name() || tab == nil {
+					return nil
+				}
+				if len(steps) == 2 && steps[0].Field == "R16" && steps[1].Len {
+					return logic.IntLit(int64(len(tab.R16)))
+				}
+				if len(steps) == 2 && steps[0].Field == "R32" && steps[1].Len {
+					return logic.IntLit(int64(len(tab.R32)))
+				}
+				if len(steps) == 3 && steps[0].Field == "R16" && steps[1].Index != nil && steps[2].Field == "Stride" {
+					return logic.Select(s16, steps[1].Index)
+				}
+				if len(steps) == 3 && steps[0].Field == "R32" && steps[1].Index != nil && steps[2].Field == "Stride" {
+					return logic.Select(s32, steps[1].Index)
+				}
+				return nil
+			}
+			if !c.holds(fn.requires) {
+				rejected++
+				continue
+			}
+			calls++
+			before := snapshot(tab)
+			got := unicode.Is(tab, r)
+			if fingerprint(tab) != before[0].(snapped).print {
+				t.Fatalf("unicode.Is changed its RangeTable")
+			}
+			c.results = []*logic.Term{logic.BoolLit(got)}
+			c.ensure(key)
+		} else {
+			n := rng.Intn(4)
+			tabs := make([]*unicode.RangeTable, n)
+			for i := range tabs {
+				tabs[i] = tables[rng.Intn(len(tables))]
+			}
+			refsSeq := logic.Fill(logic.IntLit(0), logic.RefLit(0))
+			r16Lens := make([]int64, n)
+			r32Lens := make([]int64, n)
+			s16Seq := logic.Fill(logic.IntLit(0), intSeq(nil))
+			s32Seq := logic.Fill(logic.IntLit(0), intSeq(nil))
+			for i, tab := range tabs {
+				refsSeq = logic.Push(refsSeq, reference(tab == nil))
+				if tab != nil {
+					r16Lens[i] = int64(len(tab.R16))
+					r32Lens[i] = int64(len(tab.R32))
+				}
+				s16Seq = logic.Push(s16Seq, strides16(tab))
+				s32Seq = logic.Push(s32Seq, strides32(tab))
+			}
+			r16LenSeq, r32LenSeq := intSeq(r16Lens), intSeq(r32Lens)
+			c := &sequenceCheck{t: t, pv: pv, fn: fn, given: map[*types.Var]*logic.Term{
+				fn.params[0]: logic.IntLit(int64(r)),
+				fn.params[1]: refsSeq,
+			}}
+			c.path = func(name string, steps []logic.Step, when logic.When) *logic.Term {
+				if name != fn.params[1].Name() {
+					return nil
+				}
+				if len(steps) == 1 && steps[0].Len {
+					return logic.IntLit(int64(len(tabs)))
+				}
+				if len(steps) == 1 && steps[0].Index != nil {
+					return logic.Select(refsSeq, steps[0].Index)
+				}
+				if len(steps) == 3 && steps[0].Index != nil && steps[1].Field == "R16" && steps[2].Len {
+					return logic.Select(r16LenSeq, steps[0].Index)
+				}
+				if len(steps) == 3 && steps[0].Index != nil && steps[1].Field == "R32" && steps[2].Len {
+					return logic.Select(r32LenSeq, steps[0].Index)
+				}
+				if len(steps) == 4 && steps[0].Index != nil && steps[1].Field == "R16" && steps[2].Index != nil && steps[3].Field == "Stride" {
+					return logic.Select(logic.Select(s16Seq, steps[0].Index), steps[2].Index)
+				}
+				if len(steps) == 4 && steps[0].Index != nil && steps[1].Field == "R32" && steps[2].Index != nil && steps[3].Field == "Stride" {
+					return logic.Select(logic.Select(s32Seq, steps[0].Index), steps[2].Index)
+				}
+				return nil
+			}
+			if !c.holds(fn.requires) {
+				rejected++
+				continue
+			}
+			calls++
+			before := snapshot(tabs)
+			got := unicode.In(r, tabs...)
+			if fingerprint(tabs) != before[0].(snapped).print {
+				t.Fatalf("unicode.In changed its RangeTables")
+			}
+			c.results = []*logic.Term{logic.BoolLit(got)}
+			c.ensure(key)
+		}
+	}
+	if calls == 0 || rejected == 0 {
+		t.Fatalf("%s: calls=%d rejected=%d; expected both valid and rejected tables", key, calls, rejected)
+	}
+}
+
+// TestEncodeRunePanics holds that utf8.EncodeRune panics whenever p is one
+// byte shorter than the exact per-range width required by its entry, across
+// ASCII, 2-byte, 3-byte, 4-byte, negative, surrogate, and > MaxRune values.
+func TestEncodeRunePanics(t *testing.T) {
+	parallel(t)
+	cases := []struct {
+		r    rune
+		need int
+	}{
+		{0, 1}, {'A', 1}, {0x7F, 1},
+		{0x80, 2}, {0x7FF, 2},
+		{0x800, 3}, {0xD7FF, 3}, {0xD800, 3}, {0xDFFF, 3}, {0xE000, 3}, {0xFFFF, 3},
+		{-1, 3}, {-1 << 31, 3}, {0x110000, 3}, {1<<31 - 1, 3},
+		{0x10000, 4}, {0x10FFFF, 4},
+	}
+	for _, tc := range cases {
+		p := make([]byte, tc.need)
+		if got := utf8.EncodeRune(p, tc.r); got != tc.need {
+			t.Errorf("EncodeRune(len=%d, %#x) = %d, want %d", tc.need, tc.r, got, tc.need)
+		}
+		panicked := false
+		func() {
+			defer func() {
+				if recover() != nil {
+					panicked = true
+				}
+			}()
+			utf8.EncodeRune(make([]byte, tc.need-1), tc.r)
+		}()
+		if !panicked {
+			t.Errorf("EncodeRune(len=%d, %#x) did not panic", tc.need-1, tc.r)
+		}
+	}
+}
+
+// TestSplitNEdge386 evaluates the requires of strings.SplitN and
+// strings.SplitAfterN with 32-bit sizes at |s| = MaxInt32, where genSplit's
+// len(s)+1 wraps to MinInt and panics in make when n > 0.
+func TestSplitNEdge386(t *testing.T) {
+	parallel(t)
+	pv, imports := shippedVerifier(t)
+	narrow := narrowVerifier(pv)
+	pkg, err := imports.Import("strings")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"strings.SplitN", "strings.SplitAfterN"} {
+		fn := contractOfKey(t, narrow, pkg, key)
+		holds := func(length, n int) bool {
+			check := &sequenceCheck{t: t, pv: narrow, fn: fn, given: map[*types.Var]*logic.Term{
+				fn.params[0]: lengthTerm(length),
+				fn.params[1]: logic.Bytes(","),
+				fn.params[2]: logic.IntLit(int64(n)),
+			}}
+			return check.holds(fn.requires)
+		}
+		if !holds(math.MaxInt32-1, 2) {
+			t.Errorf("%s on 386 should hold at |s| = MaxInt32-1, n = 2", key)
+		}
+		if holds(math.MaxInt32, 2) {
+			t.Errorf("%s on 386 must reject |s| = MaxInt32, n = 2 (len(s)+1 wraps)", key)
+		}
+		if !holds(math.MaxInt32, 0) {
+			t.Errorf("%s on 386 should hold at |s| = MaxInt32, n = 0", key)
+		}
 	}
 }

@@ -232,3 +232,18 @@ func Nested(byOwner map[string][]Task) (r []byte, err error) {
 	r, err = json.MarshalIndent(byOwner, "", "  ")
 	return r, err
 }
+
+// @Ensures |parts| <= 2
+func HeaderSplit(line string) (parts []string) {
+	return strings.SplitN(line, ":", 2)
+}
+
+// @Ensures |parts| <= |line| + 1
+func AllSplitN(line string) (parts []string) {
+	return strings.SplitN(line, ",", -1)
+}
+
+// @Ensures |parts| <= 3
+func KeepAfterN(line string) (parts []string) {
+	return strings.SplitAfterN(line, "\n", 3)
+}

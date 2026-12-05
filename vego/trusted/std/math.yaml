@@ -85,3 +85,51 @@ trusted:
       reports whether f is negative infinity. If sign == 0, IsInf reports
       whether f is either infinity." It reads only f and sign.
     modifies: []
+
+  math.Cos:
+    reason: '"Cos returns the cosine of the radian argument x." It reads only x.'
+    modifies: []
+
+  math.Sin:
+    reason: '"Sin returns the sine of the radian argument x." It reads only x.'
+    modifies: []
+
+  math.Atan2:
+    reason: '"Atan2 returns the arc tangent of y/x, using the signs of the two to determine the quadrant of the return value." It reads only y and x.'
+    modifies: []
+
+  math.Cbrt:
+    reason: '"Cbrt returns the cube root of x." It reads only x.'
+    modifies: []
+
+  math.Modf:
+    reason: '"Modf returns integer and fractional floating-point numbers that sum to f." It reads only f.'
+    modifies: []
+
+  math.Log10:
+    reason: '"Log10 returns the decimal logarithm of x." It reads only x.'
+    modifies: []
+
+  math.Copysign:
+    reason: '"Copysign returns a value with the magnitude of f and the sign of sign." It reads only f and sign.'
+    modifies: []
+
+  math.Signbit:
+    reason: '"Signbit reports whether x is negative or negative zero." It reads only x.'
+    modifies: []
+
+  math.Float64bits:
+    reason: '"Float64bits returns the IEEE 754 binary representation of f." It reads only f.'
+    modifies: []
+
+  math.Float64frombits:
+    reason: '"Float64frombits returns the floating-point number corresponding to the IEEE 754 binary representation b." It reads only b.'
+    modifies: []
+
+  math.Float32bits:
+    reason: '"Float32bits returns the IEEE 754 binary representation of f." It reads only f.'
+    modifies: []
+
+  math.Float32frombits:
+    reason: '"Float32frombits returns the floating-point number corresponding to the IEEE 754 binary representation b." It reads only b.'
+    modifies: []

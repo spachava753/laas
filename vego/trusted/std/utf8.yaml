@@ -108,3 +108,92 @@ trusted:
     ensures:
       - "(Forall k in [0, |s|) : s[k] < 128) -> result"
       - "(Exists k in [0, |s|) : s[k] = 192 Or s[k] = 193 Or s[k] >= 245) -> ~result"
+
+  unicode/utf8.Valid:
+    reason: >-
+      "Valid reports whether p consists entirely of valid UTF-8-encoded
+      runes." The guarantees for ASCII and invalid bytes are as in the entry
+      of ValidString.
+    modifies: []
+    ensures:
+      - "(Forall k in [0, |p|) : p[k] < 128) -> result"
+      - "(Exists k in [0, |p|) : p[k] = 192 Or p[k] = 193 Or p[k] >= 245) -> ~result"
+
+  unicode/utf8.ValidRune:
+    reason: >-
+      "ValidRune reports whether r can be legally encoded as UTF-8. Code
+      points that are out of range or a surrogate half are illegal."
+    modifies: []
+    ensures:
+      - "result <-> (0 <= r And r <= 1114111 And ~(55296 <= r And r <= 57343))"
+
+  unicode/utf8.RuneCount:
+    reason: >-
+      "RuneCount returns the number of runes in p. Erroneous and short
+      encodings are treated as single runes of width 1 byte." Every rune
+      occupies at least one byte.
+    modifies: []
+    ensures:
+      - "0 <= result And result <= |p|"
+
+  unicode/utf8.DecodeLastRuneInString:
+    reason: >-
+      "DecodeLastRuneInString is like DecodeLastRune but its input is a
+      string. If s is empty it returns (RuneError, 0). Otherwise, if the
+      encoding is invalid, it returns (RuneError, 1). Both are impossible
+      results for correct, non-empty UTF-8." Read from utf8.go in Go 1.26.6
+      and 1.27.3: the last byte below 0x80 decodes to itself with size 1;
+      any valid multi-byte encoding ends with a byte >= 0x80 and encodes a
+      rune >= 0x80; any single-byte decode of a byte >= 0x80 is RuneError.
+    modifies: []
+    ensures:
+      - "|s| = 0 -> r = 65533 And size = 0"
+      - "|s| > 0 -> 1 <= size And size <= 4 And size <= |s|"
+      - "0 <= r And r <= 1114111"
+      - "~(55296 <= r And r <= 57343)"
+      - "|s| > 0 And s[|s| - 1] < 128 -> r = s[|s| - 1] And size = 1"
+      - "|s| > 0 And s[|s| - 1] >= 128 -> r >= 128"
+      - "|s| > 0 And s[|s| - 1] >= 128 And size = 1 -> r = 65533"
+      - "size >= 2 -> r >= 128"
+
+  unicode/utf8.DecodeLastRune:
+    reason: >-
+      "DecodeLastRune unpacks the last UTF-8 encoding in p and returns the
+      rune and its width in bytes." The guarantees are as in the entry of
+      DecodeLastRuneInString.
+    modifies: []
+    ensures:
+      - "|p| = 0 -> r = 65533 And size = 0"
+      - "|p| > 0 -> 1 <= size And size <= 4 And size <= |p|"
+      - "0 <= r And r <= 1114111"
+      - "~(55296 <= r And r <= 57343)"
+      - "|p| > 0 And p[|p| - 1] < 128 -> r = p[|p| - 1] And size = 1"
+      - "|p| > 0 And p[|p| - 1] >= 128 -> r >= 128"
+      - "|p| > 0 And p[|p| - 1] >= 128 And size = 1 -> r = 65533"
+      - "size >= 2 -> r >= 128"
+
+  unicode/utf8.EncodeRune:
+    reason: >-
+      "EncodeRune writes into p (which must be large enough) the UTF-8
+      encoding of the rune. If the rune is out of range, it writes the
+      encoding of RuneError. It returns the number of bytes written." Read
+      from utf8.go in Go 1.26.6 and 1.27.3: ASCII [0, 0x7F] writes 1 byte;
+      [0x80, 0x7FF] writes 2 bytes; [0x800, 0xFFFF] (including surrogates,
+      which encode as RuneError) as well as r < 0 and r > MaxRune write 3
+      bytes; [0x10000, MaxRune] writes 4 bytes. It indexes p[0..result-1]
+      and leaves p[result:] unchanged. Not said: the bytes of a multi-byte
+      encoding.
+    requires:
+      - "|p| >= 1"
+      - "(r < 0 Or r >= 128) -> |p| >= 2"
+      - "(r < 0 Or r >= 2048) -> |p| >= 3"
+      - "(65536 <= r And r <= 1114111) -> |p| >= 4"
+    modifies: [p]
+    ensures:
+      - "|p'| = |p|"
+      - "1 <= result And result <= 4 And result <= |p|"
+      - "0 <= r And r < 128 -> result = 1 And p'[0] = r"
+      - "128 <= r And r < 2048 -> result = 2"
+      - "((2048 <= r And r < 65536) Or r < 0 Or r > 1114111) -> result = 3"
+      - "65536 <= r And r <= 1114111 -> result = 4"
+      - "Forall k in [result, |p|) : p'[k] = p[k]"

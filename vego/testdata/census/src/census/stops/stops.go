@@ -117,11 +117,11 @@ type counter struct{ n int }
 
 func itoa(p *int) string { return "" }
 
-// Hidden refuses at the call of strings.Trim; a stub of the call still
+// Hidden refuses at the call of strings.ToValidUTF8; a stub of the call still
 // looks at the argument (F15 of the review), whose &t.n stops nothing since
 // F42.
 func Hidden(t *counter) string {
-	return strings.Trim(itoa(&t.n), " ")
+	return strings.ToValidUTF8(itoa(&t.n), "")
 }
 
 // HiddenDecl is Hidden in a statement that declares.

@@ -2,6 +2,7 @@ package stdentries
 
 import (
 	"math"
+	"math/rand"
 	"sort"
 	"strconv"
 	"time"
@@ -197,4 +198,157 @@ func MonthNameOff(t time.Time, names []string) (name string) {
 // @Ensures True
 func Elapsed(start time.Time) (ms int64) {
 	return time.Since(start).Milliseconds()
+}
+
+// EncodeTwo writes two runes into two buffers in either order.
+//
+// @Requires |a| >= 4 And |b| >= 4
+// @Modifies a, b
+// @Ensures 1 <= na And na <= 4 And 1 <= nb And nb <= 4
+func EncodeTwo(a, b []byte, r1, r2 rune, swap bool) (na, nb int) {
+	if swap {
+		nb = utf8.EncodeRune(b, r2)
+		na = utf8.EncodeRune(a, r1)
+	} else {
+		na = utf8.EncodeRune(a, r1)
+		nb = utf8.EncodeRune(b, r2)
+	}
+	return na, nb
+}
+
+// EncodeASCII writes an ASCII rune into a 1-byte buffer.
+//
+// @Requires |p| = 1 And 0 <= r And r < 128
+// @Modifies p
+// @Ensures n = 1 And p'[0] = r
+func EncodeASCII(p []byte, r rune) (n int) {
+	return utf8.EncodeRune(p, r)
+}
+
+// EncodeTooSmall passes a 2-byte buffer for an arbitrary rune.
+//
+// @Requires |p| = 2
+// @Modifies p
+// @Ensures True
+func EncodeTooSmall(p []byte, r rune) (n int) {
+	return utf8.EncodeRune(p, r) // want `precondition of EncodeRune may not hold`
+}
+
+// LastASCII decodes the last rune of a string and validates bytes/runes.
+//
+// @Requires |s| > 0 And s[|s| - 1] < 128
+// @Ensures r = s[|s| - 1] And valid And 0 <= n And n <= |p|
+func LastASCII(s string, p []byte) (r rune, valid bool, n int) {
+	r, _ = utf8.DecodeLastRuneInString(s)
+	_, _ = utf8.DecodeLastRune(p)
+	_ = utf8.Valid(p)
+	valid = utf8.ValidRune(r)
+	return r, valid, utf8.RuneCount(p)
+}
+
+// CaseFoldASCII maps ASCII case and checks unicode predicates.
+//
+// @Requires 'A' <= r And r <= 'Z'
+// @Ensures low = r + 32 And up = r
+func CaseFoldASCII(r rune) (low, up rune) {
+	_ = unicode.IsNumber(r)
+	_ = unicode.IsPrint(r)
+	low = unicode.ToLower(r)
+	up = unicode.ToUpper(low)
+	return low, up
+}
+
+// InTable checks unicode.Is and unicode.In on caller-supplied valid tables.
+//
+// @Requires t1 != nil And t2 != nil
+// @Requires Forall i in [0, |t1.R16|) : t1.R16[i].Stride > 0
+// @Requires Forall i in [0, |t1.R32|) : t1.R32[i].Stride > 0
+// @Requires Forall i in [0, |t2.R16|) : t2.R16[i].Stride > 0
+// @Requires Forall i in [0, |t2.R32|) : t2.R32[i].Stride > 0
+// @Ensures True
+func InTable(t1, t2 *unicode.RangeTable, r rune, swap bool) (ok bool) {
+	if swap {
+		ok = unicode.Is(t2, r) || unicode.In(r, t2, t1)
+	} else {
+		ok = unicode.Is(t1, r) || unicode.In(r, t1, t2)
+	}
+	return ok
+}
+
+// InTableNil passes a possibly nil table to unicode.Is.
+//
+// @Ensures True
+func InTableNil(t *unicode.RangeTable, r rune) (ok bool) {
+	return unicode.Is(t, r) // want `precondition of Is may not hold: rangeTab != nil` `precondition of Is may not hold: Forall i in \[0, \|rangeTab\.R16\|\) : rangeTab\.R16\[i\]\.Stride > 0` `precondition of Is may not hold: Forall i in \[0, \|rangeTab\.R32\|\) : rangeTab\.R32\[i\]\.Stride > 0`
+}
+
+// FormatNumbers exercises FormatFloat, AppendFloat, FormatUint, AppendUint, FormatBool, CanBackquote, UnquoteChar, AppendQuote, ParseFloat.
+//
+// @Requires |dst| <= 100 And |s| <= 100
+// @Modifies dst
+// @Ensures |out| >= |dst| + 1
+func FormatNumbers(dst []byte, s string, f float64, u uint64, b bool) (out []byte) {
+	_, _ = strconv.ParseFloat(s, 64)
+	_ = strconv.FormatFloat(f, 'f', 2, 64)
+	_ = strconv.FormatUint(u, 10)
+	_ = strconv.FormatBool(b)
+	_ = strconv.CanBackquote(s)
+	_, _, tail, err := strconv.UnquoteChar(s, '"')
+	if err == nil {
+		// @Assert |tail| < |s|
+		_ = tail
+	}
+	out = strconv.AppendFloat(dst, f, 'g', -1, 64)
+	out = strconv.AppendUint(out, u, 16)
+	out = strconv.AppendQuote(out, s)
+	return out
+}
+
+// FormatFloatBadBits passes an invalid bitSize to FormatFloat.
+//
+// @Ensures True
+func FormatFloatBadBits(f float64, bits int) (s string) {
+	return strconv.FormatFloat(f, 'f', 2, bits) // want `precondition of FormatFloat may not hold: bitSize = 32 Or bitSize = 64`
+}
+
+// AppendFloatBadPrec passes an unbounded precision to AppendFloat.
+//
+// @Requires |dst| <= 100
+// @Modifies dst
+// @Ensures True
+func AppendFloatBadPrec(dst []byte, f float64, prec int) (out []byte) {
+	return strconv.AppendFloat(dst, f, 'f', prec, 64) // want `precondition of AppendFloat may not hold`
+}
+
+// TrigAndRand exercises math and math/rand entries.
+//
+// @Requires n > 0 And m > 0
+// @Ensures 0 <= a And a < n And 0 <= b And b < m
+func TrigAndRand(x, y float64, n int64, m int32) (a int64, b int32) {
+	_ = math.Cos(x)
+	_ = math.Sin(x)
+	_ = math.Atan2(y, x)
+	_ = math.Cbrt(x)
+	_, _ = math.Modf(x)
+	_ = math.Log10(x)
+	_ = math.Copysign(x, y)
+	_ = math.Signbit(x)
+	_ = math.Float64frombits(math.Float64bits(x))
+	_ = math.Float32frombits(math.Float32bits(float32(x)))
+	_ = rand.Float64()
+	_ = rand.Float32()
+	_ = rand.Uint32()
+	_ = rand.Uint64()
+	_ = rand.Int63()
+	_ = rand.Int31()
+	a = rand.Int63n(n)
+	b = rand.Int31n(m)
+	return a, b
+}
+
+// RandNonPositive calls Int63n without n > 0.
+//
+// @Ensures True
+func RandNonPositive(n int64) (a int64) {
+	return rand.Int63n(n) // want `precondition of Int63n may not hold: n > 0`
 }

@@ -139,3 +139,24 @@ func Parent(p string) (dir, file string) {
 func ParentClaimsTooMuch(p string) (dir, file string) {
 	return filepath.Split(p) // want `postcondition may not hold: \|dir\| > 0`
 }
+
+// SlashRoundTrip exercises FromSlash, ToSlash, IsAbs, IsLocal, and Match.
+//
+// @Ensures |out| = |p| And (|p| = 0 -> ~abs And ~local)
+func SlashRoundTrip(p, pattern string) (out string, abs, local, matched bool, err error) {
+	out = filepath.ToSlash(filepath.FromSlash(p))
+	abs = filepath.IsAbs(p)
+	local = filepath.IsLocal(p)
+	matched, err = filepath.Match(pattern, p)
+	if err != nil {
+		return out, abs, local, false, fmt.Errorf("match: %w", err)
+	}
+	return out, abs, local, matched, nil
+}
+
+// AbsClaimsSlash claims filepath.IsAbs checks leading slash on every OS.
+//
+// @Ensures result -> |p| > 0 And p[0] = '/'
+func AbsClaimsSlash(p string) (result bool) {
+	return filepath.IsAbs(p) // want `postcondition may not hold`
+}
