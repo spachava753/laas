@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/importer"
+	"go/parser"
 	"go/token"
 	"go/types"
 	"io"
@@ -12,12 +15,14 @@ import (
 	"math/big"
 	"math/rand"
 	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/spachava753/laas/vego/internal/logic"
+	"golang.org/x/tools/go/analysis"
 )
 
 // probeCalls counts the calls of the methods of fmtProbe.
@@ -908,6 +913,278 @@ func TestVerbSemantics(t *testing.T) {
 		}
 		if p := classifyFormatArg(holdsGoStrType, operandVerbs{known: true, uses: []verbUse{{verb: 'v'}}}, false); p.why != "" {
 			t.Errorf("classifyFormatArg rejected nested GoStringer under plain v: %s", p.why)
+		}
+	})
+}
+
+// catchPanicTarget and catchPanicErr verify live on the running Go toolchain
+// that fmt.Sprintf("%v", err) invokes String() on a panic payload via catchPanic.
+type catchPanicTarget struct{ calls *int }
+
+func (c catchPanicTarget) String() string {
+	*c.calls++
+	return "caught"
+}
+
+type catchPanicErr struct{ target catchPanicTarget }
+
+func (e catchPanicErr) Error() string { panic(e.target) }
+
+// TestGraphFormatting checks Step 2 call-graph verb precision, D1 embedded
+// unexported struct targets, D6 verifiedNode-gated error short-circuit and
+// catchPanic behavior, and D7 rank.go unboundedRankSet for unfolded operands.
+func TestGraphFormatting(t *testing.T) {
+	parallel(t)
+
+	// Live probe (D6): fmt.Sprintf("%v", err) calls String() on panic payload!
+	t.Run("live_catchPanic", func(t *testing.T) {
+		var n int
+		var err error = catchPanicErr{target: catchPanicTarget{calls: &n}}
+		out := fmt.Sprintf("%v", err)
+		if n != 1 || !strings.Contains(out, "caught") {
+			t.Fatalf("expected catchPanic to call String() once, got calls=%d out=%q", n, out)
+		}
+	})
+
+	// Build a small in-memory package and inspect callGraph() + solveRanks() directly.
+	const src = `package f47step2
+
+import (
+	"errors"
+	"fmt"
+	"time"
+)
+
+type Tok struct {
+	Dur time.Duration
+}
+
+// @Ensures True
+func (t *Tok) String() (s string) { return "tok" }
+
+type MyErr struct{}
+
+// @Ensures True
+func (e *MyErr) Error() (s string) { return "err" }
+
+type RealFmt struct{}
+
+func (r RealFmt) Format(s fmt.State, verb rune) {}
+
+type DateFmt struct{}
+
+func (d DateFmt) Format(layout string) string { return layout }
+
+type Framed struct{ T *Tok }
+
+type privStrIface interface{ String() string }
+type PromIfaceStruct struct{ privStrIface }
+
+// Verified function formatting unknown error with %v: D6 emits only Format/Error, NOT String!
+//
+// @Ensures True
+func VerifiedErrFmt(err error) (s string) {
+	return fmt.Sprintf("%v", err)
+}
+
+// Unverified function formatting unknown error with %v: D6 catchPanic MUST include Tok.String!
+func UnverifiedErrFmt(err error) string {
+	return fmt.Sprintf("%v", err)
+}
+
+// Verified function formatting %T, %p, pure time.Duration: zero edges and out.format == false!
+//
+// @Ensures True
+func VerifiedCleanFmt(t *Tok, a any, err error) (s string) {
+	return fmt.Sprintf("%T %T %p %v", a, err, t, t.Dur)
+}
+
+// Verified function formatting an un-trusted external Stringer (time.Time):
+// D6 MUST keep out.format == true!
+//
+// @Ensures True
+func VerifiedUntrustedExtFmt(tm time.Time) (s string) {
+	return fmt.Sprintf("%v", tm)
+}
+
+// D7 rank tests: spread, any, unknown error, nested Stringer must be unbounded;
+// %T, %p, and stdlib error must stay bounded.
+//
+// @Ensures True
+func RankSpread(args ...any) (s string) { return fmt.Sprintf("%v", args...) }
+
+// @Ensures True
+func RankAny(a any) (s string) { return fmt.Sprintf("%v", a) }
+
+// @Ensures True
+func RankUnknownErr(err error) (s string) { return fmt.Sprintf("%v", err) }
+
+// @Ensures True
+func RankNestedStr(f Framed) (s string) { return fmt.Sprintf("%v", f) }
+
+// @Ensures True
+func RankTypeVerb(a any, err error) (s string) { return fmt.Sprintf("%T %T", a, err) }
+
+// @Ensures True
+func RankPtrVerb(p *int, xs []string) (s string) { return fmt.Sprintf("%p %p", p, xs) }
+
+// @Ensures True
+func RankKnownErr() (err error) { return fmt.Errorf("bad: %w", errors.New("x")) }
+`
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "f47step2.go", src, parser.ParseComments)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := &types.Info{
+		Defs:       map[*ast.Ident]types.Object{},
+		Uses:       map[*ast.Ident]types.Object{},
+		Types:      map[ast.Expr]types.TypeAndValue{},
+		Selections: map[*ast.SelectorExpr]*types.Selection{},
+		Implicits:  map[ast.Node]types.Object{},
+		Instances:  map[*ast.Ident]types.Instance{},
+	}
+	pkg, err := (&types.Config{Importer: importer.Default()}).Check("f47step2", fset, []*ast.File{file}, info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pass := &analysis.Pass{
+		Fset:              fset,
+		Files:             []*ast.File{file},
+		Pkg:               pkg,
+		TypesInfo:         info,
+		ReadFile:          func(string) ([]byte, error) { return []byte(src), nil },
+		Report:            func(analysis.Diagnostic) {},
+		AllPackageFacts:   func() []analysis.PackageFact { return nil },
+		AllObjectFacts:    func() []analysis.ObjectFact { return nil },
+		ExportObjectFact:  func(types.Object, analysis.Fact) {},
+		ExportPackageFact: func(analysis.Fact) {},
+		ImportObjectFact: func(types.Object, analysis.Fact) bool {
+			return false
+		},
+		ImportPackageFact: func(*types.Package, analysis.Fact) bool {
+			return false
+		},
+	}
+	pv := &pkgVerifier{
+		pass:            pass,
+		info:            info,
+		res:             logic.NewResolver(),
+		funcs:           map[*types.Func]*funcInfo{},
+		reported:        map[string]bool{},
+		outcomes:        map[*funcInfo]*outcome{},
+		trusted:         map[*types.Func]*funcInfo{},
+		origins:         map[*ast.BlockStmt]*origins{},
+		knownReturns:    map[*funcInfo]bool{},
+		isParameter:     map[*types.Var]bool{},
+		invariants:      map[*types.TypeName]*invariantSet{},
+		funcTypes:       map[*types.TypeName]*funcInfo{},
+		importedTypes:   map[*types.TypeName]*funcInfo{},
+		ifaceMethods:    map[*types.Func]*funcInfo{},
+		importedMethods: map[*types.Func]*funcInfo{},
+		pendingMethods:  map[*types.Func]bool{},
+		typeEntries:     map[string]*funcInfo{},
+		unentered:       map[string]bool{},
+		ownStates:       map[*types.TypeName][]ifaceState{},
+		foreignBroken:   map[*types.Package]bool{},
+		imported:        map[*types.Func]*funcInfo{},
+		foreign:         map[*types.Package]*logic.Resolver{},
+		plain:           logic.NewResolver(),
+		trustSources:    map[*trustFile]*token.File{},
+	}
+	pv.loadTrust(filepath.Join("testdata", "trusted.yaml"))
+	pv.collect()
+	pv.findSentinels()
+	pv.findFixed()
+	cg := pv.callGraph()
+	ranks := pv.solveRanks()
+
+	nodeOf := func(name string) *callNode {
+		t.Helper()
+		for obj, n := range cg.byObj {
+			if obj.Name() == name || funcTitle(obj) == name {
+				return n
+			}
+		}
+		t.Fatalf("node %q not found", name)
+		return nil
+	}
+	hasTarget := func(from, to *callNode) bool {
+		for _, e := range from.edges {
+			if e.to == to {
+				return true
+			}
+		}
+		return false
+	}
+
+	tokStr := nodeOf("(*Tok).String")
+	myErr := nodeOf("(*MyErr).Error")
+	realFmt := nodeOf("RealFmt.Format")
+	dateFmt := nodeOf("DateFmt.Format")
+
+	t.Run("D6_verified_error_short_circuit", func(t *testing.T) {
+		vErr := nodeOf("VerifiedErrFmt")
+		if !hasTarget(vErr, myErr) || !hasTarget(vErr, realFmt) {
+			t.Error("VerifiedErrFmt must have edges to (*MyErr).Error and RealFmt.Format")
+		}
+		if hasTarget(vErr, tokStr) {
+			t.Error("VerifiedErrFmt must NOT have edge to (*Tok).String (D6)")
+		}
+		if hasTarget(vErr, dateFmt) {
+			t.Error("VerifiedErrFmt must NOT have edge to DateFmt.Format(string) string")
+		}
+	})
+
+	t.Run("D6_unverified_error_catchPanic", func(t *testing.T) {
+		uErr := nodeOf("UnverifiedErrFmt")
+		if !hasTarget(uErr, tokStr) {
+			t.Error("UnverifiedErrFmt must include (*Tok).String for fmt.catchPanic (D6)")
+		}
+		if hasTarget(uErr, dateFmt) {
+			t.Error("UnverifiedErrFmt must NOT include DateFmt.Format(string) string")
+		}
+	})
+
+	t.Run("D6_clean_operands_no_out_format", func(t *testing.T) {
+		clean := nodeOf("VerifiedCleanFmt")
+		if len(clean.edges) != 0 {
+			t.Errorf("VerifiedCleanFmt expected 0 edges, got %d", len(clean.edges))
+		}
+		if out := cg.outOf(clean); out.format || out.top || out.ambient {
+			t.Errorf("VerifiedCleanFmt expected clean out, got %+v", out)
+		}
+		untrusted := nodeOf("VerifiedUntrustedExtFmt")
+		if out := cg.outOf(untrusted); !out.format {
+			t.Errorf("VerifiedUntrustedExtFmt expected out.format=true for untrusted external Stringer (D6), got %+v", out)
+		}
+	})
+
+	t.Run("D6_formatTargetsFor_promoted_iface", func(t *testing.T) {
+		promObj := pkg.Scope().Lookup("PromIfaceStruct")
+		if promObj == nil {
+			t.Fatal("PromIfaceStruct not found")
+		}
+		res := pv.formatTargetsFor(promObj.Type(), 0, false, false, true, fmtActive{formatter: true, stringable: true}, map[formatVisitKey]bool{})
+		if !res.hitInterface || !slices.Contains(res.nodes, tokStr) {
+			t.Errorf("PromIfaceStruct formatTargetsFor must set hitInterface=true and include (*Tok).String, got hitInterface=%v nodes=%d", res.hitInterface, len(res.nodes))
+		}
+	})
+
+	t.Run("D7_rank_unfolded_operands", func(t *testing.T) {
+		for _, name := range []string{"RankSpread", "RankAny", "RankUnknownErr", "RankNestedStr"} {
+			n := nodeOf(name)
+			res := ranks.nodes[rankNode{kind: rankNodeFunc, fn: n.fn.obj}]
+			if res == nil || res.bounded {
+				t.Errorf("%s must be rank-unbounded (D7), got %+v", name, res)
+			}
+		}
+		for _, name := range []string{"RankTypeVerb", "RankPtrVerb", "RankKnownErr"} {
+			n := nodeOf(name)
+			res := ranks.nodes[rankNode{kind: rankNodeFunc, fn: n.fn.obj}]
+			if res == nil || !res.bounded {
+				t.Errorf("%s must stay rank-bounded, got %+v", name, res)
+			}
 		}
 	})
 }

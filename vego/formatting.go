@@ -57,6 +57,33 @@ func implementsFormatter(t types.Type) bool {
 	return isFmtFormatterMethod(fn)
 }
 
+// isFmtMethodFor reports whether fn is a method with an exact signature
+// dispatched by package fmt under active (or only Format/Error when errOnly).
+func isFmtMethodFor(fn *types.Func, active fmtActive, errOnly bool) bool {
+	if fn == nil {
+		return false
+	}
+	sig, ok := fn.Type().(*types.Signature)
+	if !ok || sig.Recv() == nil {
+		return false
+	}
+	zeroArgString := func() bool {
+		return !sig.Variadic() && sig.Params().Len() == 0 &&
+			sig.Results().Len() == 1 && types.Identical(sig.Results().At(0).Type(), types.Typ[types.String])
+	}
+	switch fn.Name() {
+	case "Format":
+		return active.formatter && isFmtFormatterMethod(fn)
+	case "GoString":
+		return active.goStringer && !errOnly && zeroArgString()
+	case "Error":
+		return (active.stringable || errOnly) && zeroArgString()
+	case "String":
+		return active.stringable && !errOnly && zeroArgString()
+	}
+	return false
+}
+
 // isReflectValueType reports whether t is the named type reflect.Value (not *reflect.Value).
 // In Go's fmt/print.go:734-743, printArg unwraps reflect.Value via f.Interface()
 // before handleMethods instead of calling (reflect.Value).String().
@@ -1095,17 +1122,19 @@ func returnsFormatted(callee *types.Func) bool {
 	return false
 }
 
-// callFormatOperands extracts the format expression (if any), formatted operand
-// expressions, per-operand verb info, wrapErrs, and whether a variadic slice
-// was spread into the formatted parameter for a static formatting call.
-func (pv *pkgVerifier) callFormatOperands(call *ast.CallExpr) (format ast.Expr, operands []ast.Expr, ovs []operandVerbs, wrapErrs, spread, ok bool) {
-	callee := pv.staticCalleeAt(call)
-	if callee == nil {
-		return nil, nil, nil, false, false, false
-	}
-	if errorConstructor(callee) && callee.Name() == "Errorf" {
+// callFormatOperandsFor extracts the format expression (if any), formatted
+// operand expressions, per-operand verb info, wrapErrs, and whether a variadic
+// slice spread or multi-return tuple was passed for a formatting call with the
+// given signature, entry, and errorf flag.
+func (pv *pkgVerifier) callFormatOperandsFor(call *ast.CallExpr, sig *types.Signature, entry *trustEntry, errorf bool) (format ast.Expr, operands []ast.Expr, ovs []operandVerbs, wrapErrs, spread, ok bool) {
+	if errorf {
 		if len(call.Args) == 0 {
 			return nil, nil, nil, true, false, true
+		}
+		if len(call.Args) == 1 {
+			if _, multi := pv.info.TypeOf(call.Args[0]).(*types.Tuple); multi {
+				return nil, call.Args, make([]operandVerbs, 1), true, true, true
+			}
 		}
 		format = call.Args[0]
 		if call.Ellipsis.IsValid() {
@@ -1117,14 +1146,24 @@ func (pv *pkgVerifier) callFormatOperands(call *ast.CallExpr) (format ast.Expr, 
 		operands = call.Args[1:]
 		return format, operands, callOperandVerbs(pv.info, format, len(operands), true, true), true, false, true
 	}
-	entry := pv.entryFor(pv.originOf(callee).FullName())
-	if entry == nil || len(entry.formats) == 0 {
+	if entry == nil || len(entry.formats) == 0 || sig == nil {
 		return nil, nil, nil, false, false, false
 	}
-	sig := callee.Type().(*types.Signature)
-	bound, _ := bindArgs(pv.info, call, paramsOf(sig), sig.Variadic())
+	if len(call.Args) == 1 {
+		if _, multi := pv.info.TypeOf(call.Args[0]).(*types.Tuple); multi {
+			return nil, call.Args, make([]operandVerbs, 1), false, true, true
+		}
+	}
+	params := paramsOf(sig)
+	if pv.methodExpression(call) && sig.Recv() != nil {
+		params = append([]*types.Var{sig.Recv()}, params...)
+	}
+	bound, matched := bindArgs(pv.info, call, params, sig.Variadic())
+	if !matched {
+		return nil, call.Args, make([]operandVerbs, len(call.Args)), false, true, true
+	}
 	for _, b := range bound {
-		if !slices.ContainsFunc(entry.formats, func(f trustFormula) bool { return f.text == b.param.Name() }) {
+		if b.param == sig.Recv() || !slices.ContainsFunc(entry.formats, func(f trustFormula) bool { return f.text == b.param.Name() }) {
 			continue
 		}
 		if isString(b.param.Type()) && types.Identical(b.param.Type(), types.Typ[types.String]) {
@@ -1150,6 +1189,22 @@ func (pv *pkgVerifier) callFormatOperands(call *ast.CallExpr) (format ast.Expr, 
 	}
 	shipped := entry.file != nil && entry.file.shipped
 	return format, operands, callOperandVerbs(pv.info, format, len(operands), false, shipped), false, false, true
+}
+
+// callFormatOperands extracts the format expression (if any), formatted operand
+// expressions, per-operand verb info, wrapErrs, and whether a variadic slice
+// was spread into the formatted parameter for a static formatting call.
+func (pv *pkgVerifier) callFormatOperands(call *ast.CallExpr) (format ast.Expr, operands []ast.Expr, ovs []operandVerbs, wrapErrs, spread, ok bool) {
+	callee := pv.staticCalleeAt(call)
+	if callee == nil {
+		return nil, nil, nil, false, false, false
+	}
+	errorf := errorConstructor(callee) && callee.Name() == "Errorf"
+	var entry *trustEntry
+	if !errorf {
+		entry = pv.entryFor(pv.originOf(callee).FullName())
+	}
+	return pv.callFormatOperandsFor(call, callee.Type().(*types.Signature), entry, errorf)
 }
 
 // formattedMethods returns the String and Error methods that a call may run

@@ -4614,26 +4614,13 @@ func (w *rankWalker) applyStaticCall(call *ast.CallExpr, callee *types.Func, arg
 	origin := w.pv.originOf(callee)
 	sig := callee.Type().(*types.Signature)
 
-	// 1. Fold formattedMethods (fmt.Fprintf / Sprintf / Errorf String()/Error()
-	// methods) with the actual formatted operand's rank and fields (F8).
+	// 1. Fold formatted operands (fmt.Fprintf / Sprintf / Errorf String()/Error()
+	// methods and D7 unbounded demand for unfolded/unknown formatted operands).
 	argOff := 0
 	if sig.Recv() != nil {
 		argOff = 1
 	}
-	for _, fm := range w.pv.formattedMethodArgs(call) {
-		var fmRanks []rankSet
-		var fmFields []map[string]rankSet
-		idx := argOff + fm.argIdx
-		if fm.argIdx >= 0 && idx < len(argRanks) {
-			fmRanks = []rankSet{argRanks[idx]}
-			if idx < len(argFields) {
-				fmFields = []map[string]rankSet{argFields[idx]}
-			}
-		} else {
-			fmRanks = []rankSet{unboundedRankSet(fmt.Sprintf("formatted operand for %s", fm.method.Name()))}
-		}
-		w.foldCalleeDemand(fm.method, fmRanks, fmFields, env)
-	}
+	w.foldFormatDemand(call, argRanks, argFields, argOff, env)
 
 	// 2. Fold handed callback arguments (calls / Calls, e.g. slices.SortFunc, each).
 	handed := w.pv.rankHandedArgs(call)
@@ -4847,6 +4834,75 @@ func (pv *pkgVerifier) formattedMethodArgs(call *ast.CallExpr) []formattedMethod
 		}
 	}
 	return out
+}
+
+// foldFormatDemand folds the rank demand of every formatted operand of call
+// into w.demand (F8 + F47 D7): concrete folded String/Error methods fold their
+// callee demand; plain/%T/%p/* and stdlib-only errors add 0 demand; spread
+// slices and any unfolded/unknown formatted operand (interfaces, Formatter,
+// GoStringer, reflect.Value, promoted or nested methods, non-stdlib errors)
+// emit unboundedRankSet.
+func (w *rankWalker) foldFormatDemand(call *ast.CallExpr, argRanks []rankSet, argFields []map[string]rankSet, argOff int, env *rankEnv) {
+	_, operands, ovs, wrapErrs, spread, ok := w.pv.callFormatOperands(call)
+	if !ok {
+		return
+	}
+	if spread {
+		w.addDemand(unboundedRankSet("formats a variadic slice spread"))
+		return
+	}
+	verified := false
+	if w.obj != nil {
+		fn := w.pv.funcs[w.obj]
+		verified = fn != nil && fn.annotated() && w.pv.entryFor(fn.obj.FullName()) == nil
+	} else {
+		for _, fn := range w.pv.order {
+			if fn.decl != nil && fn.decl.Body != nil && fn.decl.Pos() <= w.litStart && w.litEnd <= fn.decl.End() {
+				verified = fn.annotated() && w.pv.entryFor(fn.obj.FullName()) == nil
+				break
+			}
+		}
+	}
+	for i, e := range operands {
+		t := w.pv.info.TypeOf(e)
+		if t == nil {
+			continue
+		}
+		plan := classifyFormatArg(t, ovs[i], wrapErrs)
+		switch plan.kind {
+		case opStar, opType, opPtrAddr:
+			continue
+		case opError:
+			eo := w.pv.errorOriginAtCall(e, verified)
+			if eo.known && len(eo.concrete) == 0 {
+				continue
+			}
+			w.addDemand(unboundedRankSet(fmt.Sprintf("formats error %s", types.ExprString(e))))
+			continue
+		}
+		if plan.why == "" && plan.call == nil {
+			continue
+		}
+		if plan.why != "" {
+			w.addDemand(unboundedRankSet(fmt.Sprintf("formats %s: %s", types.ExprString(e), plan.why)))
+			continue
+		}
+		if plan.call != nil {
+			argIdx := slices.Index(call.Args, e)
+			var fmRanks []rankSet
+			var fmFields []map[string]rankSet
+			idx := argOff + argIdx
+			if argIdx >= 0 && idx < len(argRanks) {
+				fmRanks = []rankSet{argRanks[idx]}
+				if idx < len(argFields) {
+					fmFields = []map[string]rankSet{argFields[idx]}
+				}
+			} else {
+				fmRanks = []rankSet{unboundedRankSet(fmt.Sprintf("formatted operand for %s", plan.call.method.Name()))}
+			}
+			w.foldCalleeDemand(plan.call.method, fmRanks, fmFields, env)
+		}
+	}
 }
 
 // foldCalleeDemand folds the rank demand of a formatted String/Error method fm

@@ -832,15 +832,29 @@ func (w *errOriginWalker) evalExpr(e ast.Expr, env *errEnv) errOriginResult {
 		}
 		litSig, _ := w.pv.info.TypeOf(n).(*types.Signature)
 		var litRet []errOriginResult
+		var litUnsafe, litReassigned map[*types.Var]bool
 		if litSig != nil {
 			litRet = make([]errOriginResult, litSig.Results().Len())
+			litUnsafe, litReassigned = w.pv.unsafeErrVars(litSig, n.Body)
+		} else {
+			litUnsafe, litReassigned = map[*types.Var]bool{}, map[*types.Var]bool{}
+		}
+		for v := range w.unsafe {
+			if v.Pos() < n.Pos() || v.Pos() >= n.End() {
+				litUnsafe[v] = true
+			}
+		}
+		for v := range w.reassigned {
+			if v.Pos() < n.Pos() || v.Pos() >= n.End() {
+				litReassigned[v] = true
+			}
 		}
 		child := &errOriginWalker{
 			pv:         w.pv,
 			pe:         w.pe,
 			sig:        litSig,
-			unsafe:     w.unsafe,
-			reassigned: w.reassigned,
+			unsafe:     litUnsafe,
+			reassigned: litReassigned,
 			returns:    litRet,
 			snapshot:   w.snapshot,
 		}
@@ -1023,9 +1037,8 @@ func (w *errOriginWalker) evalCall(call *ast.CallExpr, env *errEnv) []errOriginR
 			}
 			return out
 		}
-		return out
 	}
-	// Trusted function of another package: read raw entry.vouches (no Z3).
+	// Trusted function (same-package or another package): read raw entry.vouches (no Z3).
 	if entry := w.pv.entryFor(origin.FullName()); entry != nil && len(entry.vouches) > 0 {
 		origSig := origin.Type().(*types.Signature)
 		for i := range sig.Results().Len() {

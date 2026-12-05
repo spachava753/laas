@@ -649,7 +649,7 @@ func (pv *pkgVerifier) targetsOfUncached(s *runsSet) []*callNode {
 		}
 		key := canonSig(withoutRecv(sig))
 		if keyMeets(s.methods, fn.obj.Name()+"|", key) ||
-			s.format && slices.Contains([]string{"String", "Error", "Format", "GoString"}, fn.obj.Name()) {
+			s.format && isFmtMethodFor(fn.obj, fmtActive{formatter: true, goStringer: true, stringable: true}, false) {
 			add(node)
 		}
 	}
