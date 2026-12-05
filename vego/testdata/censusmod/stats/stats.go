@@ -2,8 +2,7 @@
 package stats
 
 import (
-	"os"
-	"strings"
+	"net"
 )
 
 func count(xs []int) int { return len(xs) }
@@ -19,12 +18,12 @@ func Mean(xs []int) int {
 	return total / count(xs)
 }
 
-func Load(name string) (string, error) {
-	info, err := os.Stat(name)
+func Load(addr string) (net.Addr, error) {
+	ln, err := net.Listen("tcp", addr)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	return strings.TrimSpace(info.Name()), nil
+	return ln.Addr(), nil
 }
 
 func Pump(xs []int) chan int {

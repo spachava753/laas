@@ -256,7 +256,7 @@ func (v *fnVerifier) storeKey(st *state, t types.Type, ref, key *logic.Term, val
 		unlisted = "list the whole map in a // @Modifies clause: an entry of a map whose values are pointers, slices, maps, or interface values " +
 			"is covered only by the map, since a path such as m[k] in a Modifies clause names what the value refers to"
 	}
-	v.checkWriteOr(st, nil, target{mapType: t, ref: ref, key: mapKey(key)}.reach(), pos, what, "", unlisted)
+	v.checkWriteOr(st, nil, target{mapType: t, ref: ref, key: mapKey(key)}.reach(v.pkgVerifier), pos, what, "", unlisted)
 	v.checkRangedStore(st, t, ref, key, present, pos)
 	// What holds of every map is put on record for this key before the
 	// write, so that the write to the nil map is known to change nothing.

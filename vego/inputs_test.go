@@ -176,6 +176,38 @@ func TestReadersEnd(t *testing.T) {
 			}
 		}
 	})
+	t.Run("ReadFull", func(t *testing.T) {
+		for _, text := range readerInputs()[:60] {
+			for _, bufLen := range []int{0, 1, len(text), len(text) + 5} {
+				r := &countingReader{text: text, step: 3, withEOF: bufLen == len(text)}
+				buf := make([]byte, bufLen)
+				n, err := io.ReadFull(r, buf)
+				if n < 0 || n > len(buf) || n > r.read {
+					t.Fatalf("ReadFull(%d, buf=%d): n=%d read=%d", len(text), bufLen, n, r.read)
+				}
+				if (err == nil) != (n == len(buf)) {
+					t.Fatalf("ReadFull(%d, buf=%d): n=%d err=%v", len(text), bufLen, n, err)
+				}
+			}
+		}
+	})
+	t.Run("ReadAtLeast", func(t *testing.T) {
+		for _, text := range readerInputs()[:60] {
+			for _, bufLen := range []int{0, 1, 8, len(text) + 3} {
+				for _, min := range []int{0, 1, bufLen, bufLen + 2} {
+					r := &countingReader{text: text, step: 3, withEOF: min == len(text)}
+					buf := make([]byte, bufLen)
+					n, err := io.ReadAtLeast(r, buf, min)
+					if n < 0 || n > len(buf) || n > r.read {
+						t.Fatalf("ReadAtLeast(%d, buf=%d, min=%d): n=%d read=%d", len(text), bufLen, min, n, r.read)
+					}
+					if (err == nil) != (min <= n) {
+						t.Fatalf("ReadAtLeast(%d, buf=%d, min=%d): n=%d err=%v", len(text), bufLen, min, n, err)
+					}
+				}
+			}
+		}
+	})
 	t.Run("ReadString", func(t *testing.T) {
 		for _, text := range readerInputs() {
 			for _, step := range []int{1, 7, 4096} {
@@ -235,6 +267,8 @@ func TestReadersEnd(t *testing.T) {
 			if err2 != nil || !bytes.Equal(data2, text) {
 				t.Fatalf("%d bytes: ioutil.ReadAll of a kept reader returned %d, %v", len(text), len(data2), err2)
 			}
+			_, _ = io.ReadFull(&keptReader{log: k, inner: bytes.NewReader(text)}, make([]byte, len(text)))
+			_, _ = io.ReadAtLeast(&keptReader{log: k, inner: bytes.NewReader(text)}, make([]byte, len(text)+1), len(text))
 			br := bufio.NewReaderSize(&keptReader{log: k, inner: bytes.NewReader(text)}, 16)
 			for err == nil {
 				_, err = br.ReadString('\n')
@@ -325,6 +359,8 @@ func TestReadersEnd(t *testing.T) {
 var inputsEntries = map[string]string{
 	"os.ReadFile":                "TestReadersEnd/ReadFile",
 	"io.ReadAll":                 "TestReadersEnd/ReadAll",
+	"io.ReadFull":                "TestReadersEnd/ReadFull",
+	"io.ReadAtLeast":             "TestReadersEnd/ReadAtLeast",
 	"io/ioutil.ReadAll":          "TestReadersEnd/ReadAll",
 	"(*bufio.Reader).ReadString": "TestReadersEnd/ReadString",
 	"(*bufio.Reader).ReadBytes":  "TestReadersEnd/ReadBytes",

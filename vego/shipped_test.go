@@ -22,6 +22,7 @@ import (
 	"math/big"
 	"math/rand"
 	"mime"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -34,6 +35,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -1118,6 +1121,170 @@ var harnesses = map[string]func(rng *rand.Rand) sample{
 		dir, err := inWorkingDirectory(rng, os.Getwd)
 		return sample{results: []any{dir, err}}
 	},
+	"os.Stat": func(rng *rand.Rand) sample {
+		name := randomPath(rng)
+		info, err := os.Stat(name)
+		return sample{before: []any{name}, results: []any{info, err}}
+	},
+	"os.Lstat": func(rng *rand.Rand) sample {
+		name := randomPath(rng)
+		info, err := os.Lstat(name)
+		return sample{before: []any{name}, results: []any{info, err}}
+	},
+	"(*os.File).Name": func(rng *rand.Rand) sample {
+		f := randomFile(rng)
+		before := snapshot(f)
+		var out string
+		var panicked any
+		func() {
+			defer func() { panicked = recover() }()
+			out = f.Name()
+		}()
+		if panicked != nil {
+			return sample{before: before, after: []any{f}, panicked: panicked}
+		}
+		return sample{before: before, after: []any{f}, results: []any{out}}
+	},
+	"(*os.File).Stat": func(rng *rand.Rand) sample {
+		f := randomFile(rng)
+		before := snapshot(f)
+		info, err := f.Stat()
+		return sample{before: before, after: []any{f}, results: []any{info, err}}
+	},
+	"context.Background": func(rng *rand.Rand) sample {
+		ctx := context.Background()
+		return sample{results: []any{ctx}}
+	},
+	"context.TODO": func(rng *rand.Rand) sample {
+		ctx := context.TODO()
+		return sample{results: []any{ctx}}
+	},
+	"(*net/http.Request).Context": func(rng *rand.Rand) sample {
+		var r *http.Request
+		k := &keptLog{}
+		switch rng.Intn(6) {
+		case 0:
+			r = nil
+		case 1:
+			r = &http.Request{}
+		default:
+			r, _ = randomRequest(rng)
+			if rng.Intn(2) == 0 {
+				r = probedRequest(r, k)
+			}
+		}
+		before := snapshot(r)
+		var ctx context.Context
+		var panicked any
+		done := k.enter()
+		func() {
+			defer func() { panicked = recover() }()
+			ctx = r.Context()
+		}()
+		done()
+		k.check()
+		if panicked != nil {
+			return sample{before: before, after: []any{r}, panicked: panicked}
+		}
+		return sample{before: before, after: []any{r}, results: []any{ctx}}
+	},
+	"net/url.Parse": func(rng *rand.Rand) sample {
+		raw := randomURLText(rng)
+		u, err := url.Parse(raw)
+		return sample{before: []any{raw}, results: []any{u, err}}
+	},
+	"net/url.ParseRequestURI": func(rng *rand.Rand) sample {
+		raw := randomURLText(rng)
+		u, err := url.ParseRequestURI(raw)
+		return sample{before: []any{raw}, results: []any{u, err}}
+	},
+	"net/url.QueryEscape": func(rng *rand.Rand) sample {
+		s := utf8Text(rng)
+		return sample{before: []any{s}, results: []any{url.QueryEscape(s)}}
+	},
+	"net/url.PathEscape": func(rng *rand.Rand) sample {
+		s := utf8Text(rng)
+		return sample{before: []any{s}, results: []any{url.PathEscape(s)}}
+	},
+	"net/url.QueryUnescape": func(rng *rand.Rand) sample {
+		s := randomEscapedURL(rng)
+		out, err := url.QueryUnescape(s)
+		return sample{before: []any{s}, results: []any{out, err}}
+	},
+	"net/url.PathUnescape": func(rng *rand.Rand) sample {
+		s := randomEscapedURL(rng)
+		out, err := url.PathUnescape(s)
+		return sample{before: []any{s}, results: []any{out, err}}
+	},
+	"net.SplitHostPort": func(rng *rand.Rand) sample {
+		hp := []string{"", "localhost:8080", "[::1]:443", "[fe80::1%eth0]:80", "example.com", "a:b:c", "[::1]", "[bad", "host:", ":80", ":"}[rng.Intn(11)]
+		host, port, err := net.SplitHostPort(hp)
+		return sample{before: []any{hp}, results: []any{host, port, err}}
+	},
+	"net.JoinHostPort": func(rng *rand.Rand) sample {
+		host := []string{"", "localhost", "127.0.0.1", "::1", "fe80::1%eth0", utf8Text(rng)}[rng.Intn(6)]
+		port := []string{"", "80", "443", "http", utf8Text(rng)}[rng.Intn(5)]
+		return sample{before: []any{host, port}, results: []any{net.JoinHostPort(host, port)}}
+	},
+	"(*sync/atomic.Bool).Load": atomicUnaryHarness(randomAtomicBool, func(x *atomic.Bool) any { return x.Load() }),
+	"(*sync/atomic.Bool).Store": func(rng *rand.Rand) sample {
+		x, val := randomAtomicBool(rng), rng.Intn(2) == 0
+		before := snapshot(x, val)
+		var panicked any
+		func() {
+			defer func() { panicked = recover() }()
+			x.Store(val)
+		}()
+		return sample{before: before, after: []any{x, val}, panicked: panicked}
+	},
+	"(*sync/atomic.Bool).Swap": func(rng *rand.Rand) sample {
+		x, val := randomAtomicBool(rng), rng.Intn(2) == 0
+		before := snapshot(x, val)
+		var old bool
+		var panicked any
+		func() {
+			defer func() { panicked = recover() }()
+			old = x.Swap(val)
+		}()
+		if panicked != nil {
+			return sample{before: before, after: []any{x, val}, panicked: panicked}
+		}
+		return sample{before: before, after: []any{x, val}, results: []any{old}}
+	},
+	"(*sync/atomic.Bool).CompareAndSwap": func(rng *rand.Rand) sample {
+		x, oldVal, newVal := randomAtomicBool(rng), rng.Intn(2) == 0, rng.Intn(2) == 0
+		before := snapshot(x, oldVal, newVal)
+		var swapped bool
+		var panicked any
+		func() {
+			defer func() { panicked = recover() }()
+			swapped = x.CompareAndSwap(oldVal, newVal)
+		}()
+		if panicked != nil {
+			return sample{before: before, after: []any{x, oldVal, newVal}, panicked: panicked}
+		}
+		return sample{before: before, after: []any{x, oldVal, newVal}, results: []any{swapped}}
+	},
+	"(*sync/atomic.Int32).Load":           atomicUnaryHarness(randomAtomicInt32, func(x *atomic.Int32) any { return x.Load() }),
+	"(*sync/atomic.Int32).Store":          atomicStoreHarness(randomAtomicInt32, randomInt32, (*atomic.Int32).Store),
+	"(*sync/atomic.Int32).Swap":           atomicSwapHarness(randomAtomicInt32, randomInt32, (*atomic.Int32).Swap),
+	"(*sync/atomic.Int32).CompareAndSwap": atomicCASHarness(randomAtomicInt32, randomInt32, (*atomic.Int32).CompareAndSwap),
+	"(*sync/atomic.Int32).Add":            atomicSwapHarness(randomAtomicInt32, randomInt32, (*atomic.Int32).Add),
+	"(*sync/atomic.Int64).Load":           atomicUnaryHarness(randomAtomicInt64, func(x *atomic.Int64) any { return x.Load() }),
+	"(*sync/atomic.Int64).Store":          atomicStoreHarness(randomAtomicInt64, randomInt64, (*atomic.Int64).Store),
+	"(*sync/atomic.Int64).Swap":           atomicSwapHarness(randomAtomicInt64, randomInt64, (*atomic.Int64).Swap),
+	"(*sync/atomic.Int64).CompareAndSwap": atomicCASHarness(randomAtomicInt64, randomInt64, (*atomic.Int64).CompareAndSwap),
+	"(*sync/atomic.Int64).Add":            atomicSwapHarness(randomAtomicInt64, randomInt64, (*atomic.Int64).Add),
+	"(*sync/atomic.Uint32).Load":          atomicUnaryHarness(randomAtomicUint32, func(x *atomic.Uint32) any { return x.Load() }),
+	"(*sync/atomic.Uint32).Store":         atomicStoreHarness(randomAtomicUint32, randomUint32, (*atomic.Uint32).Store),
+	"(*sync/atomic.Uint32).Swap":          atomicSwapHarness(randomAtomicUint32, randomUint32, (*atomic.Uint32).Swap),
+	"(*sync/atomic.Uint32).CompareAndSwap": atomicCASHarness(randomAtomicUint32, randomUint32, (*atomic.Uint32).CompareAndSwap),
+	"(*sync/atomic.Uint32).Add":           atomicSwapHarness(randomAtomicUint32, randomUint32, (*atomic.Uint32).Add),
+	"(*sync/atomic.Uint64).Load":          atomicUnaryHarness(randomAtomicUint64, func(x *atomic.Uint64) any { return x.Load() }),
+	"(*sync/atomic.Uint64).Store":         atomicStoreHarness(randomAtomicUint64, randomUint64, (*atomic.Uint64).Store),
+	"(*sync/atomic.Uint64).Swap":          atomicSwapHarness(randomAtomicUint64, randomUint64, (*atomic.Uint64).Swap),
+	"(*sync/atomic.Uint64).CompareAndSwap": atomicCASHarness(randomAtomicUint64, randomUint64, (*atomic.Uint64).CompareAndSwap),
+	"(*sync/atomic.Uint64).Add":           atomicSwapHarness(randomAtomicUint64, randomUint64, (*atomic.Uint64).Add),
 	"(*net/http.Request).PathValue": func(rng *rand.Rand) sample {
 		r, name := randomRequest(rng)
 		// The entry lists r under runs with nothing under asserts: what
@@ -2507,6 +2674,14 @@ var reviewedErrorTypes = map[string]bool{
 	// time.ParseError and time.parseDurationError format only their string fields via quote.
 	"*time.ParseError":         true,
 	"*time.parseDurationError": true,
+	// net/url.Parse / ParseRequestURI / Unescape errors and net.SplitHostPort AddrError:
+	// each Error() formats only its own string fields (and Unwrap for *url.Error / *fmt.wrapError).
+	"*url.Error":           true,
+	"url.EscapeError":      true,
+	"url.InvalidHostError": true,
+	"*fmt.wrapError":       true,
+	"netip.parseAddrError": true,
+	"*net.AddrError":       true,
 }
 
 // grounder converts Go values to the terms that denote them. Each error that
@@ -2605,12 +2780,14 @@ func (g *grounder) groundTerm(value any) *logic.Term {
 		// formula that did would fail on this constant, which the
 		// evaluator cannot read.
 		return logic.Const("unreadable", logic.IntSeq)
-	case io.Writer, *log.Logger:
-		// A writer or a logger is one reference, which no formula of an
-		// entry reads but to compare it with nil, which a nil pointer in
-		// the interface is.
-		if v := reflect.ValueOf(value); v.Kind() == reflect.Pointer && v.IsNil() {
-			return logic.RefLit(0)
+	case io.Writer, *log.Logger, context.Context, fs.FileInfo:
+		// A writer, logger, context, or FileInfo is one reference, which no
+		// formula of an entry reads but to compare it with nil.
+		if v := reflect.ValueOf(value); v.Kind() == reflect.Pointer {
+			if v.IsNil() {
+				return logic.RefLit(0)
+			}
+			return g.pointerRef(v.Pointer())
 		}
 		return logic.RefLit(1)
 	case error:
@@ -2822,6 +2999,10 @@ func checkShipped(t *testing.T, files bool, run func(key string) bool) {
 					checkQueryEntry(t, pv, contractOfKey(t, pv, pkg, key))
 					return
 				}
+				if key == "(*net/url.URL).Hostname" || key == "(*net/url.URL).Port" {
+					checkURLHostPortEntry(t, pv, key, contractOfKey(t, pv, pkg, key))
+					return
+				}
 				if key == "unicode.Is" || key == "unicode.In" {
 					checkUnicodeRangeEntry(t, pv, key, contractOfKey(t, pv, pkg, key))
 					return
@@ -2844,6 +3025,10 @@ func checkShipped(t *testing.T, files bool, run func(key string) bool) {
 				}
 				if key == "(*sync.Once).Do" {
 					checkOnceEntry(t, pv, pkg, key)
+					return
+				}
+				if key == "sync.NewCond" || strings.HasPrefix(key, "(*sync.Cond).") {
+					checkCondEntries(t, pv, pkg, key)
 					return
 				}
 				if strings.HasPrefix(key, "(*sync.") {
@@ -3119,10 +3304,14 @@ func checkContract(t *testing.T, pv *pkgVerifier, key string, fn *funcInfo, harn
 			}
 		}
 		for i, result := range call.results {
-			if fn.vouches[i] {
+			if fn.vouches[i] && isError(fn.results[i].Type()) {
 				checkVouched(t, result)
 			}
-			env.givenResults = append(env.givenResults, g.groundTerm(result))
+			if result == nil && !isError(fn.results[i].Type()) {
+				env.givenResults = append(env.givenResults, logic.RefLit(0))
+			} else {
+				env.givenResults = append(env.givenResults, g.groundTerm(result))
+			}
 		}
 		for _, c := range fn.ensures {
 			formula, err := pv.res.Formula(c.node, env)
@@ -3241,6 +3430,9 @@ func relation(t *testing.T, fn *funcInfo, call sample, earlier []any, name strin
 	}
 	value := valueOf(paths[0])
 	switch v := reflect.ValueOf(value); {
+	case !v.IsValid():
+		// A nil interface value is not fresh, as a nil pointer is not.
+		return false
 	case v.Kind() == reflect.Pointer && v.IsNil():
 		// A nil pointer is not fresh, and lies within nothing.
 		return false
@@ -4162,4 +4354,268 @@ func checkTimerEntries(t *testing.T, pv *pkgVerifier, pkg *types.Package, key st
 	met := coverage{}
 	checkContract(t, pv, key, fn, harness, met)
 	met.require(t, fn)
+}
+
+func randomURLText(rng *rand.Rand) string {
+	cases := []string{
+		"",
+		"/",
+		"/path/to/file?a=1&b=2#frag",
+		"http://example.com:8080/p?q=1#f",
+		"https://user:pass@[::1]:443/a%20b",
+		"http://[fe80::1%25en0]:80/",
+		"http://[bad]/",
+		"http://[::1]:bad/",
+		"http://example.com:99999999/",
+		"http://a%zz/",
+		"http://a\x00b/",
+		"http://example.com/a%2",
+		"://missing-scheme",
+		"http://bad host/",
+		utf8Text(rng),
+	}
+	return cases[rng.Intn(len(cases))]
+}
+
+func randomEscapedURL(rng *rand.Rand) string {
+	cases := []string{
+		"",
+		"plain",
+		"a+b%20c%2Fd",
+		"%zz",
+		"%",
+		"%2",
+		"hello%25world",
+		url.QueryEscape(utf8Text(rng)),
+		url.PathEscape(utf8Text(rng)),
+	}
+	return cases[rng.Intn(len(cases))]
+}
+
+func randomInt32(rng *rand.Rand) int32 {
+	edges := []int32{math.MinInt32, -1, 0, 1, math.MaxInt32}
+	if rng.Intn(2) == 0 {
+		return edges[rng.Intn(len(edges))]
+	}
+	return int32(rng.Uint32())
+}
+
+func randomUint32(rng *rand.Rand) uint32 {
+	edges := []uint32{0, 1, math.MaxUint32}
+	if rng.Intn(2) == 0 {
+		return edges[rng.Intn(len(edges))]
+	}
+	return rng.Uint32()
+}
+
+func randomUint64(rng *rand.Rand) uint64 {
+	edges := []uint64{0, 1, math.MaxUint64}
+	if rng.Intn(2) == 0 {
+		return edges[rng.Intn(len(edges))]
+	}
+	return rng.Uint64()
+}
+
+func randomAtomicBool(rng *rand.Rand) *atomic.Bool {
+	if rng.Intn(5) == 0 {
+		return nil
+	}
+	var b atomic.Bool
+	b.Store(rng.Intn(2) == 0)
+	return &b
+}
+
+func randomAtomicInt32(rng *rand.Rand) *atomic.Int32 {
+	if rng.Intn(5) == 0 {
+		return nil
+	}
+	var x atomic.Int32
+	x.Store(randomInt32(rng))
+	return &x
+}
+
+func randomAtomicInt64(rng *rand.Rand) *atomic.Int64 {
+	if rng.Intn(5) == 0 {
+		return nil
+	}
+	var x atomic.Int64
+	x.Store(randomInt64(rng))
+	return &x
+}
+
+func randomAtomicUint32(rng *rand.Rand) *atomic.Uint32 {
+	if rng.Intn(5) == 0 {
+		return nil
+	}
+	var x atomic.Uint32
+	x.Store(randomUint32(rng))
+	return &x
+}
+
+func randomAtomicUint64(rng *rand.Rand) *atomic.Uint64 {
+	if rng.Intn(5) == 0 {
+		return nil
+	}
+	var x atomic.Uint64
+	x.Store(randomUint64(rng))
+	return &x
+}
+
+func atomicUnaryHarness[P any](gen func(*rand.Rand) P, call func(P) any) func(*rand.Rand) sample {
+	return func(rng *rand.Rand) sample {
+		x := gen(rng)
+		before := snapshot(x)
+		var res any
+		var panicked any
+		func() {
+			defer func() { panicked = recover() }()
+			res = call(x)
+		}()
+		if panicked != nil {
+			return sample{before: before, after: []any{x}, panicked: panicked}
+		}
+		return sample{before: before, after: []any{x}, results: []any{res}}
+	}
+}
+
+func atomicStoreHarness[P, V any](gen func(*rand.Rand) P, genV func(*rand.Rand) V, call func(P, V)) func(*rand.Rand) sample {
+	return func(rng *rand.Rand) sample {
+		x, v := gen(rng), genV(rng)
+		before := snapshot(x, v)
+		var panicked any
+		func() {
+			defer func() { panicked = recover() }()
+			call(x, v)
+		}()
+		return sample{before: before, after: []any{x, v}, panicked: panicked}
+	}
+}
+
+func atomicSwapHarness[P, V any](gen func(*rand.Rand) P, genV func(*rand.Rand) V, call func(P, V) V) func(*rand.Rand) sample {
+	return func(rng *rand.Rand) sample {
+		x, v := gen(rng), genV(rng)
+		before := snapshot(x, v)
+		var res V
+		var panicked any
+		func() {
+			defer func() { panicked = recover() }()
+			res = call(x, v)
+		}()
+		if panicked != nil {
+			return sample{before: before, after: []any{x, v}, panicked: panicked}
+		}
+		return sample{before: before, after: []any{x, v}, results: []any{res}}
+	}
+}
+
+func atomicCASHarness[P, V any](gen func(*rand.Rand) P, genV func(*rand.Rand) V, call func(P, V, V) bool) func(*rand.Rand) sample {
+	return func(rng *rand.Rand) sample {
+		x, oldV, newV := gen(rng), genV(rng), genV(rng)
+		before := snapshot(x, oldV, newV)
+		var swapped bool
+		var panicked any
+		func() {
+			defer func() { panicked = recover() }()
+			swapped = call(x, oldV, newV)
+		}()
+		if panicked != nil {
+			return sample{before: before, after: []any{x, oldV, newV}, panicked: panicked}
+		}
+		return sample{before: before, after: []any{x, oldV, newV}, results: []any{swapped}}
+	}
+}
+
+// checkCondEntries runs the shipped entries of sync.NewCond, (*sync.Cond).Broadcast,
+// and (*sync.Cond).Signal using a probedLocker that fails if Lock, Unlock, or any
+// lookedFor method is invoked, and verifies nil receiver panics and the used ghost state.
+func checkCondEntries(t *testing.T, pv *pkgVerifier, pkg *types.Package, key string) {
+	fn := contractOfKey(t, pv, pkg, key)
+	var harness func(*rand.Rand) sample
+	switch key {
+	case "sync.NewCond":
+		harness = func(rng *rand.Rand) sample {
+			k := &keptLog{}
+			var l sync.Locker
+			switch rng.Intn(4) {
+			case 0:
+				l = nil
+			case 1:
+				l = &sync.Mutex{}
+			default:
+				l = probedLocker{report: func(what string) { k.called(what) }}
+			}
+			before := snapshot(l)
+			done := k.enter()
+			c := sync.NewCond(l)
+			done()
+			k.check()
+			return sample{
+				before:  before,
+				after:   []any{l},
+				results: []any{c},
+				ghost: func(name, state string, primed bool) (bool, bool) {
+					return false, name == "result" && state == "used"
+				},
+			}
+		}
+	case "(*sync.Cond).Broadcast", "(*sync.Cond).Signal":
+		harness = func(rng *rand.Rand) sample {
+			k := &keptLog{}
+			var c *sync.Cond
+			wasUsed := false
+			switch rng.Intn(4) {
+			case 0:
+				c = nil
+			case 1:
+				c = sync.NewCond(probedLocker{report: func(what string) { k.called(what) }})
+			case 2:
+				c = sync.NewCond(probedLocker{report: func(what string) { k.called(what) }})
+				c.Signal()
+				wasUsed = true
+			default:
+				c = &sync.Cond{}
+			}
+			before := snapshot(c)
+			var panicked any
+			done := k.enter()
+			func() {
+				defer func() { panicked = recover() }()
+				if key == "(*sync.Cond).Broadcast" {
+					c.Broadcast()
+				} else {
+					c.Signal()
+				}
+			}()
+			done()
+			k.check()
+			ghost := func(name, state string, primed bool) (bool, bool) {
+				if name != "c" || state != "used" {
+					return false, false
+				}
+				return primed || wasUsed, true
+			}
+			return sample{before: before, after: []any{c}, panicked: panicked, ghost: ghost}
+		}
+	default:
+		t.Fatalf("unexpected cond key %s", key)
+	}
+	met := coverage{}
+	checkContract(t, pv, key, fn, harness, met)
+	met.require(t, fn)
+}
+
+// TestCondCopyPanics verifies that copying a sync.Cond after first use panics
+// with copyChecker, matching what the sync.Cond used state declaration guards.
+func TestCondCopyPanics(t *testing.T) {
+	parallel(t)
+	var m sync.Mutex
+	c := sync.NewCond(&m)
+	c.Broadcast()
+	copied := *c //nolint:govet // intentionally testing copyChecker panic
+	defer func() {
+		if r := recover(); r == nil || !strings.Contains(fmt.Sprint(r), "sync.Cond is copied") {
+			t.Fatalf("calling Signal on copied used Cond gave %v, want sync.Cond is copied", r)
+		}
+	}()
+	copied.Signal()
 }

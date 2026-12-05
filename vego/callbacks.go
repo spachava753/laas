@@ -689,7 +689,7 @@ func (v *fnVerifier) checkNotForbidden(st *state, guard []*logic.Term, w written
 	for _, f := range v.forbidden {
 		var apart []*logic.Term
 		for _, t := range f.targets {
-			apart = append(apart, outside(w, t))
+			apart = append(apart, outside(v.pkgVerifier, w, t))
 		}
 		goal := logic.And(apart...)
 		if result := v.attempt(st, guard, goal); result != solver.Proved && f.direct {
@@ -707,10 +707,10 @@ func (v *fnVerifier) checkNotForbidden(st *state, guard []*logic.Term, w written
 // outside states that a write misses a target: the two lie in different
 // allocations, or in stretches of one allocation that do not meet, in each
 // region they share. A target through a nil pointer covers nothing.
-func outside(w written, t target) *logic.Term {
+func outside(pv *pkgVerifier, w written, t target) *logic.Term {
 	var apart []*logic.Term
 	for _, part := range w.parts {
-		for _, c := range t.stretches() {
+		for _, c := range t.stretches(pv) {
 			switch {
 			case c.key != part.key:
 			case c.lo == nil || part.lo == nil:

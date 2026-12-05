@@ -57,3 +57,45 @@ trusted:
       nothing.
     modifies: []
     ensures: ["True"]
+
+  (io/fs.FileInfo).Name:
+    reason: >-
+      A claim about every fs.FileInfo that verified code gets from code that
+      is not verified, other than from a trusted function, whose own vouches
+      covers what it returns. Documented: "Name returns the base name of the
+      file." Read from os's fileStat, embed's file, and testing/fstest's
+      mapFileInfo in Go 1.26.6 and 1.27.3: returns a field and writes
+      nothing. Sys is left without an entry, so no verified type converts to
+      FileInfo.
+    modifies: []
+    ensures: ["True"]
+
+  (io/fs.FileInfo).Size:
+    reason: >-
+      A claim about every fs.FileInfo as for Name. Documented: "length in
+      bytes for regular files; system-dependent for others." Because Size is
+      system-dependent on non-regular files and FileInfo is an open
+      interface, no non-negativity bound is claimed. Writes nothing.
+    modifies: []
+    ensures: ["True"]
+
+  (io/fs.FileInfo).Mode:
+    reason: >-
+      A claim about every fs.FileInfo as for Name. Documented: "file mode
+      bits." Returns a field and writes nothing.
+    modifies: []
+    ensures: ["True"]
+
+  (io/fs.FileInfo).ModTime:
+    reason: >-
+      A claim about every fs.FileInfo as for Name. Documented: "modification
+      time." Returns a field and writes nothing.
+    modifies: []
+    ensures: ["True"]
+
+  (io/fs.FileInfo).IsDir:
+    reason: >-
+      A claim about every fs.FileInfo as for Name. Documented: "abbreviation
+      for Mode().IsDir()." Reads a field and writes nothing.
+    modifies: []
+    ensures: ["True"]

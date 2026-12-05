@@ -69,6 +69,24 @@ func All() (n int) {
 	return len(data)
 }
 
+// Full reads into a buffer without the declaration.
+//
+// @Ensures True
+func Full() (n int) {
+	buf := make([]byte, 8)
+	n, _ = io.ReadFull(os.Stdin, buf) // want `the trusted contract of io.ReadFull .*cannot be used: io.ReadFull returns only for an input that ends`
+	return n
+}
+
+// AtLeast reads into a buffer without the declaration.
+//
+// @Ensures True
+func AtLeast() (n int) {
+	buf := make([]byte, 8)
+	n, _ = io.ReadAtLeast(os.Stdin, buf, 4) // want `the trusted contract of io.ReadAtLeast .*cannot be used: io.ReadAtLeast returns only for an input that ends`
+	return n
+}
+
 // Dirs lists a directory without the declaration.
 //
 // @Requires |dir| <= 4096

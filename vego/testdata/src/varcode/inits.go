@@ -151,14 +151,14 @@ func readPb() (r bool) {
 
 // A fixed variable whose initialiser calls a function with no contract,
 // which nothing here reads, is not reported.
-var background = context.Background()
+var background = context.WithValue(context.Background(), "k", "v")
 
 // readLibRoot reads a variable of another package whose initialiser does
 // not verify, which that package publishes.
 //
 // @Ensures r
 func readLibRoot() (r bool) {
-	return varcodelib.Root != nil || true // want `^vego: cannot verify readLibRoot: varcodelib.Root cannot be relied on: its initialiser does not verify, at lib.go:\d+:\d+: it calls Background, which has no contract`
+	return varcodelib.Root != nil || true // want `^vego: cannot verify readLibRoot: varcodelib.Root cannot be relied on: its initialiser does not verify, at lib.go:\d+:\d+: it calls WithValue, which has no contract`
 }
 
 // readLibStarted reads one whose initialiser verifies.

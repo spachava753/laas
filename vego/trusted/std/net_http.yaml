@@ -107,6 +107,27 @@ trusted:
       r: []
     modifies: []
 
+  (*net/http.Request).Context:
+    reason: >-
+      "Context returns the request's context. To change the context, use
+      [Request.Clone] or [Request.WithContext]. The returned context is
+      always non-nil; it defaults to the background context." Read from
+      net/http/request.go in Go 1.26.6 and 1.27.3: dereferences r (panicking
+      on nil), returns r.ctx if non-nil and context.Background() otherwise,
+      and calls nothing on r. Verified code cannot set r.ctx (unexported;
+      WithContext has no entry), so any non-nil r.ctx came from unverified
+      code (covered by the standing context.Context assumption) and
+      Background() meets (context.Context).Err.
+    requires:
+      - "r != nil"
+    runs: [r]
+    asserts:
+      r: []
+    vouches: [result]
+    modifies: []
+    ensures:
+      - "result != nil"
+
   (net/http.Header).Get:
     reason: >-
       "Get gets the first value associated with the given key. If there are

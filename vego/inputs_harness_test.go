@@ -71,6 +71,28 @@ func init() {
 	for _, key := range []string{"(io/fs.DirEntry).Name", "(io/fs.DirEntry).IsDir", "(io/fs.DirEntry).Type"} {
 		typeHarnesses[key] = entries
 	}
+	infos := []implementation{
+		{"os.Stat's", fileInfoHarness(func(rng *rand.Rand) fs.FileInfo {
+			info, _ := os.Stat([]string{".", "inputs.go", "/dev/null"}[rng.Intn(3)])
+			return info
+		})},
+		{"os.Lstat's", fileInfoHarness(func(rng *rand.Rand) fs.FileInfo {
+			info, _ := os.Lstat([]string{".", "inputs.go", "/dev/null"}[rng.Intn(3)])
+			return info
+		})},
+		{"embed.FS's", fileInfoHarness(func(rng *rand.Rand) fs.FileInfo {
+			info, _ := fs.Stat(embedded, []string{"testdata/src/guide", "testdata/src/guide/guide.go"}[rng.Intn(2)])
+			return info
+		})},
+		{"fstest.MapFS's", fileInfoHarness(func(rng *rand.Rand) fs.FileInfo {
+			fsys := fstest.MapFS{"a": {Data: []byte("x")}, "d/b": {Mode: 0o644, ModTime: time.Unix(1, 0)}}
+			info, _ := fs.Stat(fsys, []string{".", "a", "d", "d/b"}[rng.Intn(4)])
+			return info
+		})},
+	}
+	for _, key := range []string{"(io/fs.FileInfo).Name", "(io/fs.FileInfo).Size", "(io/fs.FileInfo).Mode", "(io/fs.FileInfo).ModTime", "(io/fs.FileInfo).IsDir"} {
+		typeHarnesses[key] = infos
+	}
 }
 
 // dirEntryHarness calls one method of an entry of a directory that list
@@ -84,6 +106,19 @@ func dirEntryHarness(list func(rng *rand.Rand) []fs.DirEntry) func(rng *rand.Ran
 		}
 		d := entries[rng.Intn(len(entries))]
 		_, _, _ = d.Name(), d.IsDir(), d.Type()
+		return sample{}
+	}
+}
+
+// fileInfoHarness calls all five contracted methods of fs.FileInfo; each
+// takes nothing and writes nothing.
+func fileInfoHarness(get func(rng *rand.Rand) fs.FileInfo) func(rng *rand.Rand) sample {
+	return func(rng *rand.Rand) sample {
+		info := get(rng)
+		if info == nil {
+			return sample{results: []any{""}}
+		}
+		_, _, _, _, _ = info.Name(), info.Size(), info.Mode(), info.ModTime(), info.IsDir()
 		return sample{}
 	}
 }

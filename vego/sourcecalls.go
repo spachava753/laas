@@ -400,7 +400,7 @@ func (v *fnVerifier) untouchedBy(t target, key string, ref, index *logic.Term) *
 	case strings.HasSuffix(key, countLeaf.path):
 		return logic.Ne(ref, t.ref)
 	}
-	return logic.Not(logic.And(logic.Eq(ref, t.ref), t.span.Holds(regionOfKey(key), index)))
+	return logic.Not(logic.And(logic.Eq(ref, t.ref), t.span.Holds(v.regionOfKey(key), index)))
 }
 
 // startCallsEpoch makes every region of memory, also one not yet in the

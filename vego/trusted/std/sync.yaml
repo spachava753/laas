@@ -27,6 +27,14 @@ state:
         the mutex for reading with RLock or a TryRLock that returned true and
         has not unlocked it with RUnlock since. The zero value of an RWMutex
         is documented to be an unlocked mutex.
+  sync.Cond:
+    used:
+      reason: >-
+        True once Broadcast or Signal (or Wait) has been called on the Cond.
+        A Cond must not be copied after first use (copyChecker panics with
+        "sync.Cond is copied"); declaring this state makes the copy rule
+        forbid copying a sync.Cond in verified code, and unverified callers
+        are assumed not to pass a copy of a used Cond.
 
 # held, rheld, and running are about the goroutine that runs the verified
 # function. Each entry claims what the documentation of Go 1.18 (where
@@ -174,3 +182,51 @@ trusted:
       f(): {}
     modifies: [o]
     ensures: ["~running(o')"]
+
+  sync.NewCond:
+    reason: >-
+      "NewCond returns a new Cond with Locker l." Read from sync/cond.go in
+      Go 1.26.6 and 1.27.3: always allocates and returns a fresh &Cond{L: l},
+      keeping l in the returned Cond without calling any method of l, and
+      accepts nil l without panicking.
+    keeps:
+      l: [result]
+    asserts:
+      l: []
+    modifies: []
+    ensures:
+      - "result != nil"
+      - "fresh(result)"
+      - "~used(result)"
+
+  (*sync.Cond).Broadcast:
+    reason: >-
+      "Broadcast wakes all goroutines waiting on c. It is allowed but not
+      required for the caller to hold c.L during the call." Read from
+      sync/cond.go in Go 1.26.6 and 1.27.3: panics on nil c or if c was
+      copied after first use (copyChecker.check); wakes waiters via
+      runtime_notifyListNotifyAll without calling any method of c.L.
+    requires:
+      - "c != nil"
+    runs: [c]
+    asserts:
+      c: []
+    modifies: [c]
+    ensures:
+      - "used(c')"
+
+  (*sync.Cond).Signal:
+    reason: >-
+      "Signal wakes one goroutine waiting on c, if there is any. It is
+      allowed but not required for the caller to hold c.L during the call."
+      Read from sync/cond.go in Go 1.26.6 and 1.27.3: panics on nil c or if
+      c was copied after first use (copyChecker.check); wakes one waiter via
+      runtime_notifyListNotifyOne without calling any method of c.L.
+    requires:
+      - "c != nil"
+    runs: [c]
+    asserts:
+      c: []
+    modifies: [c]
+    ensures:
+      - "used(c')"

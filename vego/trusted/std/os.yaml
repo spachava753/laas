@@ -388,3 +388,60 @@ trusted:
       that no formula can name.
     vouches: [err]
     modifies: []
+
+  os.Stat:
+    reason: >-
+      "Stat returns a [FileInfo] describing the named file. If there is an
+      error, it will be of type [*PathError]." Read from os/stat.go and
+      os/stat_unix.go in Go 1.26.6 and 1.27.3: copies name as in os.Open
+      (guarded by |name| < MaxInt and 4 * |name| + 65536 <= MaxAlloc for
+      Windows UTF-16 + prefix); on success returns a fresh non-nil *fileStat
+      whose Name/Size/Mode/ModTime/IsDir meet (io/fs.FileInfo).*; on error
+      returns (nil, *PathError).
+    requires:
+      - "|name| < MaxInt"
+      - "4 * |name| + 65536 <= MaxAlloc"
+    vouches: [result1, result2]
+    modifies: []
+    ensures:
+      - "result2 = nil -> result1 != nil And fresh(result1)"
+      - "result2 != nil -> result1 = nil"
+
+  os.Lstat:
+    reason: >-
+      "Lstat returns a [FileInfo] describing the named file. If the file is
+      a symbolic link, the returned FileInfo describes the symbolic link."
+      Read from os/stat.go and os/stat_unix.go in Go 1.26.6 and 1.27.3:
+      bounds, returned *fileStat, and errors are as in os.Stat.
+    requires:
+      - "|name| < MaxInt"
+      - "4 * |name| + 65536 <= MaxAlloc"
+    vouches: [result1, result2]
+    modifies: []
+    ensures:
+      - "result2 = nil -> result1 != nil And fresh(result1)"
+      - "result2 != nil -> result1 = nil"
+
+  (*os.File).Name:
+    reason: >-
+      "Name returns the name of the file as presented to Open." Read from
+      os/file.go in Go 1.26.6 and 1.27.3: returns f.name (panicking on nil
+      f) and writes nothing.
+    requires:
+      - "f != nil"
+    modifies: []
+
+  (*os.File).Stat:
+    reason: >-
+      "Stat returns the [FileInfo] structure describing file. If there is an
+      error, it will be of type [*PathError]." Read from os/stat_unix.go and
+      os/stat_windows.go in Go 1.26.6 and 1.27.3: returns (nil, ErrInvalid)
+      on a nil *File without panicking (the receiver is named f on Unix and
+      file on Windows, so no clause names the receiver); on success returns
+      a fresh non-nil *fileStat meeting (io/fs.FileInfo).*; on error returns
+      (nil, *PathError or ErrInvalid).
+    vouches: [result1, result2]
+    modifies: []
+    ensures:
+      - "result2 = nil -> result1 != nil And fresh(result1)"
+      - "result2 != nil -> result1 = nil"

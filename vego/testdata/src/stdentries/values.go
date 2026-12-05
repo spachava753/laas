@@ -11,6 +11,8 @@ import (
 	"math/rand"
 	"sort"
 	"strconv"
+	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -637,4 +639,78 @@ func BigIntOps(x, y int64, swap bool) (sign int) {
 // @Ensures True
 func BigIntNilSign(x *big.Int) (sign int) {
 	return x.Sign() // want `precondition of Sign may not hold: x != nil`
+}
+
+// CondTwoOrder creates two sync.Cond values in both orders and calls Broadcast and Signal.
+//
+// @Ensures True
+func CondTwoOrder(swap bool) {
+	var m1, m2 sync.Mutex
+	var c1, c2 *sync.Cond
+	if swap {
+		c2 = sync.NewCond(&m2)
+		c1 = sync.NewCond(&m1)
+	} else {
+		c1 = sync.NewCond(&m1)
+		c2 = sync.NewCond(&m2)
+	}
+	c1.Signal()
+	c2.Broadcast()
+}
+
+// CondCopyRefused attempts to copy a sync.Cond by value, which the state copy rule forbids.
+//
+// @Ensures True
+func CondCopyRefused() {
+	var m sync.Mutex
+	c := sync.NewCond(&m)
+	c.Broadcast()
+	copied := *c // want `cannot verify CondCopyRefused:.*sync\.Cond`
+	copied.Signal()
+}
+
+// AtomicTypedOps exercises all methods of sync/atomic.Bool, Int32, Int64, Uint32, and Uint64.
+//
+// @Ensures True
+func AtomicTypedOps() (ok bool) {
+	var b atomic.Bool
+	b.Store(true)
+	_ = b.Swap(false)
+	ok = b.CompareAndSwap(false, true) && b.Load()
+
+	var i32 atomic.Int32
+	i32.Store(1)
+	_ = i32.Add(2)
+	_ = i32.Swap(3)
+	_ = i32.CompareAndSwap(3, 4)
+	_ = i32.Load()
+
+	var i64 atomic.Int64
+	i64.Store(1)
+	_ = i64.Add(2)
+	_ = i64.Swap(3)
+	_ = i64.CompareAndSwap(3, 4)
+	_ = i64.Load()
+
+	var u32 atomic.Uint32
+	u32.Store(1)
+	_ = u32.Add(2)
+	_ = u32.Swap(3)
+	_ = u32.CompareAndSwap(3, 4)
+	_ = u32.Load()
+
+	var u64 atomic.Uint64
+	u64.Store(1)
+	_ = u64.Add(2)
+	_ = u64.Swap(3)
+	_ = u64.CompareAndSwap(3, 4)
+	_ = u64.Load()
+	return ok
+}
+
+// AtomicNilLoad calls Load on a possibly nil *atomic.Int64.
+//
+// @Ensures True
+func AtomicNilLoad(x *atomic.Int64) (v int64) {
+	return x.Load() // want `precondition of Load may not hold: x != nil`
 }

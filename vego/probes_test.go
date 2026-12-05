@@ -54,6 +54,8 @@ var probedBy = map[string]string{
 	"(*bufio.Reader).ReadString":      "TestReadersEnd/Probed, with a keptReader",
 	"(*bufio.Reader).ReadBytes":       "TestReadersEnd/Probed, with a keptReader",
 	"io.ReadAll":                      "TestReadersEnd/Probed, with a keptReader",
+	"io.ReadAtLeast":                  "TestReadersEnd/Probed, with a keptReader",
+	"io.ReadFull":                     "TestReadersEnd/Probed, with a keptReader",
 	"io/ioutil.ReadAll":               "TestReadersEnd/Probed, with a keptReader",
 	"bufio.NewWriter":                 "checkWriterEntries, with a keptWriter",
 	"(*bufio.Writer).Write":           "checkWriterEntries, with a keptWriter",
@@ -77,6 +79,7 @@ var probedBy = map[string]string{
 	"(*log.Logger).Printf":            "checkLoggerEntries, with a keptWriter",
 	"(*log.Logger).Print":             "checkLoggerEntries, with a keptWriter",
 	"(*log.Logger).Println":           "checkLoggerEntries, with a keptWriter",
+	"(*net/http.Request).Context":     "the sample of Context, with a probedBody and a probedContext",
 	"(*net/http.Request).PathValue":   "the sample of PathValue, with a probedBody and a probedContext",
 	"net/http.Error":                  "checkHTTPEntries, with a probedWriter",
 	"net/http.NotFound":               "checkHTTPEntries, with a probedWriter and a request with a probedBody and a probedContext",
@@ -85,6 +88,9 @@ var probedBy = map[string]string{
 	"os.IsPermission":                 "osPredicate, with a recordingError",
 	"os.IsTimeout":                    "osPredicate, with a recordingError whose Timeout it may call",
 	"(*sync/atomic.Value).Load":       "checkValueLoad, with a refusedProbe",
+	"sync.NewCond":                    "checkCondEntries, with a probedLocker",
+	"(*sync.Cond).Broadcast":          "checkCondEntries, with a probedLocker",
+	"(*sync.Cond).Signal":             "checkCondEntries, with a probedLocker",
 	"(*time.Timer).Stop":              "checkTimerEntries; Timer.C is concrete <-chan Time with no interface methods",
 	"(*time.Timer).Reset":             "checkTimerEntries; Timer.C is concrete <-chan Time with no interface methods",
 }
@@ -133,7 +139,7 @@ func TestRunsProbed(t *testing.T) {
 			t.Errorf("the recorder of testdata/jsonharness has no method %s", method)
 		}
 	}
-	for _, probe := range []any{&keptReader{}, &keptWriter{}, recordingError{}, probedWriter{}, probedBody{}, probedContext{}, &refusedProbe{}} {
+	for _, probe := range []any{&keptReader{}, &keptWriter{}, recordingError{}, probedWriter{}, probedBody{}, probedContext{}, probedLocker{}, &refusedProbe{}} {
 		for _, method := range lookedFor {
 			if _, ok := reflect.TypeOf(probe).MethodByName(method); !ok {
 				t.Errorf("%T has no method %s", probe, method)
@@ -205,3 +211,30 @@ func probedRequest(r *http.Request, k *keptLog) *http.Request {
 	}
 	return probed
 }
+
+// probedLocker is a sync.Locker whose Lock, Unlock, and all lookedFor methods
+// record a problem when called while active (used for sync.NewCond, Broadcast,
+// and Signal, which must call none of them).
+type probedLocker struct{ report func(string) }
+
+func (l probedLocker) hit(method string) { l.report(method + " of the Cond's locker") }
+
+func (l probedLocker) Lock()                           { l.hit("Lock") }
+func (l probedLocker) Unlock()                         { l.hit("Unlock") }
+func (l probedLocker) String() string                  { l.hit("String"); return "" }
+func (l probedLocker) Error() string                   { l.hit("Error"); return "" }
+func (l probedLocker) Format(fmt.State, rune)          { l.hit("Format") }
+func (l probedLocker) GoString() string                { l.hit("GoString"); return "" }
+func (l probedLocker) WriteString(string) (int, error) { l.hit("WriteString"); return 0, nil }
+func (l probedLocker) ReadFrom(io.Reader) (int64, error) {
+	l.hit("ReadFrom")
+	return 0, nil
+}
+func (l probedLocker) WriteTo(io.Writer) (int64, error) { l.hit("WriteTo"); return 0, nil }
+func (l probedLocker) Unwrap() error                    { l.hit("Unwrap"); return nil }
+func (l probedLocker) Is(error) bool                    { l.hit("Is"); return false }
+func (l probedLocker) As(any) bool                      { l.hit("As"); return false }
+func (l probedLocker) Timeout() bool                    { l.hit("Timeout"); return false }
+func (l probedLocker) Temporary() bool                  { l.hit("Temporary"); return false }
+func (l probedLocker) Close() error                     { l.hit("Close"); return nil }
+func (l probedLocker) Flush() error                     { l.hit("Flush"); return nil }

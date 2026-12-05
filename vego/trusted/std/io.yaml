@@ -192,6 +192,52 @@ trusted:
       - "fresh(result1)"
       - "|result1| <= unread(r) - unread(r')"
 
+  io.ReadAtLeast:
+    reason: >-
+      "ReadAtLeast reads from r into buf until it has read at least min
+      bytes. It returns the number of bytes copied and an error if fewer
+      bytes were read." Usable only under the declaration that inputs end,
+      for a reader it covers, from which the loop terminates. Read from
+      io/io.go in Go 1.26.6 and 1.27.3: if len(buf) < min returns
+      (0, ErrShortBuffer); otherwise calls only r.Read(buf[n:]) (always with
+      a non-empty subslice since n < min <= len(buf)), asserts r to nothing,
+      and sets err = nil iff n >= min (when min >= 0). Its errors may come
+      from r, so err is not vouched; vouches lists r because modifies covers
+      r.
+    requires:
+      - "r != nil"
+      - "ends(r)"
+      - "0 <= min"
+    runs: [r]
+    asserts:
+      r: []
+    vouches: [r]
+    modifies: [r, buf]
+    ensures:
+      - "0 <= n And n <= |buf|"
+      - "err = nil <-> min <= n"
+      - "n <= unread(r) - unread(r')"
+
+  io.ReadFull:
+    reason: >-
+      "ReadFull reads exactly len(buf) bytes from r into buf. It returns the
+      number of bytes copied and an error if fewer bytes were read. ... On
+      return, n == len(buf) if and only if err == nil." Read from io/io.go
+      in Go 1.26.6 and 1.27.3: delegates directly to ReadAtLeast(r, buf,
+      len(buf)).
+    requires:
+      - "r != nil"
+      - "ends(r)"
+    runs: [r]
+    asserts:
+      r: []
+    vouches: [r]
+    modifies: [r, buf]
+    ensures:
+      - "0 <= n And n <= |buf|"
+      - "err = nil <-> n = |buf|"
+      - "n <= unread(r) - unread(r')"
+
   io.NopCloser:
     reason: >-
       Documented: "NopCloser returns a ReadCloser with a no-op Close method

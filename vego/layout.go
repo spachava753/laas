@@ -991,18 +991,23 @@ func (c cell) end(at *logic.Term) *logic.Term {
 	return logic.Add(c.start(at), logic.IntLit(c.run))
 }
 
-// elemSizes holds, for the key of each elem region a cell has been made
-// for, the size of its elements, by which it counts its positions. It is a
-// function of the key, since the key names the type, so every verifier
-// that reads it sees the same.
+// elemSizeKey pairs a target word size with an elem region key so verifiers
+// checking 32-bit and 64-bit targets in the same process do not share sizes.
+type elemSizeKey struct {
+	wordSize int64
+	key      string
+}
+
+// elemSizes holds, for each target word size and elem region key a cell has
+// been made for, the size of its elements, by which it counts its positions.
 var elemSizes sync.Map
 
-// regionOfKey says how the region of a key counts its positions.
-func regionOfKey(key string) spans.Region {
+// regionOfKey says how the region of a key counts its positions on pv's target.
+func (pv *pkgVerifier) regionOfKey(key string) spans.Region {
 	if !strings.HasPrefix(key, "elem ") {
 		return spans.AtBytes
 	}
-	size, ok := elemSizes.Load(key)
+	size, ok := elemSizes.Load(elemSizeKey{wordSize: pv.pass.TypesSizes.Sizeof(types.Typ[types.Uintptr]), key: key})
 	if !ok {
 		panic("vego: internal error: the region " + key + " has no cell")
 	}
@@ -1060,7 +1065,7 @@ func (pv *pkgVerifier) cellsOf(t types.Type) []cell {
 				key = "elem " + typeKey(untagged(t.Underlying())) + lf.path
 			}
 			cells[i] = cell{key: key, sort: lf.sort, size: pv.pass.TypesSizes.Sizeof(t)}
-			elemSizes.LoadOrStore(key, cells[i].size)
+			elemSizes.LoadOrStore(elemSizeKey{wordSize: pv.pass.TypesSizes.Sizeof(types.Typ[types.Uintptr]), key: key}, cells[i].size)
 		}
 		return cells
 	}
@@ -1111,7 +1116,7 @@ func (pv *pkgVerifier) cellsOf(t types.Type) []cell {
 			c := cell{key: key + lf.path, sort: lf.sort, off: offsets[i]}
 			if box {
 				c.either = &cell{key: "elem " + typeKey(untagged(field.Type().Underlying())) + lf.path, sort: lf.sort, size: pv.pass.TypesSizes.Sizeof(field.Type())}
-				elemSizes.LoadOrStore(c.either.key, c.either.size)
+				elemSizes.LoadOrStore(elemSizeKey{wordSize: pv.pass.TypesSizes.Sizeof(types.Typ[types.Uintptr]), key: c.either.key}, c.either.size)
 			}
 			cells = append(cells, c)
 		}

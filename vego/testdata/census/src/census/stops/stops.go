@@ -29,7 +29,7 @@ func Address(p *pair, xs []int) int {
 
 // Stat calls a function of the standard library without an entry.
 func Stat(name string) bool {
-	_, err := os.Stat(name)
+	_, err := os.Readlink(name)
 	return err == nil
 }
 
@@ -126,7 +126,7 @@ func Hidden(t *counter) string {
 
 // HiddenDecl is Hidden in a statement that declares.
 func HiddenDecl(t *counter) bool {
-	_, err := os.Stat(itoa(&t.n))
+	_, err := os.Readlink(itoa(&t.n))
 	return err == nil
 }
 

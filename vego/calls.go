@@ -1014,7 +1014,7 @@ func (v *fnVerifier) apply(call *ast.CallExpr, fn *funcInfo, args map[*types.Var
 			_, remedy = v.stateRemedy(variable, fn)
 			what = fmt.Sprintf("what %s refers to, part of the state of package %s", v.spelling(variable), variable.Pkg().Path())
 		}
-		v.checkWriteOr(st, writes, t.reach(), call.Pos(), fmt.Sprintf("%s may modify %s", name, what), remedy, unlisted)
+		v.checkWriteOr(st, writes, t.reach(v.pkgVerifier), call.Pos(), fmt.Sprintf("%s may modify %s", name, what), remedy, unlisted)
 		if t.owner != nil && v.reports > reportsBefore {
 			ownerRefused[t.mod] = true
 		}

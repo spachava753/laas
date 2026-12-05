@@ -19,7 +19,7 @@ func Address() (n int) {
 
 // @Ensures True
 func Stat(name string) (found bool) {
-	_, err := os.Stat(name)
+	_, err := os.Readlink(name)
 	return err == nil
 }
 

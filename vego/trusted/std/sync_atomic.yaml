@@ -21,3 +21,154 @@ trusted:
     asserts:
       v: []
     modifies: []
+
+  # Typed atomic structs (Bool, Int32, Int64, Uint32, Uint64). Read from
+  # sync/atomic/type.go in Go 1.26.6 and 1.27.3: Int64 and Uint64 carry
+  # _ align64 so the compiler guarantees 8-byte alignment even on 32-bit
+  # targets; every method dereferences x (panicking on nil) and runs only
+  # runtime/internal/atomic CPU operations (no user code, so isolated). No
+  # arithmetic or value postconditions are claimed because other goroutines
+  # may update the value concurrently and Add wraps on overflow.
+  (*sync/atomic.Bool).Load:
+    isolated: true
+    reason: "Load atomically loads and returns the value stored in x. Panics on nil x."
+    requires: ["x != nil"]
+    modifies: []
+
+  (*sync/atomic.Bool).Store:
+    isolated: true
+    reason: "Store atomically stores val into x. Panics on nil x."
+    requires: ["x != nil"]
+    modifies: [x]
+
+  (*sync/atomic.Bool).Swap:
+    isolated: true
+    reason: "Swap atomically stores new into x and returns the previous value. Panics on nil x."
+    requires: ["x != nil"]
+    modifies: [x]
+
+  (*sync/atomic.Bool).CompareAndSwap:
+    isolated: true
+    reason: "CompareAndSwap executes the compare-and-swap operation for x. Panics on nil x."
+    requires: ["x != nil"]
+    modifies: [x]
+
+  (*sync/atomic.Int32).Load:
+    isolated: true
+    reason: "Load atomically loads and returns the value stored in x. Panics on nil x."
+    requires: ["x != nil"]
+    modifies: []
+
+  (*sync/atomic.Int32).Store:
+    isolated: true
+    reason: "Store atomically stores val into x. Panics on nil x."
+    requires: ["x != nil"]
+    modifies: [x]
+
+  (*sync/atomic.Int32).Swap:
+    isolated: true
+    reason: "Swap atomically stores new into x and returns the previous value. Panics on nil x."
+    requires: ["x != nil"]
+    modifies: [x]
+
+  (*sync/atomic.Int32).CompareAndSwap:
+    isolated: true
+    reason: "CompareAndSwap executes the compare-and-swap operation for x. Panics on nil x."
+    requires: ["x != nil"]
+    modifies: [x]
+
+  (*sync/atomic.Int32).Add:
+    isolated: true
+    reason: "Add atomically adds delta to x and returns the new value (wrapping on overflow). Panics on nil x."
+    requires: ["x != nil"]
+    modifies: [x]
+
+  (*sync/atomic.Int64).Load:
+    isolated: true
+    reason: "Load atomically loads and returns the value stored in x (8-byte aligned via _ align64). Panics on nil x."
+    requires: ["x != nil"]
+    modifies: []
+
+  (*sync/atomic.Int64).Store:
+    isolated: true
+    reason: "Store atomically stores val into x (8-byte aligned via _ align64). Panics on nil x."
+    requires: ["x != nil"]
+    modifies: [x]
+
+  (*sync/atomic.Int64).Swap:
+    isolated: true
+    reason: "Swap atomically stores new into x and returns the previous value (8-byte aligned via _ align64). Panics on nil x."
+    requires: ["x != nil"]
+    modifies: [x]
+
+  (*sync/atomic.Int64).CompareAndSwap:
+    isolated: true
+    reason: "CompareAndSwap executes the compare-and-swap operation for x (8-byte aligned via _ align64). Panics on nil x."
+    requires: ["x != nil"]
+    modifies: [x]
+
+  (*sync/atomic.Int64).Add:
+    isolated: true
+    reason: "Add atomically adds delta to x and returns the new value (wrapping on overflow; 8-byte aligned via _ align64). Panics on nil x."
+    requires: ["x != nil"]
+    modifies: [x]
+
+  (*sync/atomic.Uint32).Load:
+    isolated: true
+    reason: "Load atomically loads and returns the value stored in x. Panics on nil x."
+    requires: ["x != nil"]
+    modifies: []
+
+  (*sync/atomic.Uint32).Store:
+    isolated: true
+    reason: "Store atomically stores val into x. Panics on nil x."
+    requires: ["x != nil"]
+    modifies: [x]
+
+  (*sync/atomic.Uint32).Swap:
+    isolated: true
+    reason: "Swap atomically stores new into x and returns the previous value. Panics on nil x."
+    requires: ["x != nil"]
+    modifies: [x]
+
+  (*sync/atomic.Uint32).CompareAndSwap:
+    isolated: true
+    reason: "CompareAndSwap executes the compare-and-swap operation for x. Panics on nil x."
+    requires: ["x != nil"]
+    modifies: [x]
+
+  (*sync/atomic.Uint32).Add:
+    isolated: true
+    reason: "Add atomically adds delta to x and returns the new value (wrapping on overflow). Panics on nil x."
+    requires: ["x != nil"]
+    modifies: [x]
+
+  (*sync/atomic.Uint64).Load:
+    isolated: true
+    reason: "Load atomically loads and returns the value stored in x (8-byte aligned via _ align64). Panics on nil x."
+    requires: ["x != nil"]
+    modifies: []
+
+  (*sync/atomic.Uint64).Store:
+    isolated: true
+    reason: "Store atomically stores val into x (8-byte aligned via _ align64). Panics on nil x."
+    requires: ["x != nil"]
+    modifies: [x]
+
+  (*sync/atomic.Uint64).Swap:
+    isolated: true
+    reason: "Swap atomically stores new into x and returns the previous value (8-byte aligned via _ align64). Panics on nil x."
+    requires: ["x != nil"]
+    modifies: [x]
+
+  (*sync/atomic.Uint64).CompareAndSwap:
+    isolated: true
+    reason: "CompareAndSwap executes the compare-and-swap operation for x (8-byte aligned via _ align64). Panics on nil x."
+    requires: ["x != nil"]
+    modifies: [x]
+
+  (*sync/atomic.Uint64).Add:
+    isolated: true
+    reason: "Add atomically adds delta to x and returns the new value (wrapping on overflow; 8-byte aligned via _ align64). Panics on nil x."
+    requires: ["x != nil"]
+    modifies: [x]

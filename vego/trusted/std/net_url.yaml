@@ -33,3 +33,130 @@ trusted:
       map. Not said: which value, since the logic has no term for what a
       map of slices holds at a string key here.
     modifies: []
+
+  net/url.Parse:
+    reason: >-
+      "Parse parses a raw url into a [URL] structure." Read from
+      net/url/url.go in Go 1.26.6 and 1.27.3: cuts #fragment, calls
+      parse(u, false), and unescapes user/host/path/fragment; on failure
+      returns *url.Error wrapping *errors.errorString, url.EscapeError,
+      url.InvalidHostError, or *fmt.wrapError over netip.parseAddrError
+      (all reviewed error types, so vouches holds). (*url.Error).Error()
+      runs fmt.Sprintf("%s %q: %s", e.Op, e.URL, e.Err), where quoting
+      e.URL writes up to 4 * |rawURL| and netip.parseAddrError.Error()
+      quotes both err.in and err.at for up to 8 * |rawURL| (12 * |rawURL|
+      total written into fmt's doubling buffer), so 24 * |rawURL| + 65600
+      bounds both Parse and calling err.Error() within MaxAlloc and MaxInt.
+    requires:
+      - "24 * |rawURL| + 65600 <= MaxAlloc"
+      - "24 * |rawURL| + 65600 <= MaxInt"
+    vouches: [result2]
+    modifies: []
+    ensures:
+      - "result2 = nil -> result1 != nil And fresh(result1)"
+      - "result2 != nil -> result1 = nil"
+
+  net/url.ParseRequestURI:
+    reason: >-
+      "ParseRequestURI parses a raw url into a [URL] structure. It assumes
+      that url was received in an HTTP request, so the url is interpreted
+      only as an absolute URI or an absolute path." Read from net/url/url.go
+      in Go 1.26.6 and 1.27.3: calls parse(rawURL, true); errors, vouches,
+      and allocation bounds are as in net/url.Parse.
+    requires:
+      - "24 * |rawURL| + 65600 <= MaxAlloc"
+      - "24 * |rawURL| + 65600 <= MaxInt"
+    vouches: [result2]
+    modifies: []
+    ensures:
+      - "result2 = nil -> result1 != nil And fresh(result1)"
+      - "result2 != nil -> result1 = nil"
+
+  (*net/url.URL).Hostname:
+    reason: >-
+      "Hostname returns u.Host, stripping any valid port number if present."
+      Read from net/url/url.go in Go 1.26.6 and 1.27.3: dereferences u
+      (panicking on nil), returns a substring of u.Host (stripping optional
+      ":port" and enclosing "[...]"), writes nothing, and allocates nothing.
+    requires:
+      - "u != nil"
+    modifies: []
+    ensures:
+      - "|result| <= |u.Host|"
+
+  (*net/url.URL).Port:
+    reason: >-
+      "Port returns the port part of u.Host, without the leading colon. If
+      u.Host doesn't contain a valid numeric port, Port returns an empty
+      string." Read from net/url/url.go in Go 1.26.6 and 1.27.3:
+      dereferences u (panicking on nil), returns a substring of u.Host or
+      "", writes nothing, and allocates nothing.
+    requires:
+      - "u != nil"
+    modifies: []
+    ensures:
+      - "|result| <= |u.Host|"
+
+  net/url.QueryEscape:
+    reason: >-
+      "QueryEscape escapes the string so it can be safely placed inside a
+      [URL] query." Read from net/url/url.go in Go 1.26.6 and 1.27.3
+      (escape): each byte expands to 1 or 3 bytes, so required <= 3 * |s|;
+      make([]byte, required) and string(t) round up by at most a page, so
+      3 * |s| + 65536 <= MaxAlloc and <= MaxInt guard both allocation and
+      32-bit int arithmetic.
+    requires:
+      - "3 * |s| + 65536 <= MaxAlloc"
+      - "3 * |s| + 65536 <= MaxInt"
+    modifies: []
+    ensures:
+      - "|s| <= |result| And |result| <= 3 * |s|"
+
+  net/url.PathEscape:
+    reason: >-
+      "PathEscape escapes the string so it can be safely placed inside a
+      [URL] path segment, replacing special characters (including /) with
+      %XX sequences as needed." Read from net/url/url.go in Go 1.26.6 and
+      1.27.3 (escape): bounds and length relations are as in QueryEscape.
+    requires:
+      - "3 * |s| + 65536 <= MaxAlloc"
+      - "3 * |s| + 65536 <= MaxInt"
+    modifies: []
+    ensures:
+      - "|s| <= |result| And |result| <= 3 * |s|"
+
+  net/url.QueryUnescape:
+    reason: >-
+      "QueryUnescape does the inverse transformation of [QueryEscape],
+      converting each 3-byte encoded substring of the form \"%AB\" into the
+      hex-decoded byte 0xAB." Read from net/url/url.go in Go 1.26.6 and
+      1.27.3 (unescape): calls t.Grow(len(s) - 2*n) on a strings.Builder,
+      allocating at most |s| rounded up by a page (guarded by |s| + 65536
+      within MaxAlloc and MaxInt); on error returns url.EscapeError (at most
+      3 bytes, reviewed, so vouches holds).
+    requires:
+      - "|s| + 65536 <= MaxAlloc"
+      - "|s| + 65536 <= MaxInt"
+    vouches: [result2]
+    modifies: []
+    ensures:
+      - "result2 = nil -> |result1| <= |s|"
+      - "result2 != nil -> |result1| = 0"
+      - "|s| = 0 -> result1 = \"\" And result2 = nil"
+
+  net/url.PathUnescape:
+    reason: >-
+      "PathUnescape does the inverse transformation of [PathEscape],
+      converting each 3-byte encoded substring of the form \"%AB\" into the
+      hex-decoded byte 0xAB." Read from net/url/url.go in Go 1.26.6 and
+      1.27.3 (unescape): bounds, error type, and length relations are as in
+      QueryUnescape.
+    requires:
+      - "|s| + 65536 <= MaxAlloc"
+      - "|s| + 65536 <= MaxInt"
+    vouches: [result2]
+    modifies: []
+    ensures:
+      - "result2 = nil -> |result1| <= |s|"
+      - "result2 != nil -> |result1| = 0"
+      - "|s| = 0 -> result1 = \"\" And result2 = nil"

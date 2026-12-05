@@ -28,6 +28,7 @@ var isolatedHooks = map[string][]string{
 	"strconv":      {"ErrRange", "ErrSyntax"},
 	"strings":      nil,
 	"sync":         nil,
+	"sync/atomic":  nil,
 	"unicode":      nil,
 	"unicode/utf8": nil,
 }

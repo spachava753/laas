@@ -62,3 +62,26 @@ trusted:
     ensures:
       - "result != nil"
       - "fresh(result, parent)"
+
+  context.Background:
+    reason: >-
+      "Background returns a non-nil, empty Context. It is never canceled,
+      has no values, and has no deadline." Read from context/context.go in
+      Go 1.26.6 and 1.27.3: returns zero-size backgroundCtx{}, whose Err
+      always returns nil (meeting (context.Context).Err), Done returns nil,
+      Deadline returns zero and false, and Value returns nil.
+    vouches: [result]
+    modifies: []
+    ensures:
+      - "result != nil"
+
+  context.TODO:
+    reason: >-
+      "TODO returns a non-nil, empty Context." Read from context/context.go
+      in Go 1.26.6 and 1.27.3: returns zero-size todoCtx{}, whose Err always
+      returns nil (meeting (context.Context).Err), Done returns nil,
+      Deadline returns zero and false, and Value returns nil.
+    vouches: [result]
+    modifies: []
+    ensures:
+      - "result != nil"

@@ -12,7 +12,7 @@ import (
 
 // Exists declares err in the init of an if whose call is refused.
 func Exists(n string) bool {
-	if _, err := os.Stat(n); err != nil {
+	if _, err := os.Readlink(n); err != nil {
 		return false
 	}
 	return true

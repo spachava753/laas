@@ -482,9 +482,10 @@ var (
 // that returns only for an input that ends, as os.ReadFile, so without the
 // declaration it cannot be used, and the defect says what to do.
 func (pv *pkgVerifier) withInputs(fn *funcInfo, entry *trustEntry, formulas []trustFormula) []trustFormula {
-	// An entry whose requires or ensures name Inputs is of a function that
-	// returns only for an input that ends, as os.ReadFile.
-	if !entry.file.shipped || !slices.ContainsFunc(slices.Concat(entry.requires, entry.ensures), func(f trustFormula) bool { return inputsWord.MatchString(f.text) }) {
+	// An entry whose requires or ensures name Inputs, ends, or unread is of a
+	// function that returns only for an input that ends, as os.ReadFile or
+	// io.ReadFull.
+	if !entry.file.shipped || !slices.ContainsFunc(slices.Concat(entry.requires, entry.ensures), func(f trustFormula) bool { return readerWords.MatchString(f.text) }) {
 		return formulas
 	}
 	decl := pv.inputsOf()

@@ -21,7 +21,7 @@ func Reset() { OnEvent = nil }
 
 // Root is given what a function with no contract returns, which a read in
 // another package cannot rely on.
-var Root = context.Background()
+var Root = context.WithValue(context.Background(), "k", "v")
 
 // Started is given a literal that meets the contract of Event.
 var Started Event = func() {}

@@ -1,0 +1,37 @@
+version: 1
+
+trusted:
+  net.SplitHostPort:
+    reason: >-
+      "SplitHostPort splits a network address of the form \"host:port\",
+      \"host%zone:port\", \"[host]:port\" or \"[host%zone]:port\" into host
+      or host%zone and port." Read from net/ipsock.go and net/net.go in Go
+      1.26.6 and 1.27.3: never panics; on success returns substrings of
+      hostport strictly shorter in sum (at least one ':' is removed); on
+      failure returns ("", "", &net.AddrError{Err: why, Addr: hostport}),
+      whose Error() concatenates "address " + e.Addr + ": " + e.Err (so
+      |hostport| + 65536 <= MaxAlloc and <= MaxInt guard calling err.Error()
+      on 32-bit targets as well as 64-bit, and vouches holds).
+    requires:
+      - "|hostport| + 65536 <= MaxAlloc"
+      - "|hostport| + 65536 <= MaxInt"
+    vouches: [err]
+    modifies: []
+    ensures:
+      - "err = nil -> |host| <= |hostport| And |port| <= |hostport| And |host| + |port| < |hostport|"
+      - "err != nil -> |host| = 0 And |port| = 0"
+
+  net.JoinHostPort:
+    reason: >-
+      "JoinHostPort combines host and port into a network address of the
+      form \"host:port\". If host contains a colon, as found in literal IPv6
+      addresses, then JoinHostPort returns \"[host]:port\"." Read from
+      net/ipsock.go in Go 1.26.6 and 1.27.3: returns "[" + host + "]:" +
+      port or host + ":" + port; requires guard string concatenation length
+      within MaxAlloc and MaxInt.
+    requires:
+      - "|host| + |port| + 3 <= MaxAlloc"
+      - "|host| + |port| + 3 <= MaxInt"
+    modifies: []
+    ensures:
+      - "|host| + |port| + 1 <= |result| And |result| <= |host| + |port| + 3"

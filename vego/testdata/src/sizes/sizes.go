@@ -12,6 +12,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
+	"net/url"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -291,4 +294,20 @@ func TimeParseSized(layout, value, dur string) (formatted string) {
 	_, _ = time.Parse(layout, value)
 	d, _ := time.ParseDuration(dur)
 	return d.String()
+}
+
+// @Ensures |s| <= |escaped| And |escaped| <= 3 * |s|
+func URLAndNetSized(raw, s, hp, path string) (escaped string) {
+	_, _ = url.Parse(raw)
+	_, _ = url.ParseRequestURI(raw)
+	escaped = url.QueryEscape(s)
+	_ = url.PathEscape(s)
+	_, _ = url.QueryUnescape(s)
+	_, _ = url.PathUnescape(s)
+	h, p, err := net.SplitHostPort(hp)
+	if err == nil {
+		_ = net.JoinHostPort(h, p)
+	}
+	_, _ = os.Stat(path)
+	return escaped
 }

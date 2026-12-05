@@ -378,7 +378,7 @@ func (v *fnVerifier) outsideFootprint(t target, key string, ref, position *logic
 		}
 		return kept, nil
 	}
-	cell, facts := v.rowAt(t.rows, t.ref, ref, spans.ByteOf(regionOfKey(key), position))
+	cell, facts := v.rowAt(t.rows, t.ref, ref, spans.ByteOf(v.regionOfKey(key), position))
 	conditions := []*logic.Term{logic.Not(cell)}
 	// A nil interface value has no footprint: none of its methods can run.
 	if t.ref.Op == logic.OpSelect && t.ref.Args[0] == homes {

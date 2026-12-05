@@ -769,3 +769,22 @@ func PrintOut() {
 func ToStdout() (w io.Writer) {
 	return os.Stdout
 }
+
+// ReadHeader uses io.ReadFull and io.ReadAtLeast on a reader covered by inputs.
+//
+// @Requires r != nil And ends(r) And |buf| >= 4
+// @Modifies r, buf
+// @Ensures err = nil -> n = |buf|
+func ReadHeader(r io.Reader, buf []byte) (n int, err error) {
+	_, _ = io.ReadAtLeast(r, buf, 2)
+	return io.ReadFull(r, buf)
+}
+
+// ReadAtLeastNeg passes a possibly negative min to io.ReadAtLeast.
+//
+// @Requires r != nil And ends(r)
+// @Modifies r, buf
+// @Ensures True
+func ReadAtLeastNeg(r io.Reader, buf []byte, min int) (n int, err error) {
+	return io.ReadAtLeast(r, buf, min) // want `precondition of ReadAtLeast may not hold: 0 <= min`
+}

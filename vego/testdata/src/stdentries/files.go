@@ -191,3 +191,50 @@ func Shut(f *os.File) (err error) {
 func ShutListed(f *os.File) (err error) {
 	return f.Close()
 }
+
+// StatAndInfo exercises os.Stat, os.Lstat, (*os.File).Name, (*os.File).Stat,
+// and all five contracted methods of io/fs.FileInfo.
+//
+// @Requires |p1| <= 1024 And |p2| <= 1024
+// @Ensures True
+func StatAndInfo(p1, p2 string, f *os.File, swap bool) (dir bool, err error) {
+	var i1, i2 os.FileInfo
+	if swap {
+		i2, err = os.Lstat(p2)
+		if err != nil {
+			return false, fmt.Errorf("lstat: %w", err)
+		}
+		i1, err = os.Stat(p1)
+		if err != nil {
+			return false, fmt.Errorf("stat: %w", err)
+		}
+	} else {
+		i1, err = os.Stat(p1)
+		if err != nil {
+			return false, fmt.Errorf("stat: %w", err)
+		}
+		i2, err = os.Lstat(p2)
+		if err != nil {
+			return false, fmt.Errorf("lstat: %w", err)
+		}
+	}
+	_ = i1.Name()
+	_ = i1.Size()
+	_ = i1.Mode()
+	_ = i1.ModTime()
+	dir = i1.IsDir() || i2.IsDir()
+	if f != nil {
+		_ = f.Name()
+	}
+	if fi, ferr := f.Stat(); ferr == nil {
+		_ = fi.Name()
+	}
+	return dir, nil
+}
+
+// FileNameNil calls (*os.File).Name on a possibly nil *os.File.
+//
+// @Ensures True
+func FileNameNil(f *os.File) (name string) {
+	return f.Name() // want `precondition of Name may not hold: f != nil`
+}

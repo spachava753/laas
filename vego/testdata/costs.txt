@@ -983,6 +983,7 @@ closures	closures.closeKnown	7	4451	0
 closures	closures.the initialiser of ErrBase	0	0	0
 closures	closures.the initialiser of ErrClosed	0	0	0
 compress/flate	(*sync.Once).Do	1	1788	0
+context	(*sync/atomic.Int32).Add	1	966	0
 convptr	(convptr.T).M	2	61	0
 convptr	(convptr.T2).M	2	61	0
 convptr	convptr.A.M	3	404	0
@@ -1032,8 +1033,11 @@ crypto/elliptic	(*sync.Once).Do	1	1788	0
 crypto/internal/fips140/edwards25519	(*sync.Once).Do	1	1788	0
 crypto/internal/fips140/nistec	(*sync.Once).Do	1	1788	0
 crypto/internal/sysrand	(*sync.Once).Do	1	1788	0
+crypto/internal/sysrand	(*sync/atomic.Bool).CompareAndSwap	1	844	0
 crypto/tls	(*sync.Mutex).Lock	1	1652	0
 crypto/tls	(*sync.Mutex).Unlock	1	1611	0
+crypto/tls/internal/fips140tls	(*sync/atomic.Bool).Load	1	932	0
+crypto/tls/internal/fips140tls	(*sync/atomic.Bool).Store	1	844	0
 crypto/x509	(*sync.Once).Do	1	1788	0
 crypto/x509	(*sync.RWMutex).Lock	1	2843	0
 crypto/x509	(*sync.RWMutex).RLock	1	2843	0
@@ -4130,6 +4134,8 @@ handlers	net/http.ResponseWriter.Write	5	18168	0
 handlers	net/http.ResponseWriter.WriteHeader	3	2185	0
 handlers	net/http.StatusText	1	1278	0
 handlers	strconv.Atoi	3	18026	0
+hash/crc32	(*sync/atomic.Bool).Load	1	932	0
+hash/crc32	(*sync/atomic.Bool).Store	1	844	0
 hiddenlook	hiddenlook.buildTable	2	66	0
 hiddenlook	hiddenlook.the initialiser of _	0	0	0
 hiddenlook	hiddenlook.the initialiser of table	0	0	0
@@ -4602,6 +4608,10 @@ internal/godebug	(*sync.Mutex).Unlock	1	1611	0
 internal/poll	(*sync.Once).Do	1	1788	0
 internal/poll	(*sync.RWMutex).RLock	1	2843	0
 internal/poll	(*sync.RWMutex).RUnlock	1	2783	0
+internal/poll	(*sync/atomic.Bool).Load	1	932	0
+internal/poll	(*sync/atomic.Bool).Store	1	844	0
+internal/syscall/unix	(*sync/atomic.Bool).Load	1	932	0
+internal/syscall/unix	(*sync/atomic.Bool).Store	1	844	0
 internal/testlog	(*sync.Mutex).Lock	1	1652	0
 internal/testlog	(*sync.Mutex).Unlock	1	1611	0
 invariants	(*invariants.Log).write	1	1072	0
@@ -5647,6 +5657,7 @@ net	(*sync.RWMutex).RUnlock	1	2783	0
 net/http	(*sync.Mutex).Lock	1	1652	0
 net/http	(*sync.Mutex).Unlock	1	1611	0
 net/http	(*sync.Once).Do	1	1788	0
+net/http/internal/http2	(*sync/atomic.Bool).Load	1	932	0
 net/http/internal/httpcommon	(*sync.Once).Do	1	1788	0
 net/textproto	(*sync.Once).Do	1	1788	0
 optional	(*bufio.Writer).WriteString	9	65187	0
@@ -7524,6 +7535,8 @@ settled	(*os.File).Read	7	2017092	2
 settled	(*os.File).Write	3	18506	0
 settled	(*os.File).WriteString	3	16320	0
 settled	bufio.NewWriter	1	9378	0
+settled	context.Background	1	622	0
+settled	context.Context.Err	3	3120	0
 settled	io.Closer.Close	3	3885	0
 settled	io.Reader.Read	3	7449	0
 settled	io.StringWriter.WriteString	3	5354	0
@@ -7539,7 +7552,7 @@ settled	settled.the initialiser of Later	0	0	0
 settled	settled.the initialiser of Name	0	0	0
 settled	settled.the initialiser of Names	0	0	0
 settled	settled.the initialiser of Out	11	76371	2
-settled	settled.the initialiser of Root	0	0	0
+settled	settled.the initialiser of Root	2	1248	0
 settled	settled.the initialiser of Stop	0	0	0
 settled	settled.the initialiser of Sub	0	0	0
 settled	slices.Sort	1	5294	0
@@ -7776,9 +7789,14 @@ stdentries	(*math/big.Int).IsInt64	1	1651	0
 stdentries	(*math/big.Int).IsUint64	1	1651	0
 stdentries	(*math/big.Int).Sign	1	1970	0
 stdentries	(*math/big.Int).Uint64	1	1733	0
+stdentries	(*net/http.Request).Context	2	63893	2
 stdentries	(*net/http.Request).PathValue	2	144190	2
+stdentries	(*net/url.URL).Hostname	2	27010	2
+stdentries	(*net/url.URL).Port	2	27010	2
 stdentries	(*os.File).Close	5	11813	0
+stdentries	(*os.File).Name	1	2201	0
 stdentries	(*os.File).Read	7	2017092	2
+stdentries	(*os.File).Stat	3	16374	0
 stdentries	(*os.File).Write	3	18506	0
 stdentries	(*os.File).WriteString	3	16320	0
 stdentries	(*regexp.Regexp).FindString	2	16105	2
@@ -7791,6 +7809,33 @@ stdentries	(*strings.Reader).ReadRune	5	21547	0
 stdentries	(*strings.Reader).Size	1	1619	0
 stdentries	(*strings.Reader).UnreadByte	5	15886	0
 stdentries	(*strings.Reader).UnreadRune	5	15886	0
+stdentries	(*sync.Cond).Broadcast	1	2133	0
+stdentries	(*sync.Cond).Signal	1	2133	0
+stdentries	(*sync.Mutex).Lock	1	1652	0
+stdentries	(*sync/atomic.Bool).CompareAndSwap	1	844	0
+stdentries	(*sync/atomic.Bool).Load	1	932	0
+stdentries	(*sync/atomic.Bool).Store	1	844	0
+stdentries	(*sync/atomic.Bool).Swap	1	844	0
+stdentries	(*sync/atomic.Int32).Add	1	966	0
+stdentries	(*sync/atomic.Int32).CompareAndSwap	1	966	0
+stdentries	(*sync/atomic.Int32).Load	1	1014	0
+stdentries	(*sync/atomic.Int32).Store	1	908	0
+stdentries	(*sync/atomic.Int32).Swap	1	966	0
+stdentries	(*sync/atomic.Int64).Add	1	966	0
+stdentries	(*sync/atomic.Int64).CompareAndSwap	1	966	0
+stdentries	(*sync/atomic.Int64).Load	1	1014	0
+stdentries	(*sync/atomic.Int64).Store	1	908	0
+stdentries	(*sync/atomic.Int64).Swap	1	966	0
+stdentries	(*sync/atomic.Uint32).Add	1	960	0
+stdentries	(*sync/atomic.Uint32).CompareAndSwap	1	960	0
+stdentries	(*sync/atomic.Uint32).Load	1	1006	0
+stdentries	(*sync/atomic.Uint32).Store	1	902	0
+stdentries	(*sync/atomic.Uint32).Swap	1	960	0
+stdentries	(*sync/atomic.Uint64).Add	1	960	0
+stdentries	(*sync/atomic.Uint64).CompareAndSwap	1	960	0
+stdentries	(*sync/atomic.Uint64).Load	1	1006	0
+stdentries	(*sync/atomic.Uint64).Store	1	902	0
+stdentries	(*sync/atomic.Uint64).Swap	1	960	0
 stdentries	(*time.Timer).Reset	1	1073	0
 stdentries	(*time.Timer).Stop	1	987	0
 stdentries	(encoding/binary.bigEndian).AppendUint16	1	14755	0
@@ -7860,7 +7905,9 @@ stdentries	bytes.TrimLeft	1	18527	0
 stdentries	bytes.TrimRight	1	18663	0
 stdentries	bytes.TrimSpace	1	4469	0
 stdentries	cmp.Compare	2	4471	0
-stdentries	context.Context.Err	3	3120	0
+stdentries	context.Background	1	622	0
+stdentries	context.Context.Err	9	20720	0
+stdentries	context.TODO	1	622	0
 stdentries	errors.Join	4	7349	0
 stdentries	fmt.Fprintf	5	14186	0
 stdentries	fmt.Fprintln	5	11289	0
@@ -7868,6 +7915,11 @@ stdentries	io.Closer.Close	3	3885	0
 stdentries	io.Reader.Read	3	7449	0
 stdentries	io.StringWriter.WriteString	3	5354	0
 stdentries	io.Writer.Write	5	18168	0
+stdentries	io/fs.FileInfo.IsDir	3	255	0
+stdentries	io/fs.FileInfo.ModTime	3	1763	0
+stdentries	io/fs.FileInfo.Mode	3	790	0
+stdentries	io/fs.FileInfo.Name	3	2076	0
+stdentries	io/fs.FileInfo.Size	3	804	0
 stdentries	maps.Clone	3	156173	2
 stdentries	maps.Copy	2	9169	0
 stdentries	maps.DeleteFunc	1	3009	0
@@ -7893,13 +7945,23 @@ stdentries	math/rand.Int63	1	183	0
 stdentries	math/rand.Int63n	1	380	0
 stdentries	math/rand.Uint32	1	146	0
 stdentries	math/rand.Uint64	1	146	0
+stdentries	net.JoinHostPort	1	4113	0
+stdentries	net.SplitHostPort	3	16414	0
 stdentries	net/http.NewServeMux	1	7028	0
+stdentries	net/url.Parse	8	1093730	6
+stdentries	net/url.ParseRequestURI	8	1093730	6
+stdentries	net/url.PathEscape	1	2514	0
+stdentries	net/url.PathUnescape	4	10617	1
+stdentries	net/url.QueryEscape	1	2514	0
+stdentries	net/url.QueryUnescape	4	10617	1
 stdentries	os.Create	16	67709	1
 stdentries	os.Getenv	1	2096	0
 stdentries	os.Getwd	3	7234	0
 stdentries	os.LookupEnv	1	2215	0
+stdentries	os.Lstat	3	15728	0
 stdentries	os.MkdirAll	3	8016	0
 stdentries	os.Open	16	67709	1
+stdentries	os.Stat	3	15728	0
 stdentries	os.WriteFile	3	12522	0
 stdentries	path.Base	1	4259	0
 stdentries	path.IsAbs	1	1216	0
@@ -7937,6 +7999,8 @@ stdentries	stdentries.(*os.File).WriteString as a method of io.StringWriter	7	24
 stdentries	stdentries.AbsClaimsSlash	4	4550	0
 stdentries	stdentries.AppendEncode	55	164046	0
 stdentries	stdentries.AppendFloatBadPrec	10	19861	0
+stdentries	stdentries.AtomicNilLoad	4	2462	0
+stdentries	stdentries.AtomicTypedOps	92	218247	0
 stdentries	stdentries.Base64DecodeBuf	13	57215	1
 stdentries	stdentries.Base64DecodeTwo	86	171799	0
 stdentries	stdentries.Base64EncodeOps	32	197721	0
@@ -7970,7 +8034,10 @@ stdentries	stdentries.CloneKeysMore	4	11548	0
 stdentries	stdentries.CloneThenWrite	6	11757	0
 stdentries	stdentries.CloneWriteInner	8	414849	4
 stdentries	stdentries.Commas	4	5978	0
+stdentries	stdentries.CondCopyRefused	0	0	0
+stdentries	stdentries.CondTwoOrder	25	129305	0
 stdentries	stdentries.ContentType	6	80934	2
+stdentries	stdentries.ContextDefaults	20	207499	4
 stdentries	stdentries.Copies	11	15653	0
 stdentries	stdentries.CountBytes	83	362095	1
 stdentries	stdentries.CutPrefixWrong	4	15691	0
@@ -7989,9 +8056,12 @@ stdentries	stdentries.EncodeASCII	10	17249	0
 stdentries	stdentries.EncodeTooSmall	9	16596	0
 stdentries	stdentries.EncodeTwo	44	1009914	8
 stdentries	stdentries.Equals	5	34199	0
+stdentries	stdentries.EscapeRoundTrip	70	263780	1
+stdentries	stdentries.EscapeUnbounded	7	7799	0
 stdentries	stdentries.Ext	10	11426	0
 stdentries	stdentries.Field	6	71289	1
 stdentries	stdentries.FieldQuietly	8	103489	1
+stdentries	stdentries.FileNameNil	4	4852	0
 stdentries	stdentries.FindRune	12	34698	0
 stdentries	stdentries.FirstASCII	4	7745	0
 stdentries	stdentries.FirstPart	12	62805	4
@@ -8013,6 +8083,7 @@ stdentries	stdentries.Heading	4	24644	0
 stdentries	stdentries.Here	27	28745	0
 stdentries	stdentries.Hex	5	7818	0
 stdentries	stdentries.Home	6	11173	0
+stdentries	stdentries.HostPortOps	38	124422	0
 stdentries	stdentries.InTable	30	2412504	18
 stdentries	stdentries.InTableNil	8	4465458	5
 stdentries	stdentries.IndexOf	4	12005	0
@@ -8025,6 +8096,7 @@ stdentries	stdentries.JSONNumberBadLen	4	8907	0
 stdentries	stdentries.JSONNumberUse	68	2160169	3
 stdentries	stdentries.JoinAll	7	63497	2
 stdentries	stdentries.JoinBadNil	6	6704	0
+stdentries	stdentries.JoinHostPortUnbounded	7	12804	0
 stdentries	stdentries.JoinTwo	9	11329	0
 stdentries	stdentries.KeyValue	6	26237	0
 stdentries	stdentries.Kind	8	19610	0
@@ -8052,6 +8124,7 @@ stdentries	stdentries.Observe	7	139270	2
 stdentries	stdentries.ObserveUnchecked	7	139164	2
 stdentries	stdentries.Parent	5	16368	0
 stdentries	stdentries.ParentClaimsTooMuch	4	21081	0
+stdentries	stdentries.ParseTwoURLs	190	1573998	69
 stdentries	stdentries.Parts	8	48455	4
 stdentries	stdentries.Port	30	69727	0
 stdentries	stdentries.Quoted	7	9521	0
@@ -8063,6 +8136,7 @@ stdentries	stdentries.Rejoin	14	201631	8
 stdentries	stdentries.Relative	29	65392	0
 stdentries	stdentries.Report	105	515372	0
 stdentries	stdentries.ReportReused	73	290675	0
+stdentries	stdentries.RequestContextNil	6	205007	4
 stdentries	stdentries.Root	3	397	0
 stdentries	stdentries.Rooted	4	4041	0
 stdentries	stdentries.Router	4	14061	0
@@ -8088,6 +8162,7 @@ stdentries	stdentries.SortRanks	5	8970	0
 stdentries	stdentries.SplitHeader	8	60524	4
 stdentries	stdentries.SplitNTooBig	7	23817	0
 stdentries	stdentries.SplitTwoOrder	55	376880	14
+stdentries	stdentries.StatAndInfo	569	1699512	4
 stdentries	stdentries.StringReaderOps	77	1082088	8
 stdentries	stdentries.StripBoth	10	164387	2
 stdentries	stdentries.Stuck	15	29973	0
@@ -8102,6 +8177,7 @@ stdentries	stdentries.TitleUnbounded	7	7481	0
 stdentries	stdentries.TrigAndRand	47	51101	0
 stdentries	stdentries.Trimmed	10	24014	0
 stdentries	stdentries.TrimmedQuietly	8	13516	0
+stdentries	stdentries.URLHostnameNil	6	79074	4
 stdentries	stdentries.Unfound	4	18616	0
 stdentries	stdentries.Unique	5	30571	0
 stdentries	stdentries.Unquoted	6	27008	0
@@ -8155,6 +8231,7 @@ stdentries	strings.Trim	1	4082	0
 stdentries	strings.TrimLeft	1	5871	0
 stdentries	strings.TrimPrefix	1	7643	0
 stdentries	strings.TrimRight	1	4576	0
+stdentries	sync.NewCond	1	2602	0
 stdentries	time.NewTimer	1	966	0
 stdentries	time.Parse	3	15760	0
 stdentries	time.ParseDuration	3	10132	0
@@ -8406,7 +8483,13 @@ trust	(*trust.pinged).ping	1	844	0
 trust	(*trust.sinkHolder).flush	1	844	0
 trust	(*trust.sinkHolder).flushRuns	1	844	0
 trust	(trust.sized).Size	4	633	0
+trust	io/fs.FileInfo.IsDir	3	255	0
+trust	io/fs.FileInfo.ModTime	3	1763	0
+trust	io/fs.FileInfo.Mode	3	790	0
+trust	io/fs.FileInfo.Name	3	2076	0
+trust	io/fs.FileInfo.Size	3	804	0
 trust	math/rand.Intn	1	380	0
+trust	os.Stat	1	3879	0
 trust	sort.Ints	1	4266	0
 trust	sort.IntsAreSorted	1	2369	0
 trust	strings.HasPrefix	1	2927	0
@@ -8892,6 +8975,12 @@ usesearly	usesearly.Fail	12	3311	0
 usestwovariants	usestwovariants.Use	2	54	0
 usesunread	usesunread.Use	2	54	0
 usesunread	usesunread.UseOther	2	54	0
+values	io/fs.FileInfo.IsDir	3	255	0
+values	io/fs.FileInfo.ModTime	3	1763	0
+values	io/fs.FileInfo.Mode	3	790	0
+values	io/fs.FileInfo.Name	3	2076	0
+values	io/fs.FileInfo.Size	3	804	0
+values	os.Stat	1	3879	0
 values	values.Alternating	51	34965	0
 values	values.At	14	12750	0
 values	values.Average	9	20822	0
@@ -9007,6 +9096,8 @@ varcode	(*os.File).WriteString	3	16320	0
 varcode	(*varcode.counter).Write	15	14729	0
 varcode	(*varcode.tally).Write	15	14729	0
 varcode	(varcode.nopShut).Shut	1	46	0
+varcode	context.Background	1	622	0
+varcode	context.Context.Err	3	3120	0
 varcode	fmt.Fprint	5	11289	0
 varcode	fmt.Fprintln	5	11289	0
 varcode	io.Closer.Close	5	12999	0
@@ -9089,6 +9180,8 @@ varcodelib	(*os.File).Close	1	1691	0
 varcodelib	(*os.File).Read	7	2017092	2
 varcodelib	(*os.File).Write	3	18506	0
 varcodelib	(*os.File).WriteString	3	16320	0
+varcodelib	context.Background	1	622	0
+varcodelib	context.Context.Err	3	3120	0
 varcodelib	io.Closer.Close	3	3885	0
 varcodelib	io.Reader.Read	3	7449	0
 varcodelib	io.StringWriter.WriteString	3	5354	0

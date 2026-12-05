@@ -529,7 +529,7 @@ func (v *fnVerifier) unchanged(sink *state, now *logic.Term, known *layer, ref, 
 				untouched = append(untouched, logic.Not(logic.And(touched...)))
 			}
 		default:
-			untouched = append(untouched, logic.Not(logic.And(logic.Eq(ref, t.ref), t.span.Holds(regionOfKey(known.key), index))))
+			untouched = append(untouched, logic.Not(logic.And(logic.Eq(ref, t.ref), t.span.Holds(v.regionOfKey(known.key), index))))
 		}
 	}
 	kept := v.same(logic.Select(logic.Select(now, ref), index), logic.Select(logic.Select(known.prev, ref), index))
@@ -541,7 +541,7 @@ func (v *fnVerifier) unchanged(sink *state, now *logic.Term, known *layer, ref, 
 		}
 		// What the footprints and the separation say of the cell is true
 		// of every cell, so it stands beside the implication.
-		body = logic.And(logic.And(instances...), v.reachApart(ref, spans.ByteOf(regionOfKey(known.key), position)), body)
+		body = logic.And(logic.And(instances...), v.reachApart(ref, spans.ByteOf(v.regionOfKey(known.key), position)), body)
 	}
 	if index == position {
 		return logic.Implies(existed, body)
@@ -1012,7 +1012,7 @@ type written struct {
 // stretches returns what a target covers in each region it reaches into.
 // For a single struct value that is exactly the positions of its leaves,
 // one stretch for each.
-func (t target) stretches() []stretch {
+func (t target) stretches(pv *pkgVerifier) []stretch {
 	if !t.single {
 		var parts []stretch
 		t.regions(func(key string, _ logic.Sort) {
@@ -1020,7 +1020,7 @@ func (t target) stretches() []stretch {
 				parts = append(parts, stretch{key: key, entry: t.key})
 				return
 			}
-			if lo, hi, ok := t.span.In(regionOfKey(key)); ok {
+			if lo, hi, ok := t.span.In(pv.regionOfKey(key)); ok {
 				parts = append(parts, stretch{key: key, lo: lo, hi: hi, entry: t.key})
 			}
 		})
@@ -1390,7 +1390,7 @@ func (v *fnVerifier) checkWriteOr(st *state, guard []*logic.Term, w written, pos
 	covers := make([][]stretch, len(v.frame))
 	var candidates []int
 	for i, t := range v.frame {
-		covers[i] = t.stretches()
+		covers[i] = t.stretches(v.pkgVerifier)
 		// A footprint may hold a cell of any region but the storage of an
 		// assigned package-level variable (V1).
 		if t.fp && slices.ContainsFunc(w.parts, func(part stretch) bool { return isVarRegion(part.key) }) {
@@ -1423,7 +1423,7 @@ func (v *fnVerifier) checkWriteOr(st *state, guard []*logic.Term, w written, pos
 					// The cell at its byte, as the rows count it.
 					at := mapCell
 					if part.lo != nil && !isMapRegion(part.key) {
-						at = spans.ByteOf(regionOfKey(part.key), position)
+						at = spans.ByteOf(v.regionOfKey(part.key), position)
 					}
 					cell, facts := v.rowAt(t.rows, t.ref, w.ref, at)
 					by = append(by, logic.And(append(facts, cell)...))
@@ -1452,7 +1452,7 @@ func (v *fnVerifier) checkWriteOr(st *state, guard []*logic.Term, w written, pos
 					// A ranged write (such as a callee modifying s.A[:] of
 					// an unrolled [N]S array field) is covered by the whole
 					// contiguous span of a struct or array target in Modifies.
-					if lo, hi, ok := t.span.In(regionOfKey(part.key)); ok {
+					if lo, hi, ok := t.span.In(v.regionOfKey(part.key)); ok {
 						by = append(by, logic.And(logic.Eq(w.ref, t.ref), logic.Le(lo, position), logic.Lt(position, hi)))
 					}
 				}
@@ -1699,8 +1699,8 @@ func (v *fnVerifier) markClause(i int) {
 }
 
 // reach describes a target as a write of everything it covers.
-func (t target) reach() written {
-	return written{ref: t.ref, parts: t.stretches()}
+func (t target) reach(pv *pkgVerifier) written {
+	return written{ref: t.ref, parts: t.stretches(pv)}
 }
 
 // havoc forgets what a target holds: a call that may write it has run.
@@ -1804,7 +1804,7 @@ func (v *fnVerifier) havoc(st *state, t target, guard []*logic.Term) {
 		t.regions(func(key string, sort logic.Sort) {
 			// What the target holds in this region, counted as the region
 			// counts its positions.
-			lo, hi, ok := t.span.In(regionOfKey(key))
+			lo, hi, ok := t.span.In(v.regionOfKey(key))
 			if !ok {
 				return
 			}
@@ -2134,7 +2134,7 @@ func (v *fnVerifier) leafOnly(sink *state, s structValue, key string, ref, posit
 	}
 	// The position counts as the region counts: the elements of an array
 	// in the struct lie at their floors, each element of the run a leaf.
-	options := []*logic.Term{logic.Ne(ref, s.ref), s.at.Outside(regionOfKey(key), position)}
+	options := []*logic.Term{logic.Ne(ref, s.ref), s.at.Outside(v.regionOfKey(key), position)}
 	for _, c := range v.cellsOf(s.t) {
 		switch {
 		case c.key != key:
