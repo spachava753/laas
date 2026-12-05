@@ -661,16 +661,85 @@ type formatTargetsResult struct {
 	hitInterface    bool
 }
 
+// Canonical method keys for package fmt's four dispatched interfaces, matching
+// runs.go's runsIndexFact method keys (S2-3).
+var (
+	fmtMethodKeysOnce    sync.Once
+	fmtMethodKeyFormat   string
+	fmtMethodKeyGoString string
+	fmtMethodKeyError    string
+	fmtMethodKeyString   string
+)
+
+func initFmtMethodKeys() {
+	fmtMethodKeysOnce.Do(func() {
+		fmtPkg := types.NewPackage("fmt", "fmt")
+		stateObj := types.NewTypeName(token.NoPos, fmtPkg, "State", nil)
+		stateType := types.NewNamed(stateObj, types.NewInterfaceType(nil, nil).Complete(), nil)
+		fmtSig := types.NewSignatureType(nil, nil, nil,
+			types.NewTuple(
+				types.NewVar(token.NoPos, nil, "", stateType),
+				types.NewVar(token.NoPos, nil, "", types.Typ[types.Rune]),
+			), nil, false)
+		fmtMethodKeyFormat = "Format|" + canonSig(fmtSig)
+		fmtMethodKeyGoString = "GoString|" + canonSig(goStringerType.Method(0).Type().(*types.Signature))
+		fmtMethodKeyError = "Error|" + canonSig(errorType.Method(0).Type().(*types.Signature))
+		fmtMethodKeyString = "String|" + canonSig(stringerType.Method(0).Type().(*types.Signature))
+	})
+}
+
+// fmtImportedTargets closes active fmt interface method keys over imported
+// packages' runsIndexFacts (S2-3), returning the joined summary and targets
+// in this package that an imported Format/GoString/Error/String may reach.
+func (pv *pkgVerifier) fmtImportedTargets(active fmtActive, errOnly bool) (*runsSet, []*callNode) {
+	initFmtMethodKeys()
+	var keys []string
+	if active.formatter {
+		keys = append(keys, fmtMethodKeyFormat)
+	}
+	if active.goStringer && !errOnly {
+		keys = append(keys, fmtMethodKeyGoString)
+	}
+	if active.stringable || errOnly {
+		keys = append(keys, fmtMethodKeyError)
+	}
+	if active.stringable && !errOnly {
+		keys = append(keys, fmtMethodKeyString)
+	}
+	var joined *runsSet
+	for _, k := range keys {
+		if impls := pv.implsOf(k, ""); impls != nil {
+			if joined == nil {
+				joined = newRunsSet()
+			}
+			joined.join(impls)
+		}
+	}
+	if joined == nil {
+		return nil, nil
+	}
+	reach := pv.closed(joined)
+	targets := pv.targetsOf(reach)
+	if joined.top && joined.ambient {
+		targets = append(targets, pv.anythingTargets()...)
+	}
+	return joined, targets
+}
+
 // isPureExternalFmtMethod reports whether m (a concrete method in another
 // package) is known to run no external/callback/ambient code: either its trust
-// entry lists none of runs/calls/keeps/formats/encodes/decodes, or it has no
-// entry and its imported runs summary is empty (non-ambient).
+// entry lists none of runs/calls/keeps/formats/encodes/decodes AND its receiver
+// holds no code (S2-1: not under runs is not not run), or it has no entry and
+// its imported runs summary is empty (non-ambient).
 func (pv *pkgVerifier) isPureExternalFmtMethod(m *types.Func) bool {
 	if m == nil || m.Pkg() == nil || m.Pkg() == pv.pass.Pkg {
 		return false
 	}
 	origin := pv.originOf(m)
 	if entry := pv.entryFor(origin.FullName()); entry != nil {
+		if recv := m.Type().(*types.Signature).Recv(); recv != nil && holdsCode(recv.Type(), map[types.Type]bool{}) {
+			return false
+		}
 		return len(entry.runs) == 0 && len(entry.calls) == 0 && len(entry.keeps) == 0 &&
 			len(entry.formats) == 0 && len(entry.encodes) == 0 && len(entry.decodes) == 0
 	}
@@ -786,7 +855,6 @@ type fmtGraphOutcome struct {
 	setsOutTop    bool
 	extraOut      *runsSet
 	relyKeys      []string
-	skipOwn       bool
 }
 
 // activeForVerbs computes the active fmt interfaces and safePtrVerbs flag for
@@ -818,8 +886,11 @@ func activeForVerbs(t types.Type, ov operandVerbs, wrapErrs bool) (fmtActive, bo
 }
 
 // analyzeConcreteFormatArg computes the call-graph effect of formatting a
-// non-error-interface type t under ov (and wrapErrs).
-func (pv *pkgVerifier) analyzeConcreteFormatArg(t types.Type, ov operandVerbs, wrapErrs, verifiedNode bool) fmtGraphOutcome {
+// non-error-interface type t under ov (and wrapErrs). fromErrorIface is true
+// when t came from eo.concrete of an error-interface operand (for which
+// formattedMethods emits no resolved edge, so its own Error() must stay in
+// targets).
+func (pv *pkgVerifier) analyzeConcreteFormatArg(t types.Type, ov operandVerbs, wrapErrs, verifiedNode, fromErrorIface bool) fmtGraphOutcome {
 	plan := classifyFormatArg(t, ov, wrapErrs)
 	switch plan.kind {
 	case opStar, opType, opPtrAddr:
@@ -856,15 +927,19 @@ func (pv *pkgVerifier) analyzeConcreteFormatArg(t types.Type, ov operandVerbs, w
 		m := plan.call.method
 		if m.Pkg() == pv.pass.Pkg {
 			if to := pv.graph.byObj[m.Origin()]; to != nil {
-				out := fmtGraphOutcome{targets: []*callNode{to}, skipOwn: true}
+				var targets []*callNode
+				if fromErrorIface {
+					targets = []*callNode{to}
+				}
 				if !verifiedNode {
 					// In an unverified body, m may panic and fmt.catchPanic
 					// prints the panic payload with %v.
-					out.targets = append(out.targets, catchPanicTargets()...)
-					out.handsCode = true
-					out.setsOutFormat = true
+					targets = append(targets, catchPanicTargets()...)
+					return fmtGraphOutcome{targets: targets, handsCode: true, setsOutFormat: true}
 				}
-				return out
+				// When !fromErrorIface and verifiedNode, walkBody already
+				// emitted the resolved edge to m (S2-2).
+				return fmtGraphOutcome{targets: targets}
 			}
 			return fmtGraphOutcome{targets: catchPanicTargets(), handsCode: true, setsOutFormat: true}
 		}
@@ -880,7 +955,20 @@ func (pv *pkgVerifier) analyzeConcreteFormatArg(t types.Type, ov operandVerbs, w
 	}
 	active, safePtrVerbs := activeForVerbs(t, ov, wrapErrs)
 	res := pv.formatTargetsFor(t, 0, false, false, safePtrVerbs, active, map[formatVisitKey]bool{})
-	out := fmtGraphOutcome{targets: res.nodes, skipOwn: true}
+	nodes := res.nodes
+	// Only strip THIS operand's own resolved method (never another operand's, S2-2).
+	if !fromErrorIface && plan.call != nil && plan.call.method.Pkg() == pv.pass.Pkg {
+		if own := pv.graph.byObj[plan.call.method.Origin()]; own != nil {
+			nodes = slices.DeleteFunc(slices.Clone(nodes), func(n *callNode) bool { return n == own })
+		}
+	}
+	out := fmtGraphOutcome{targets: nodes}
+	if res.hitInterface {
+		if impOut, impTargets := pv.fmtImportedTargets(active, false); impOut != nil {
+			out.extraOut = impOut
+			out.targets = append(out.targets, impTargets...)
+		}
+	}
 	for _, em := range res.extMethods {
 		addExternalMethod(&out, em)
 	}
@@ -898,14 +986,17 @@ func (pv *pkgVerifier) analyzeConcreteFormatArg(t types.Type, ov operandVerbs, w
 
 // analyzeFormatOperand computes the call-graph effect of one formatted operand
 // in handedCode, combining verb awareness, error-origin precision (gated on
-// verifiedNode per D6), and D1/D6 formatTargetsFor rules.
+// verifiedNode per D6), cross-package implsOf closure (S2-3), and D1/D6
+// formatTargetsFor rules.
 func (pv *pkgVerifier) analyzeFormatOperand(arg ast.Expr, ov operandVerbs, wrapErrs, spread, verifiedNode bool, eo errOriginResult) fmtGraphOutcome {
 	allActive := fmtActive{formatter: true, goStringer: true, stringable: true}
 	if spread {
+		impOut, impTargets := pv.fmtImportedTargets(allActive, false)
 		return fmtGraphOutcome{
-			targets:       pv.fmtMethodsMatching(allActive, false),
+			targets:       append(pv.fmtMethodsMatching(allActive, false), impTargets...),
 			handsCode:     true,
 			setsOutFormat: true,
+			extraOut:      impOut,
 		}
 	}
 	t := pv.info.TypeOf(arg)
@@ -920,7 +1011,7 @@ func (pv *pkgVerifier) analyzeFormatOperand(arg ast.Expr, ov operandVerbs, wrapE
 		if eo.known && len(eo.concrete) > 0 {
 			out := fmtGraphOutcome{relyKeys: eo.relyKeys}
 			for _, ct := range eo.concrete {
-				sub := pv.analyzeConcreteFormatArg(ct, ov, wrapErrs, verifiedNode)
+				sub := pv.analyzeConcreteFormatArg(ct, ov, wrapErrs, verifiedNode, true)
 				out.targets = append(out.targets, sub.targets...)
 				out.handsCode = out.handsCode || sub.handsCode
 				out.setsOutFormat = out.setsOutFormat || sub.setsOutFormat
@@ -932,8 +1023,6 @@ func (pv *pkgVerifier) analyzeFormatOperand(arg ast.Expr, ov operandVerbs, wrapE
 					out.extraOut.join(sub.extraOut)
 				}
 			}
-			// formattedMethods skips interface error args, so do not strip own.
-			out.skipOwn = false
 			return out
 		}
 		// Unknown-origin error interface.
@@ -949,28 +1038,36 @@ func (pv *pkgVerifier) analyzeFormatOperand(arg ast.Expr, ov operandVerbs, wrapE
 				}
 			}
 			if allStringable {
-				// D6: for stringable verbs on error in a verified node, fmt
-				// can only dispatch Format(fmt.State, rune) or Error() string.
+				// D6 + S2-3: for stringable verbs on error in a verified node,
+				// fmt can only dispatch Format(fmt.State, rune) or Error() string
+				// (same-package and imported).
+				errActive := fmtActive{formatter: true}
+				impOut, impTargets := pv.fmtImportedTargets(errActive, true)
 				return fmtGraphOutcome{
-					targets:       pv.fmtMethodsMatching(fmtActive{formatter: true}, true),
+					targets:       append(pv.fmtMethodsMatching(errActive, true), impTargets...),
 					handsCode:     true,
 					setsOutFormat: true,
+					extraOut:      impOut,
 				}
 			}
 			active, _ := activeForVerbs(t, ov, wrapErrs)
+			impOut, impTargets := pv.fmtImportedTargets(active, false)
 			return fmtGraphOutcome{
-				targets:       pv.fmtMethodsMatching(active, false),
+				targets:       append(pv.fmtMethodsMatching(active, false), impTargets...),
 				handsCode:     true,
 				setsOutFormat: true,
+				extraOut:      impOut,
 			}
 		}
+		impOut, impTargets := pv.fmtImportedTargets(allActive, false)
 		return fmtGraphOutcome{
-			targets:       pv.fmtMethodsMatching(allActive, false),
+			targets:       append(pv.fmtMethodsMatching(allActive, false), impTargets...),
 			handsCode:     true,
 			setsOutFormat: true,
+			extraOut:      impOut,
 		}
 	}
-	return pv.analyzeConcreteFormatArg(t, ov, wrapErrs, verifiedNode)
+	return pv.analyzeConcreteFormatArg(t, ov, wrapErrs, verifiedNode, false)
 }
 
 // walkBody adds the edges of a body to its node. A literal used as a value
@@ -1482,7 +1579,6 @@ func (pv *pkgVerifier) handedCode(call *ast.CallExpr, sig *types.Signature, entr
 			pv.ambientAt(call, text, unresolved)
 		}
 	}()
-	var ownFmt map[*callNode]bool
 	for opIdx, arg := range operands {
 		inner := ast.Unparen(arg)
 		named, method := pv.valueFormOf(inner)
@@ -1539,22 +1635,10 @@ func (pv *pkgVerifier) handedCode(call *ast.CallExpr, sig *types.Signature, entr
 					out.join(fo.extraOut)
 				}
 			}
-			fTargets := fo.targets
-			if fo.skipOwn && len(fTargets) > 0 {
-				if ownFmt == nil {
-					ownFmt = map[*callNode]bool{}
-					for _, fm := range pv.formattedMethods(call) {
-						if n := g(pv).byObj[fm.Origin()]; n != nil {
-							ownFmt[n] = true
-						}
-					}
-				}
-				fTargets = slices.DeleteFunc(slices.Clone(fTargets), func(n *callNode) bool { return ownFmt[n] })
-			}
-			if len(fTargets) > 0 {
+			if len(fo.targets) > 0 {
 				unresolved(call, "formats with "+text, fmt.Sprintf("formatting %s runs the methods String, Error, Format, and GoString of what it holds, "+
 					"through exported fields and, for an interface value, of any type of the package", types.ExprString(arg)),
-					fTargets, rankUnranked)
+					fo.targets, rankUnranked)
 			}
 		case g(pv).lits[asLit(inner)] != nil:
 			// A literal written here is the code the argument holds.

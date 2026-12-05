@@ -2246,6 +2246,10 @@ trusted:
     reason: A test of a trusted String method run by formatting; it only reads the number.
     modifies: []
 
+  (*fmtcycleslib.Wrapper).String:
+    reason: Test entry omitting runs on a code-holding receiver (S2-1); must be refused by checkFormattable and not treated as pure.
+    modifies: []
+
   originpath.vouched:
     reason: Test helper whose errors are claimed to be harmless.
     vouches: [err]

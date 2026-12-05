@@ -4928,6 +4928,12 @@ func (w *rankWalker) foldCalleeDemand(fm *types.Func, argRanks []rankSet, argFie
 		}
 	}
 	if entry := w.pv.entryFor(origin.FullName()); entry != nil {
+		if recv := origin.Type().(*types.Signature).Recv(); recv != nil && holdsCode(recv.Type(), map[types.Type]bool{}) {
+			if !slices.ContainsFunc(entry.runs, func(r trustFormula) bool { return r.text == recv.Name() }) {
+				w.addDemand(unboundedRankSet(fmt.Sprintf("formatted method %s is trusted and its receiver %s holds code not listed under runs", origin.FullName(), recv.Name())))
+				return
+			}
+		}
 		if dem := w.pv.trustedEntryCallDemand(entry, origin, argRanks); len(dem) > 0 {
 			w.addDemand(dem)
 		}

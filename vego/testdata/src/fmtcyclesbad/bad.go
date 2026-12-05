@@ -2,6 +2,7 @@ package fmtcyclesbad
 
 import (
 	"fmt"
+	"fmtcycleslib"
 	"io"
 )
 
@@ -125,7 +126,7 @@ type PanicStr struct {
 // @Requires p.R != nil
 // @Ensures True
 func (p PanicStr) String() (s string) {
-	p.R.RunPanic() // want `vego:\ this\ call\ may\ not\ end:.*RunPanic.*PanicStr`
+	p.R.RunPanic() // want `vego:\ this\ call\ may\ not\ end:.*UnvPanic\.RunPanic formats with fmt\.Sprintf\("%v", u\.Err\).*which may run PanicStr\.String`
 	return "ok"
 }
 
@@ -191,5 +192,18 @@ type RealFmtLoop struct{ R RunnerFmt }
 // @Requires r.R != nil
 // @Ensures True
 func (r RealFmtLoop) Format(s fmt.State, verb rune) {
-	r.R.RunFmt() // want `vego:\ this\ call\ may\ not\ end:.*RunFmt.*RealFmtLoop`
+	r.R.RunFmt() // want `vego:\ this\ call\ may\ not\ end:.*UnvFmt\.RunFmt formats with fmt\.Sprintf\("%d", u\.R\).*which may run RealFmtLoop\.Format`
+}
+
+// A9 (S2-1): External trusted String() whose receiver holds code (fmt.Stringer)
+// and omits runs MUST be refused by checkFormattable (not under runs is NOT
+// not run) AND must not be treated as pure in callgraph/rank.
+type ExtWrapLoop struct {
+	W *fmtcycleslib.Wrapper
+}
+
+// @Requires l != nil
+// @Ensures True
+func (l *ExtWrapLoop) String() (s string) {
+	return fmt.Sprintf("%v", l.W) // want `vego:\ cannot\ verify\ String:.*holds.*list w under runs`
 }

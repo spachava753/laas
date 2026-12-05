@@ -801,6 +801,19 @@ func (v *fnVerifier) checkFormattable(arg ast.Expr, who string, errorf bool, ov 
 	}
 	if fn.trust != nil {
 		v.noteUse(fn, arg.Pos())
+		if recv := fn.obj.Type().(*types.Signature).Recv(); recv != nil {
+			if fn.runs.get(recv) || fn.keeps.get(recv) != nil {
+				v.noteEntriesIn(recv.Type(), arg.Pos())
+			}
+			if !fn.runs.get(recv) && fn.keeps.get(recv) == nil && holdsCode(recv.Type(), map[types.Type]bool{}) {
+				v.unsupported(arg.Pos(), rHandUnknownCode, fmt.Sprintf("%s is formatted via %s, which is trusted, and is a value of type %s, which is or holds %s; "+
+					"%s could run code through it that nobody has seen. If its contract holds whatever that code does, "+
+					"list %s under runs in the contract if %s runs it only while the call lasts, or under keeps, with where it keeps it, "+
+					"if it keeps it in a result or a parameter for later calls",
+					types.ExprString(arg), fn.obj.FullName(), recv.Type(), heldCode(recv.Type(), map[types.Type]bool{}),
+					fn.obj.Name(), recv.Name(), fn.obj.Name()))
+			}
+		}
 	}
 	return plan
 }

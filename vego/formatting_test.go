@@ -952,6 +952,7 @@ func TestGraphFormatting(t *testing.T) {
 import (
 	"errors"
 	"fmt"
+	"fmtcycleslib"
 	"time"
 )
 
@@ -1007,6 +1008,26 @@ func VerifiedUntrustedExtFmt(tm time.Time) (s string) {
 	return fmt.Sprintf("%v", tm)
 }
 
+// MultiOpAny tests S2-2: operand 1 (*Tok) must NOT strip (*Tok).String from
+// operand 2 (any)'s unresolved rankUnranked targets.
+//
+// @Ensures True
+func MultiOpAny(t *Tok, a any) (s string) {
+	return fmt.Sprintf("%v %v", t, a)
+}
+
+// S2-1: External trusted String() whose receiver holds fmt.Stringer and omits
+// runs must NOT be treated as pure in callgraph or rank.
+type ExtWrapLoop struct {
+	W *fmtcycleslib.Wrapper
+}
+
+// @Requires l != nil
+// @Ensures True
+func (l *ExtWrapLoop) String() (s string) {
+	return fmt.Sprintf("%v", l.W)
+}
+
 // D7 rank tests: spread, any, unknown error, nested Stringer must be unbounded;
 // %T, %p, and stdlib error must stay bounded.
 //
@@ -1031,7 +1052,30 @@ func RankPtrVerb(p *int, xs []string) (s string) { return fmt.Sprintf("%p %p", p
 // @Ensures True
 func RankKnownErr() (err error) { return fmt.Errorf("bad: %w", errors.New("x")) }
 `
+	const extSrc = `package fmtcycleslib
+
+import "fmt"
+
+type Wrapper struct {
+	Inner fmt.Stringer
+}
+
+func (w *Wrapper) String() string {
+	if w == nil || w.Inner == nil {
+		return ""
+	}
+	return w.Inner.String()
+}
+`
 	fset := token.NewFileSet()
+	extFile, err := parser.ParseFile(fset, "fmtcycleslib.go", extSrc, parser.ParseComments)
+	if err != nil {
+		t.Fatal(err)
+	}
+	extPkg, err := (&types.Config{Importer: importer.Default()}).Check("fmtcycleslib", fset, []*ast.File{extFile}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	file, err := parser.ParseFile(fset, "f47step2.go", src, parser.ParseComments)
 	if err != nil {
 		t.Fatal(err)
@@ -1044,7 +1088,13 @@ func RankKnownErr() (err error) { return fmt.Errorf("bad: %w", errors.New("x")) 
 		Implicits:  map[ast.Node]types.Object{},
 		Instances:  map[*ast.Ident]types.Instance{},
 	}
-	pkg, err := (&types.Config{Importer: importer.Default()}).Check("f47step2", fset, []*ast.File{file}, info)
+	imp := importerFunc(func(path string) (*types.Package, error) {
+		if path == "fmtcycleslib" {
+			return extPkg, nil
+		}
+		return importer.Default().Import(path)
+	})
+	pkg, err := (&types.Config{Importer: imp}).Check("f47step2", fset, []*ast.File{file}, info)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1187,4 +1237,73 @@ func RankKnownErr() (err error) { return fmt.Errorf("bad: %w", errors.New("x")) 
 			}
 		}
 	})
+
+	t.Run("S2_1_trusted_code_holding_receiver_not_pure", func(t *testing.T) {
+		wrapObj := extPkg.Scope().Lookup("Wrapper")
+		sel := types.NewMethodSet(types.NewPointer(wrapObj.Type())).Lookup(nil, "String")
+		wrapStr := sel.Obj().(*types.Func)
+		if pv.isPureExternalFmtMethod(wrapStr) {
+			t.Error("isPureExternalFmtMethod must be false for (*fmtcycleslib.Wrapper).String whose receiver holds fmt.Stringer (S2-1)")
+		}
+		loopNode := nodeOf("(*ExtWrapLoop).String")
+		if !hasTarget(loopNode, loopNode) {
+			t.Error("(*ExtWrapLoop).String must have a self-cycle edge through (*fmtcycleslib.Wrapper).String (S2-1)")
+		}
+		if pv.callNodeRankBounded(loopNode) {
+			t.Error("(*ExtWrapLoop).String must NOT be callNodeRankBounded (S2-1)")
+		}
+		if sum := ranks.funcs[loopNode.fn.obj]; sum == nil {
+			t.Fatal("(*ExtWrapLoop).String missing from ranks.funcs")
+		} else if unb, _ := sum.demand.isUnbounded(); !unb {
+			t.Errorf("(*ExtWrapLoop).String demand must be unbounded (S2-1), got %+v", sum.demand)
+		}
+	})
+
+	t.Run("S2_2_per_operand_does_not_strip_other_operands", func(t *testing.T) {
+		multi := nodeOf("MultiOpAny")
+		hasResolved, hasUnresolved := false, false
+		for _, e := range multi.edges {
+			if e.to == tokStr {
+				if e.resolved {
+					hasResolved = true
+				} else if e.rank == rankUnranked {
+					hasUnresolved = true
+				}
+			}
+		}
+		if !hasResolved || !hasUnresolved {
+			t.Errorf("MultiOpAny must have both resolved and unresolved rankUnranked edges to (*Tok).String (S2-2), got resolved=%v unresolved=%v", hasResolved, hasUnresolved)
+		}
+	})
+
+	t.Run("S2_3_imported_error_implsOf", func(t *testing.T) {
+		initFmtMethodKeys()
+		otherPkg := types.NewPackage("example.com/foreignerr", "foreignerr")
+		idxFact := &runsIndexFact{
+			Methods: map[string]runsData{
+				fmtMethodKeyError: {Format: true},
+			},
+			Funcs:           map[string]runsData{},
+			UnrankedMethods: map[string]bool{},
+			UnrankedFuncs:   map[string]bool{},
+		}
+		pv2 := &pkgVerifier{
+			pass: &analysis.Pass{
+				Pkg: pkg,
+				AllPackageFacts: func() []analysis.PackageFact {
+					return []analysis.PackageFact{{Package: otherPkg, Fact: idxFact}}
+				},
+			},
+			order: pv.order,
+			graph: cg,
+		}
+		impOut, impTargets := pv2.fmtImportedTargets(fmtActive{formatter: true}, true)
+		if impOut == nil || !impOut.format || !slices.Contains(impTargets, tokStr) {
+			t.Errorf("fmtImportedTargets must propagate imported Error() format summary to (*Tok).String (S2-3), got out=%+v targets=%d", impOut, len(impTargets))
+		}
+	})
 }
+
+type importerFunc func(path string) (*types.Package, error)
+
+func (f importerFunc) Import(path string) (*types.Package, error) { return f(path) }

@@ -1926,11 +1926,13 @@ fmtcycles	fmt.Fprintf	1	4589	0
 fmtcycles	fmt.Sprintf	1	4468	0
 fmtcycles	fmtcycles.FormatIntoBuffers	44	2428912	20
 fmtcycles	io.Writer.Write	3	7630	0
+fmtcyclesbad	(*fmtcyclesbad.ExtWrapLoop).String	1	241	0
 fmtcyclesbad	(*fmtcyclesbad.LoopBadVerb).String	5	4940	0
 fmtcyclesbad	(*fmtcyclesbad.LoopBox).String	5	4940	0
 fmtcyclesbad	(*fmtcyclesbad.LoopEmb).String	5	4940	0
 fmtcyclesbad	(*fmtcyclesbad.LoopPromIface).String	5	4940	0
 fmtcyclesbad	(*fmtcyclesbad.WriterLoop).Write	19	60540	0
+fmtcyclesbad	(*fmtcycleslib.Wrapper).String	1	2317	0
 fmtcyclesbad	(fmtcyclesbad.PanicStr).String	4	1832	0
 fmtcyclesbad	(fmtcyclesbad.RealFmtLoop).Format	4	3032	0
 fmtcyclesbad	fmt.Fprintf	5	14186	0
