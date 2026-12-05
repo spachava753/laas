@@ -69,7 +69,7 @@ arrayfields	(*arrayfields.H).Reset	4	2310	0
 arrayfields	(*arrayfields.Lexer).Backup	15	23776	0
 arrayfields	(*arrayfields.Lexer).Push	30	34372	0
 arrayfields	(*arrayfields.Reader).Copy	5	7905	0
-arrayfields	(*arrayfields.Reader).Count	8	9309	0
+arrayfields	(*arrayfields.Reader).Count	8	9255	0
 arrayfields	(*arrayfields.Reader).KeepsN	7	5500	0
 arrayfields	(*arrayfields.Reader).Reset	8	17612	0
 arrayfields	(*arrayfields.Reader).SliceOf	11	8727	0
@@ -307,7 +307,7 @@ arrays	arrays.RangeElements	1	521	0
 arrays	arrays.RangeOverCall	11	6559	0
 arrays	arrays.RangeOverCallWrong	2	260	0
 arrays	arrays.Read	38	65952	0
-arrays	arrays.ReadTable	1	46	0
+arrays	arrays.ReadTable	3	869	0
 arrays	arrays.Returned	10	1732	0
 arrays	arrays.SliceOut	5	532	0
 arrays	arrays.StoreEdge	5	572	0
@@ -334,7 +334,7 @@ arrays	arrays.TwoArraysOtherOrder	11	1567	0
 arrays	arrays.TwoArraysWrong	10	1276	0
 arrays	arrays.Use	4	836	0
 arrays	arrays.UseBoxed	8	2300	0
-arrays	arrays.WriteTable	1	46	0
+arrays	arrays.WriteTable	4	356	0
 arrays	arrays.ZeroIndex	3	425	0
 arrays	arrays.ZeroSlice	6	360	0
 arrays	arrays.ZeroSliceWrong	6	572	0
@@ -421,7 +421,7 @@ arraystructs	arraystructs.ResetBoxedBytes	8	9765	0
 arraystructs	arraystructs.ResetBoxedBytesCall	8	8998	0
 arraystructs	arraystructs.Same	13	4823	0
 arraystructs	arraystructs.SameWrong	13	6262	0
-arraystructs	arraystructs.Shared	1	46	0
+arraystructs	arraystructs.Shared	3	147	0
 arraystructs	arraystructs.SliceNil	6	686	0
 arraystructs	arraystructs.SliceNilZero	6	676	0
 arraystructs	arraystructs.Two	14	7910	0
@@ -2900,7 +2900,7 @@ globals	globals.Register	6	3414	0
 globals	globals.RegisterUnlisted	3	1175	0
 globals	globals.RemoveLimit	2	287	0
 globals	globals.Requests	1	46	0
-globals	globals.ResetStats	6	3970	0
+globals	globals.ResetStats	6	3914	0
 globals	globals.Retry	9	6862	0
 globals	globals.RetryMaybe	10	11612	0
 globals	globals.Runes	8	4296	0
@@ -2927,7 +2927,7 @@ globals	globals.fill	4	1390	0
 globals	globals.firstEntry	4	1574	0
 globals	globals.hidden2	1	745	0
 globals	globals.hitOnce	7	5241	0
-globals	globals.miss	8	6014	0
+globals	globals.miss	8	5976	0
 globals	globals.ordered	8	6113	0
 globals	globals.putEntry	6	9292	0
 globals	globals.putOther	6	10608	0
@@ -3108,7 +3108,7 @@ guide	(*guide.Switch).Step	29	34117	0
 guide	(*guide.Table).Price	8	6948	0
 guide	(*guide.block).setWord	9	8807	0
 guide	(*guide.branch).SetLeftKey	10	22083	0
-guide	(*guide.histogram).Count	14	21009	0
+guide	(*guide.histogram).Count	14	20871	0
 guide	(*guide.line).Add	12	9204	0
 guide	(*guide.line).Load	14	48090	0
 guide	(*guide.line).Reload	11	2543	0
@@ -6386,7 +6386,7 @@ refarrays	refarrays.PassOwnedRefArrayStruct	7	8428	0
 refarrays	refarrays.PutMapEntry	10	27068	0
 refarrays	refarrays.ReadDefaultNode	7	825	0
 refarrays	refarrays.RefusedArrPtrArray	0	0	0
-refarrays	refarrays.RefusedAssignedGlobal	1	182	0
+refarrays	refarrays.RefusedAssignedGlobal	6	1922	0
 refarrays	refarrays.RefusedBadRec	0	0	0
 refarrays	refarrays.RefusedIntoAny	1	307	0
 refarrays	refarrays.RefusedJSONUnexportedFuncArr	1	550	0
@@ -6700,8 +6700,8 @@ s2ok	s2ok.Pos	3	1025	0
 s2ok	s2ok.PrintWithReady	11	37859	0
 s2ok	s2ok.ReadTokensAB	6	3591	0
 s2ok	s2ok.ReadTokensBA	6	3605	0
-s2ok	s2ok.SetDynAB	21	38962	0
-s2ok	s2ok.SetDynBA	21	38962	0
+s2ok	s2ok.SetDynAB	21	38706	0
+s2ok	s2ok.SetDynBA	21	38706	0
 s2ok	s2ok.UseBoxAB	34	63041	0
 s2ok	s2ok.UseBoxBA	34	63041	0
 s2ok	s2ok.UseConfigsAB	25	20809	0
@@ -6723,6 +6723,108 @@ s2ok	s2ok.the initialiser of tokA	0	0	0
 s2ok	s2ok.the initialiser of tokB	0	0	0
 s2ok	s2ok.the initialiser of tokTable	0	0	0
 s2varinv	s2varinv.Pos	3	1025	0
+s3assign	s3assign.KeepFixedAcrossSlice	12	9282	0
+s3attacks	(*s3attacks.MutBox).Write	10	7952	0
+s3attacks	(*s3attacks.nopReader).Read	7	5669	0
+s3attacks	(s3attacks.Item).GetX	2	201	0
+s3attacks	(s3attacks.Padded).GetPad	2	579	0
+s3attacks	io.Closer.Close	3	3885	0
+s3attacks	io.NopCloser	1	3835	0
+s3attacks	io.Reader.Read	3	7449	0
+s3attacks	io.Writer.Write	5	18168	0
+s3attacks	s3attacks.BadCodeArray	7	921	0
+s3attacks	s3attacks.BlankPadAliasWrong	12	8425	0
+s3attacks	s3attacks.EscapeElemAddr	9	5393	0
+s3attacks	s3attacks.EscapeSlice	11	5942	0
+s3attacks	s3attacks.F20Hook	3	255	0
+s3attacks	s3attacks.Kind2ArrValueMethodWrong	16	12150	0
+s3attacks	s3attacks.Kind2CompoundWrong	14	8164	0
+s3attacks	s3attacks.Kind2StructValueMethodWrong	12	8756	0
+s3attacks	s3attacks.LoopReachesFixedCloserState	27	58306	0
+s3attacks	s3attacks.LoopReachesFixedWriterBox	30	50992	0
+s3attacks	s3attacks.ModifiesKind2StructElem	0	0	0
+s3attacks	s3attacks.OpenArrayNotClosed	11	19476	0
+s3attacks	s3attacks.OpenIntNotClosed	7	17384	0
+s3attacks	s3attacks.PaddedCompoundWrong	14	9115	0
+s3attacks	s3attacks.PaddedFieldAliasWriteS	17	17886	0
+s3attacks	s3attacks.PaddedUnlistedWrite	4	356	0
+s3attacks	s3attacks.Pos	3	1025	0
+s3attacks	s3attacks.RefArrayAliasWriteA	14	14790	0
+s3attacks	s3attacks.RefArrayAliasWriteS	15	4012880	1
+s3attacks	s3attacks.SliceAliasWriteA	16	11987	0
+s3attacks	s3attacks.SliceAliasWriteS	17	20372	0
+s3attacks	s3attacks.StructArrayAliasWriteA	16	12523	0
+s3attacks	s3attacks.StructArrayAliasWriteS	17	4011101	1
+s3attacks	s3attacks.UnlistedBoxedArrayWrite	4	397	0
+s3attacks	s3attacks.UnlistedUnrolledWrite	4	676	0
+s3attacks	s3attacks.bumpArr	7	3967	0
+s3attacks	s3attacks.bumpBlankPad	7	3762	0
+s3attacks	s3attacks.bumpItemSlice	5	1927	0
+s3attacks	s3attacks.bumpItems	7	5191	0
+s3attacks	s3attacks.bumpSlice	5	1903	0
+s3attacks	s3attacks.bumpU32Slice	5	1901	0
+s3attacks	s3attacks.keepInt	9	22003	0
+s3attacks	s3attacks.keepSlice	11	23650	0
+s3attacks	s3attacks.posOne	2	61	0
+s3attacks	s3attacks.setRef0	8	7441	0
+s3attacks	s3attacks.setRefSlice0	6	3065	0
+s3attacks	s3attacks.the initialiser of FixedCloser	8	14979	0
+s3attacks	s3attacks.the initialiser of FixedMutBox	0	0	0
+s3attacks	s3attacks.the initialiser of FixedWriter	9	28548	0
+s3attacks	s3attacks.the initialiser of badFns	2	203	0
+s3lib	s3lib.KeepArrAcrossSlice	12	9282	0
+s3lib	s3lib.SetArr	7	3975	0
+s3lib	s3lib.the initialiser of FixedArr	0	0	0
+s3ok	(*s3ok.Counter).Inc	6	6415	0
+s3ok	(*s3ok.nopReader).Read	7	5669	0
+s3ok	(s3ok.Item).Sum	4	1146	0
+s3ok	(s3ok.Padded).GetPad	2	1244	0
+s3ok	io.Closer.Close	3	3885	0
+s3ok	io.NopCloser	1	3835	0
+s3ok	io.Reader.Read	3	7449	0
+s3ok	io.Writer.Write	5	18168	0
+s3ok	s3ok.F20Hook	3	255	0
+s3ok	s3ok.Kind2BlankPad	12	8106	0
+s3ok	s3ok.Kind2CallWriter	11	21426	0
+s3ok	s3ok.Kind2CodeArray	14	5868	0
+s3ok	s3ok.Kind2CodeArray2	14	5847	0
+s3ok	s3ok.Kind2Items1	22	42050	0
+s3ok	s3ok.Kind2Items2	22	42050	0
+s3ok	s3ok.Kind2Loop	17	28752	0
+s3ok	s3ok.Kind2Padded1	14	18809	0
+s3ok	s3ok.Kind2Padded2	14	18809	0
+s3ok	s3ok.Kind2PaddedRef	11	14141	0
+s3ok	s3ok.Kind2PaddedUnrolled	22	54939	0
+s3ok	s3ok.Kind2Plain1	13	9032	0
+s3ok	s3ok.Kind2Plain2	13	9032	0
+s3ok	s3ok.Kind2SetSlice1	7	20016	0
+s3ok	s3ok.Kind2SetWriter	7	7695	0
+s3ok	s3ok.Kind2StructMethod	5	6766	0
+s3ok	s3ok.Kind2Whole	6	4537	0
+s3ok	s3ok.Kind2WriteSliceElem	12	31274	0
+s3ok	s3ok.Kind3CodeArray	18	7097	0
+s3ok	s3ok.Kind3ElemPtrMethod	12	8044	0
+s3ok	s3ok.Kind3Loop	17	30789	0
+s3ok	s3ok.Kind3Padded1	19	26899	0
+s3ok	s3ok.Kind3Padded2	19	26899	0
+s3ok	s3ok.Kind3Plain1	25	22217	0
+s3ok	s3ok.Kind3Plain2	25	22217	0
+s3ok	s3ok.Kind3Subslice	17	15363	0
+s3ok	s3ok.Kind3UnrolledRef1	14	23099	0
+s3ok	s3ok.Kind3UnrolledRef2	14	23099	0
+s3ok	s3ok.Kind3UnrolledStruct1	17	20120	0
+s3ok	s3ok.Kind3UnrolledStruct2	17	20120	0
+s3ok	s3ok.Kind3ZeroSized	14	1585	0
+s3ok	s3ok.LoopReachesFixedCloser	16	15273	0
+s3ok	s3ok.Pos	3	1025	0
+s3ok	s3ok.incPtr	6	6415	0
+s3ok	s3ok.posOne	2	61	0
+s3ok	s3ok.posTwo	2	61	0
+s3ok	s3ok.setFirst	5	2058	0
+s3ok	s3ok.the initialiser of bfns	2	128	0
+s3ok	s3ok.the initialiser of fixedCloser	8	14979	0
+s3ok	s3ok.the initialiser of fns1	2	128	0
+s3ok	s3ok.the initialiser of fns2	2	128	0
 semantics	(*bufio.Writer).WriteByte	9	54742	0
 semantics	(*bytes.Buffer).Len	1	2333	0
 semantics	(*bytes.Buffer).WriteByte	4	12115	0
@@ -7330,7 +7432,7 @@ structarrays	structarrays.PushEvent	8	71428	0
 structarrays	structarrays.RangeOne	6	1245	0
 structarrays	structarrays.RangeOneBad	6	1299	0
 structarrays	structarrays.ReadDefaultToken	4	3217	0
-structarrays	structarrays.RefusedAssignedGlobal	1	46	0
+structarrays	structarrays.RefusedAssignedGlobal	6	515	0
 structarrays	structarrays.RefusedIntoAny	1	832	0
 structarrays	structarrays.RefusedJSONOtherPkgElem	1	550	0
 structarrays	structarrays.RefusedJSONUnexportedFloatArr	1	550	0
@@ -7363,7 +7465,7 @@ syscall	(*sync.RWMutex).RUnlock	1	2783	0
 syscall	(*sync.RWMutex).Unlock	1	2783	0
 tables	tables.Digit	5	8871	0
 tables	tables.First	4	2542	0
-tables	tables.Inited	1	46	0
+tables	tables.Inited	3	869	0
 tables	tables.Pointed	9	12218	0
 tables	tables.PointedWrong	5	7984	0
 tables	tables.Square	4	3898	0

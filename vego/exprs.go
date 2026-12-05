@@ -375,9 +375,9 @@ func (v *fnVerifier) addressOf(e ast.Expr, st *state, guard []*logic.Term) value
 		return v.boxedPointer(st, lv.boxGlobal, e.Pos())
 	case single && named && lv.box == nil:
 		v.unsupported(e.Pos(), v.addressClass(e), interiorRefusal("taking the address of "+types.ExprString(e), v.info.TypeOf(e)))
-	case single && lv.kind == placeMem && !named && lv.global == nil && lv.boxGlobal == nil:
+	case single && lv.kind == placeMem && !named && lv.global == nil:
 		// A field, an element of a slice, or an element of an array in
-		// memory: an interior pointer (F42).
+		// memory (including inside a kind-3 boxed global): an interior pointer (F42, F12 of F45).
 		return v.interiorAddress(e, st, guard)
 	case single && !named:
 		v.unsupported(e.Pos(), v.addressClass(e), interiorRefusal("taking the address of "+types.ExprString(e), v.info.TypeOf(e)))
@@ -644,9 +644,12 @@ func (v *fnVerifier) memArray(e ast.Expr) bool {
 	switch x := ast.Unparen(e).(type) {
 	case *ast.Ident:
 		variable, ok := v.info.ObjectOf(x).(*types.Var)
-		return ok && v.boxed[variable]
+		return ok && (v.boxed[variable] || variable.Pkg() == v.pass.Pkg && v.isBoxedGlobal(variable))
 	case *ast.SelectorExpr:
-		return v.inMemory(x)
+		if id, ok := x.X.(*ast.Ident); ok && v.isPackageName(id) {
+			return false
+		}
+		return v.inMemory(x) && v.place(x).global == nil
 	}
 	return false
 }

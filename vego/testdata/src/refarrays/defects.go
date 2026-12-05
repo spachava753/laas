@@ -152,7 +152,7 @@ var assignedNodes [2]*Node
 //
 // @Ensures True
 func RefusedAssignedGlobal(c *Node) (r *Node) {
-	assignedNodes[0] = c // want `assignedNodes\[0\] is part of the package-level variable assignedNodes, which a verified function cannot assign yet`
+	assignedNodes[0] = c // want `assignedNodes\[0\] is assigned, which RefusedAssignedGlobal may not modify; list it in a // @Modifies clause`
 	return assignedNodes[0]
 }
 

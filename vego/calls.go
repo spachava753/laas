@@ -1318,71 +1318,77 @@ func (v *fnVerifier) receiver(call *ast.CallExpr, recv *types.Var, st *state, gu
 			}
 		}
 		// A field in memory, an element of a slice, or an element of an
-		// array in memory: the method gets an interior pointer (F42).
-		if lv := v.place(sel.X); lv.kind == placeMem && lv.global == nil && lv.boxGlobal == nil {
+		// array in memory (including a kind-3 boxed global): the method gets
+		// its boxed or interior pointer (F42, F12 of F45).
+		if lv := v.place(sel.X); lv.kind == placeMem && lv.global == nil {
+			if _, named := ast.Unparen(sel.X).(*ast.Ident); named && lv.boxGlobal != nil {
+				return v.boxedPointer(st, lv.boxGlobal, sel.X.Pos())
+			}
 			return v.interiorAddress(sel.X, st, guard)
 		}
 		v.unsupported(call.Pos(), v.addressClass(sel.X), interiorRefusal(fmt.Sprintf("calling %s takes the address of %s, which", sel.Sel.Name, types.ExprString(sel.X)), t))
 	}
-	if _, isStruct := t.Underlying().(*types.Struct); isStruct && !fixed && v.place(sel.X).kind == placeMem {
-		// The struct is followed by its position, and only the embedded
-		// pointers on the way are read.
-		lv := v.lvalue(sel.X, st, guard)
-		where := value{lv.ref, logic.Add(lv.at, logic.IntLit(lv.offset))}
-		for _, index := range path[:len(path)-1] {
-			field := t.Underlying().(*types.Struct).Field(index).Type()
-			if array, isArrPtr := arrayPointer(field); isArrPtr {
+	if _, isStruct := t.Underlying().(*types.Struct); isStruct && !fixed {
+		if lv := v.place(sel.X); lv.kind == placeMem && lv.global == nil {
+			// The struct is followed by its position, and only the embedded
+			// pointers on the way are read.
+			lv = v.lvalue(sel.X, st, guard)
+			where := value{lv.ref, logic.Add(lv.at, logic.IntLit(lv.offset))}
+			for _, index := range path[:len(path)-1] {
+				field := t.Underlying().(*types.Struct).Field(index).Type()
+				if array, isArrPtr := arrayPointer(field); isArrPtr {
+					if _, _, ok := fieldLeaves(t, index); !ok {
+						v.unsupported(sel.Sel.Pos(), fieldClass(field), fmt.Sprintf("this field has type %s, which is not supported", field))
+					}
+					from, at := types.NewPointer(t), where
+					cur := v.readAt(st, guard, start, what, sel.Sel.Pos(), func(sink *state, mem memory) value {
+						read, _, _ := v.member(sink, mem, at, from, index)
+						return read
+					})
+					if wantPointer {
+						return cur
+					}
+					v.checkNil(st, guard, cur[0], sel.Pos())
+					slice := types.NewSlice(array.Elem())
+					return v.readAt(st, guard, start, what, sel.Pos(), func(sink *state, mem memory) value {
+						elements, _ := v.view(sink, mem, cur, slice)
+						return value{logic.Subseq(elements, logic.IntLit(0), logic.IntLit(array.Len()))}
+					})
+				}
+				object, isPointer := pointee(field)
+				if !isPointer {
+					where = value{where[0], logic.Add(where[1], logic.IntLit(v.fieldOffset(t, index)))}
+					t = field
+					continue
+				}
 				if _, _, ok := fieldLeaves(t, index); !ok {
 					v.unsupported(sel.Sel.Pos(), fieldClass(field), fmt.Sprintf("this field has type %s, which is not supported", field))
 				}
 				from, at := types.NewPointer(t), where
-				cur := v.readAt(st, guard, start, what, sel.Sel.Pos(), func(sink *state, mem memory) value {
+				where = v.readAt(st, guard, start, what, sel.Sel.Pos(), func(sink *state, mem memory) value {
 					read, _, _ := v.member(sink, mem, at, from, index)
 					return read
 				})
-				if wantPointer {
-					return cur
-				}
-				v.checkNil(st, guard, cur[0], sel.Pos())
-				slice := types.NewSlice(array.Elem())
-				return v.readAt(st, guard, start, what, sel.Pos(), func(sink *state, mem memory) value {
-					elements, _ := v.view(sink, mem, cur, slice)
-					return value{logic.Subseq(elements, logic.IntLit(0), logic.IntLit(array.Len()))}
-				})
+				v.checkNil(st, guard, where[0], sel.Sel.Pos())
+				t = object
 			}
-			object, isPointer := pointee(field)
-			if !isPointer {
-				where = value{where[0], logic.Add(where[1], logic.IntLit(v.fieldOffset(t, index)))}
-				t = field
-				continue
+			if wantPointer && numberArray(t) {
+				run := v.cellsOf(t)[0]
+				n := logic.IntLit(arrayLen(t))
+				return value{where[0], run.start(where[1]), n, n}
 			}
-			if _, _, ok := fieldLeaves(t, index); !ok {
-				v.unsupported(sel.Sel.Pos(), fieldClass(field), fmt.Sprintf("this field has type %s, which is not supported", field))
+			if wantPointer && boxable(t) && !isPointerType(t) {
+				// The embedded field the method is promoted from, which is
+				// addressable since its type has a pointer method (F42).
+				return value{where[0], where[1], logic.False()}
 			}
-			from, at := types.NewPointer(t), where
-			where = v.readAt(st, guard, start, what, sel.Sel.Pos(), func(sink *state, mem memory) value {
-				read, _, _ := v.member(sink, mem, at, from, index)
-				return read
+			if wantPointer {
+				return where
+			}
+			return v.readAt(st, guard, start, what, sel.Pos(), func(sink *state, mem memory) value {
+				return v.pointedIn(sink, mem, t, where)
 			})
-			v.checkNil(st, guard, where[0], sel.Sel.Pos())
-			t = object
 		}
-		if wantPointer && numberArray(t) {
-			run := v.cellsOf(t)[0]
-			n := logic.IntLit(arrayLen(t))
-			return value{where[0], run.start(where[1]), n, n}
-		}
-		if wantPointer && boxable(t) && !isPointerType(t) {
-			// The embedded field the method is promoted from, which is
-			// addressable since its type has a pointer method (F42).
-			return value{where[0], where[1], logic.False()}
-		}
-		if wantPointer {
-			return where
-		}
-		return v.readAt(st, guard, start, what, sel.Pos(), func(sink *state, mem memory) value {
-			return v.pointedIn(sink, mem, t, where)
-		})
 	}
 	var where value
 	cur := v.eval(sel.X, st, guard)

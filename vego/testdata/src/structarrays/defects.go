@@ -137,7 +137,7 @@ var assignedArr [3]Token
 //
 // @Ensures True
 func RefusedAssignedGlobal() (r int) {
-	assignedArr[0].Kind = 1 // want `assignedArr\[0\]\.Kind is part of the package-level variable assignedArr, which a verified function cannot assign yet`
+	assignedArr[0].Kind = 1 // want `assignedArr\[0\]\.Kind is assigned, which RefusedAssignedGlobal may not modify; list it in a // @Modifies clause`
 	return assignedArr[0].Kind
 }
 

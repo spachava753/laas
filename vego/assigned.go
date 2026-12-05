@@ -75,10 +75,6 @@ func (pv *pkgVerifier) assignedWhy(variable *types.Var) string {
 		return fmt.Sprintf("%s %s; it is a struct variable whose address is taken, which is read and written as memory, not as an assigned variable", spelled, pv.addressAt(variable))
 	case isError(t):
 		return fmt.Sprintf("%s %s; package-level error variables that are changed are not supported yet", spelled, pv.ownChanges[variable])
-	case isArray(t):
-		return fmt.Sprintf("%s %s; package-level arrays that are changed are not supported yet", spelled, pv.ownChanges[variable])
-	case holdsArrayValue(t):
-		return fmt.Sprintf("%s %s; package-level variables that hold an array and are changed are not supported yet", spelled, pv.ownChanges[variable])
 	case reachesArrayPointer(t, nil):
 		return fmt.Sprintf("%s %s; package-level variables that hold or reach a pointer to an array and are changed are not supported yet", spelled, pv.ownChanges[variable])
 	}
@@ -143,6 +139,13 @@ func (pv *pkgVerifier) globalCells(variable *types.Var) []cell {
 	leaves := mustLayout(variable.Type())
 	for i := range cells {
 		cells[i].key = varRegion + errorKey(variable) + leaves[i].path
+		cells[i].off = 0
+		cells[i].floored = false
+		cells[i].size = 0
+		cells[i].either = nil
+		if cells[i].isRun() {
+			cells[i].unit = 1
+		}
 	}
 	return cells
 }
@@ -272,7 +275,7 @@ func (v *fnVerifier) variableTargetAny(fn *funcInfo, m *modTarget, variable *typ
 		whole.ref, whole.span = ref, spans.Bytes(logic.IntLit(lo), logic.IntLit(hi))
 	}
 	// And what its value refers to, as for a parameter of its type.
-	if (holdsMemory(t) || isIface(t)) && !isStructType(t) {
+	if (holdsMemory(t) || isIface(t)) && !isStructType(t) && !isArray(t) {
 		contents := located{typ: t, val: root.val}
 		cform, ct, err := v.walkTarget(fn, m, nil, contents, t, symbolic, nil, sink, mem)
 		if err != nil {
@@ -616,6 +619,9 @@ func (v *fnVerifier) reachedTargets(call *ast.CallExpr, fn *funcInfo, sink *stat
 	var targets []target
 	add := func(form shape, t target) {
 		forms = append(forms, append([]shape{form}, form.also...)...)
+		if mem == nil {
+			return
+		}
 		for _, each := range append([]target{t}, t.also...) {
 			each.also, each.mod, each.reached, each.fromVar = nil, -1, true, nil
 			targets = append(targets, splitStates(each, v.rowCells())...)
@@ -654,7 +660,7 @@ func (v *fnVerifier) reachedTargets(call *ast.CallExpr, fn *funcInfo, sink *stat
 		}
 		// A state with no variable that verified code can write changes
 		// nothing a proof reads.
-		if len(t.cells) == 0 && t.mapType == nil && len(t.also) == 0 {
+		if len(t.cells) == 0 && t.mapType == nil && !t.fp && len(t.also) == 0 {
 			continue
 		}
 		add(form, t)

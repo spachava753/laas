@@ -90,7 +90,7 @@ func init() {
 
 // @Ensures True
 func Inited() (r byte) {
-	return inited[0] // want `cannot verify Inited: inited is assigned at tables.go:\d+; package-level arrays that are changed are not supported yet`
+	return inited[0]
 }
 
 // tested is changed by a test of the package.

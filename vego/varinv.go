@@ -134,6 +134,8 @@ func (pv *pkgVerifier) checkVarGroups() {
 			case !pv.dataType(variable.Type(), map[types.Type]bool{}):
 				refuse("%s has type %s, which can hold a function value, an interface value, an error, a channel, or an unsafe.Pointer; "+
 					"invariants on package-level variables of such types are not supported yet", variable.Name(), variable.Type())
+			case pv.isBoxedGlobal(variable) && !isStructType(variable.Type()):
+				refuse("%s has its address taken, and only a struct variable can have a closed address", variable.Name())
 			case pv.isBoxedGlobal(variable) && pv.closedWhy(variable) != "":
 				refuse("%s is a struct variable whose address is taken, and %s; one can be in a group only when its address is handed only to trusted functions "+
 					"that neither keep it nor run code that could be handed it", variable.Name(), pv.closedWhy(variable))

@@ -139,6 +139,7 @@ var mainCorpus = []string{
 	"s0origin", "s0earlylib", "s0earlyclient", "s0inertq", "s0inert", "s0inertok",
 	"h1helper", "h1ok", "h1zeroarr", "h1zeroarrfunc", "h1reflectrecv", "h1reflectelem", "h1reflectembed", "h1reflectimpl", "h1methodexpr", "h1oncecall", "h1privaddr", "h1deferres", "h1typednil", "h1pair", "h1nonhomemade", "h1foreignerr", "h1reliedlib", "h1reliedp",
 	"s2ok", "s2f7", "s2f8", "s2f2lib", "s2f2client", "s2f9", "s2f10lib", "s2f10mid", "s2f10client", "s2varinv", "s2f17a", "s2f17b", "s2f17c",
+	"s3ok", "s3attacks", "s3lib", "s3assign",
 }
 
 func TestAnalyzer(t *testing.T) {
@@ -181,7 +182,7 @@ func TestAnalyzer(t *testing.T) {
 	// it alone: a dependency that changes an error variable is reported in
 	// every package built with both it and a proof that relies on the
 	// variable.
-	for _, root := range []string{"gonelib", "gonemid", "goneroot", "gonereader", "wrapsp", "wrapsmid", "wrapsroot", "linkedlib", "linkedpull", "linkedroot", "linkedasm", "linkedpullnear", "h1reliedmain"} {
+	for _, root := range []string{"gonelib", "gonemid", "goneroot", "gonereader", "wrapsp", "wrapsmid", "wrapsroot", "linkedlib", "linkedpull", "linkedroot", "linkedasm", "linkedpullnear", "h1reliedmain", "s3main", "s3main2"} {
 		t.Run("reports a changed error variable in "+root, func(t *testing.T) {
 			parallel(t)
 			runCorpus(t, newAnalyzer(), root)

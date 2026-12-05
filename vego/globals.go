@@ -67,13 +67,14 @@ func (pv *pkgVerifier) findChanges() {
 		// A proof in another package may rest on the value of a variable
 		// of another package.
 		_, sentinel := pv.foreignSentinel(variable)
-		if fact := pv.publishedFixed(variable); fact != nil && fact.Assigned[variable.Name()] && kindOfChange(what) != changeAssigned {
+		_, fixed := pv.foreignFixed(variable)
+		if fact := pv.publishedFixed(variable); fact != nil && (fact.Assigned[variable.Name()] || fixed) && kindOfChange(what) != changeAssigned {
 			pv.writes = append(pv.writes, sentinelWrite{
 				Key: errorKey(variable) + addressKey, Name: variable.Pkg().Name() + "." + variable.Name(), Package: pv.pass.Pkg.Path(),
 				At: at(pos), pos: pos,
 			})
 		}
-		if _, fixed := pv.foreignFixed(variable); sentinel || fixed {
+		if sentinel || fixed {
 			pv.writes = append(pv.writes, sentinelWrite{
 				Key: errorKey(variable), Name: variable.Pkg().Name() + "." + variable.Name(), Package: pv.pass.Pkg.Path(),
 				At: at(pos), pos: pos,

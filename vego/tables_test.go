@@ -39,7 +39,7 @@ func TestTableChangedByTest(t *testing.T) {
 	if err != nil {
 		t.Fatalf("analyze: %v", err)
 	}
-	const want = "cannot verify Tested: tested is assigned at tables_test.go:6; package-level arrays that are changed are not supported yet"
+	const want = "postcondition may not hold: r = 1"
 	withTests, without := false, false
 	for _, action := range graph.Roots {
 		found := false

@@ -179,12 +179,12 @@ var table [4]int
 
 // @Ensures True
 func WriteTable() {
-	table[0] = 1 // want `cannot verify WriteTable: table\[0\] is part of the package-level variable table, which a verified function cannot assign yet`
+	table[0] = 1 // want `table\[0\] is assigned, which WriteTable may not modify; list it in a // @Modifies clause`
 }
 
 // @Ensures True
 func ReadTable() (r int) {
-	return table[1] // want `cannot verify ReadTable: table is assigned at refused.go:\d+; package-level arrays that are changed are not supported yet`
+	return table[1]
 }
 
 // A slice of *int can be read since F37, so the message offers one.

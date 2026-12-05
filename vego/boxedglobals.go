@@ -68,14 +68,10 @@ func (pv *pkgVerifier) boxedWhy(variable *types.Var) string {
 			"so it cannot be verified", spelled, pv.changeOf[variable])
 	case isError(t):
 		return fmt.Sprintf("%s %s; package-level error variables that are changed are not supported yet", spelled, pv.ownChanges[variable])
-	case isArray(t):
-		return fmt.Sprintf("%s %s; package-level arrays that are changed or sliced are not supported yet", spelled, pv.addressAt(variable))
-	case holdsArrayValue(t):
-		return fmt.Sprintf("%s %s; package-level structs that hold an array and whose address is taken are not supported yet", spelled, pv.addressAt(variable))
 	case reachesArrayPointer(t, nil):
 		return fmt.Sprintf("%s %s; package-level variables that hold or reach a pointer to an array and whose address is taken are not supported yet", spelled, pv.addressAt(variable))
-	case !isStructType(t) && !boxable(t):
-		return fmt.Sprintf("%s %s; only a package-level variable of a struct type, a number, a boolean, or a string may have its address taken, since pointers to anything "+
+	case !isStructType(t) && !boxable(t) && !isArray(t):
+		return fmt.Sprintf("%s %s; only a package-level variable of a struct type, an array, a number, a boolean, or a string may have its address taken, since pointers to anything "+
 			"else are not supported yet", spelled, pv.addressAt(variable))
 	}
 	if _, ok := layoutOf(t); !ok {
@@ -114,6 +110,11 @@ func (v *fnVerifier) noteBoxed(st *state, variable *types.Var) {
 	st.noted[note] = true
 	ref := boxRef(variable)
 	st.assume(logic.And(logic.Lt(logic.IntLit(0), ref), logic.Lt(ref, v.entryBrk)))
+	// Two zero-sized variables (such as [0]byte or struct{}) may share
+	// runtime.zerobase, so never assume them apart (F12 of F45).
+	if zeroSized(variable.Type()) {
+		return
+	}
 	for _, other := range slices.Sorted(func(yield func(string) bool) {
 		for k := range v.boxedMet {
 			if !yield(k) {
@@ -121,7 +122,7 @@ func (v *fnVerifier) noteBoxed(st *state, variable *types.Var) {
 			}
 		}
 	}) {
-		if other != key && st.noted[boxName+other] {
+		if other != key && st.noted[boxName+other] && !zeroSized(v.boxedMet[other].Type()) {
 			st.assume(logic.Not(logic.Eq(ref, boxRef(v.boxedMet[other]))))
 		}
 	}
@@ -185,7 +186,7 @@ func (e *specEnv) locateBoxed(variable *types.Var, steps []logic.Step, when logi
 	var base types.Type
 	stored := storedAs(variable.Type())
 	if e.v.frameNames == nil {
-		base = stored
+		base = structOrNil(variable.Type())
 	}
 	val := e.v.fetchIn(e.sink, mem, ownPlace(e.v.cellsOf(stored)), pointer[0], pointer[1], base)
 	e.v.noteTyped(e.sink, val, variable.Type())
@@ -206,7 +207,7 @@ func (v *fnVerifier) boxedTarget(fn *funcInfo, m *modTarget, variable *types.Var
 	if mem != nil {
 		pointer := v.boxedPointer(sink, variable, token.NoPos)
 		root.ref, root.at = pointer[0], pointer[1]
-		root.val = v.fetchIn(sink, mem, root.cells, pointer[0], pointer[1], t)
+		root.val = v.fetchIn(sink, mem, root.cells, pointer[0], pointer[1], structOrNil(variable.Type()))
 		v.noteTyped(sink, root.val, t)
 	}
 	return v.walkTarget(fn, m, nil, root, t, mem == nil, args, sink, mem)
@@ -462,7 +463,7 @@ func (pv *pkgVerifier) sinkWhy(callee *types.Func, index int, addr types.Type, p
 func (pv *pkgVerifier) noteAddressUse(variable *types.Var, stack []ast.Node, pos token.Pos) {
 	// Only a struct variable of this package, or one its package
 	// published as kind 3, can be relied on as closed.
-	if variable.Pkg() == pv.pass.Pkg && !isStructType(variable.Type()) {
+	if !isStructType(variable.Type()) {
 		return
 	}
 	if fact := pv.publishedFixed(variable); variable.Pkg() != pv.pass.Pkg && (fact == nil || !fact.Boxed[variable.Name()]) {
@@ -521,6 +522,9 @@ func (pv *pkgVerifier) classifyAddressUse(variable *types.Var, stack []ast.Node,
 // closedWhy says why the address of a kind-3 variable of this package is
 // not closed, or "" when it is.
 func (pv *pkgVerifier) closedWhy(variable *types.Var) string {
+	if !isStructType(variable.Type()) {
+		return "only a struct variable can have a closed address"
+	}
 	pv.classifyAddressUses()
 	if why := pv.openAt[variable]; why != "" {
 		return why

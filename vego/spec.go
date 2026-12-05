@@ -2278,6 +2278,8 @@ func (v *fnVerifier) walkTarget(fn *funcInfo, m *modTarget, param *types.Var, ro
 	// while the allocation is still the one the parameter points into.
 	cur := root
 	first, inMemory := true, root.cells != nil
+	inVar := inMemory && len(root.cells) > 0 && isVarRegion(root.cells[0].key)
+	indexedInVar := false
 	// entry is set while the path is at a key of a map, which a path that
 	// ends there names: whether the map has the key, what it holds there,
 	// and how many keys the map has.
@@ -2293,7 +2295,7 @@ func (v *fnVerifier) walkTarget(fn *funcInfo, m *modTarget, param *types.Var, ro
 	// the path reaches from cur.at.
 	var inStruct types.Type
 	var offset int64
-	if inMemory && isStructType(rootType) {
+	if inMemory && !inVar && isStructType(rootType) {
 		inStruct = rootType
 	}
 	for i, h := range hops {
@@ -2304,7 +2306,7 @@ func (v *fnVerifier) walkTarget(fn *funcInfo, m *modTarget, param *types.Var, ro
 		switch {
 		case h.field >= 0 && viaPointer:
 			lo, hi, _ := fieldLeaves(object, h.field)
-			first, inMemory = i == 0, true
+			first, inMemory, inVar = i == 0, true, false
 			if !symbolic {
 				cur.ref, cur.at = cur.val[0], cur.val[1]
 				cur.val, _, _ = v.member(sink, mem, cur.val, h.from, h.field)
@@ -2317,14 +2319,16 @@ func (v *fnVerifier) walkTarget(fn *funcInfo, m *modTarget, param *types.Var, ro
 			if !symbolic {
 				cur.val = cur.val[lo:hi]
 			}
-			offset += v.pass.TypesSizes.Offsetsof(slices.Collect(h.from.Underlying().(*types.Struct).Fields()))[h.field]
+			if !inVar {
+				offset += v.pass.TypesSizes.Offsetsof(slices.Collect(h.from.Underlying().(*types.Struct).Fields()))[h.field]
+			}
 			if inMemory {
 				cur.cells = cur.cells[lo:hi]
 			}
 		case h.deref:
-			inMemory = false
+			inMemory, inVar = false, false
 		case sliceLike(h.from):
-			first, inMemory = false, true
+			first, inMemory, inVar = false, true, false
 			if !symbolic {
 				cur.ref, cur.at = cur.val[0], v.elementAt(cur.val, h.from, h.index)
 				cur.val, _ = v.element(sink, mem, cur.val, h.from, h.index)
@@ -2335,6 +2339,13 @@ func (v *fnVerifier) walkTarget(fn *funcInfo, m *modTarget, param *types.Var, ro
 		case isArray(h.from) && unrolledArray(h.from):
 			elem := h.from.Underlying().(*types.Array).Elem()
 			first = false
+			if inVar {
+				if !symbolic {
+					cur.val = v.unrolledAtFormula(cur.val, h.from, h.index)
+				}
+				inMemory, inVar, indexedInVar = false, false, true
+				continue
+			}
 			if !symbolic {
 				if inMemory {
 					cur.at = logic.Add(cur.at, logic.Add(logic.IntLit(offset), logic.Mul(h.index, logic.IntLit(v.pass.TypesSizes.Sizeof(elem)))))
@@ -2453,17 +2464,23 @@ func (v *fnVerifier) walkTarget(fn *funcInfo, m *modTarget, param *types.Var, ro
 		}
 	case afterEntry && !inMemory:
 		return shape{}, target{}, fmt.Errorf("%s is part of a value that a map holds, which a Modifies clause names only as a whole entry of the map", m.text)
+	case !inMemory && indexedInVar:
+		whole := m.text
+		if at := strings.LastIndex(whole, "["); at > 0 {
+			whole = whole[:at]
+		}
+		return shape{}, target{}, fmt.Errorf("%s is an element of an array; Modifies names the array, %s", m.text, whole)
 	case !inMemory:
 		return shape{}, target{}, fmt.Errorf("%s is passed by value, so the caller cannot see a change to it", m.text)
 	default:
 		form.cells, form.direct = cur.cells, first
 		form.lo, form.hi = bounds(cur.cells)
-		if isStructType(final) || isArray(final) {
+		if !inVar && (isStructType(final) || isArray(final)) {
 			if size := v.pass.TypesSizes.Sizeof(final); size > 0 {
 				form.lo, form.hi = offset, offset+size
 			}
 		}
-		if v.ownsMemory(final) && isStructType(final) {
+		if !inVar && v.ownsMemory(final) && isStructType(final) {
 			form.owner, form.typ = true, types.NewPointer(final)
 		}
 		if !symbolic {
@@ -2473,12 +2490,12 @@ func (v *fnVerifier) walkTarget(fn *funcInfo, m *modTarget, param *types.Var, ro
 			} else {
 				t.span = spans.Bytes(logic.Add(cur.at, logic.IntLit(form.lo)), logic.Add(cur.at, logic.IntLit(form.hi)))
 			}
-			if inStruct != nil && isStructType(inStruct) {
+			if !inVar && inStruct != nil && isStructType(inStruct) {
 				t.base = ptrTo(v.structAt(inStruct, cur.ref, cur.at))
 			}
 			// A path that ends at an owner held by value, a field or an
 			// element, names what it owns too (F6 of the review of step 1).
-			if v.ownsMemory(final) && isStructType(final) {
+			if !inVar && v.ownsMemory(final) && isStructType(final) {
 				owner := value{cur.ref, logic.Add(cur.at, logic.IntLit(offset))}
 				t.owned = v.ownedParts(sink, mem, owner, types.NewPointer(final), map[types.Type]bool{})
 				if len(t.owned) > 0 {

@@ -126,11 +126,11 @@ func (v *fnVerifier) place(e ast.Expr) lvalue {
 		t := v.info.TypeOf(e.X)
 		if isArray(t) {
 			lv = v.place(e.X)
-			if lv.element != nil || !(lv.kind == placeLocal || lv.kind == placeMem) || lv.global != nil || lv.boxGlobal != nil {
+			if lv.element != nil || !(lv.kind == placeLocal || lv.kind == placeMem) {
 				v.unsupported(e.Pos(), rAssignTarget, fmt.Sprintf("only elements of arrays that local variables hold or that lie in a struct can be assigned, not those of %s", types.ExprString(e.X)))
 			}
 			elem := t.Underlying().(*types.Array).Elem()
-			if unrolledArray(t) && lv.kind == placeMem {
+			if unrolledArray(t) && lv.kind == placeMem && lv.global == nil {
 				lv = lvalue{kind: placeMem, pos: e.Pos(), text: types.ExprString(e), box: lv.box, slice: e.X, index: e.Index, typ: elem, cells: v.cellsOf(elem)}
 				break
 			}
@@ -209,10 +209,10 @@ func (v *fnVerifier) fieldPlace(e *ast.SelectorExpr) lvalue {
 		if ownedFieldAt(lv.typ, index) {
 			lv.owned = &ownedStore{holder: lv.typ, index: index, off: lv.offset}
 		}
-		if lv.kind == placeMem {
+		if lv.kind == placeMem && lv.element == nil {
 			lv.cells, lv.offset = lv.cells[lo:hi], lv.offset+v.fieldOffset(lv.typ, index)
 		}
-		if lv.kind == placeLocal && lv.element != nil {
+		if lv.element != nil {
 			lv.elemLo += lo
 		} else {
 			lv.lo += lo
@@ -398,9 +398,17 @@ func (v *fnVerifier) loadIn(lv lvalue, sink *state, mem memory) value {
 		return v.mapValue(sink, mem, lv.mapType, lv.ref, lv.at)
 	}
 	if lv.element != nil {
-		header := value{lv.ref, lv.cells[0].start(lv.at), logic.IntLit(lv.cells[0].run), logic.IntLit(lv.cells[0].run)}
-		val, _ := v.element(sink, mem, header, types.NewSlice(lv.typ), lv.elementIndex)
-		return val
+		if unrolledArray(lv.arrayType) {
+			arrVal := v.fetch(sink, mem, lv.cells, lv.ref, lv.at)
+			v.noteTyped(sink, arrVal, lv.arrayType)
+			return v.unrolledAtSlice(sink, arrVal, lv.arrayType, lv.elementIndex, lv.elemLo, len(lv.leaves))
+		}
+		c := lv.cells[0]
+		at := logic.Add(c.start(lv.at), lv.elementIndex)
+		region := v.tableAt(sink, mem, c.key, logic.SeqOf(logic.SeqOf(c.sort)), lv.ref, at)
+		element := logic.Select(logic.Select(region, lv.ref), at)
+		sink.assume(v.typeFact(element, lv.typ))
+		return value{element}
 	}
 	val := v.fetch(sink, mem, lv.cells, lv.ref, lv.at)
 	v.noteTyped(sink, val, lv.typ)
@@ -416,8 +424,37 @@ func (v *fnVerifier) store(lv lvalue, val value, st *state) {
 		v.unsupported(lv.pos, rAssignInPlace, fmt.Sprintf("a value of this type cannot be assigned to %s", lv.text))
 	}
 	if lv.kind == placeMem && lv.element != nil {
+		if unrolledArray(lv.arrayType) {
+			// An element (or a field of one) of a kind-2 assigned unrolled
+			// array, whose elements live in private var regions (F11 of F45).
+			n := int(arrayLen(lv.arrayType))
+			stride := len(mustLayout(lv.arrayType)) / n
+			if lv.elementIndex.Op == logic.OpIntLit && lv.elementIndex.Big == nil && 0 <= lv.elementIndex.Val && lv.elementIndex.Val < int64(n) {
+				lo := int(lv.elementIndex.Val)*stride + lv.elemLo
+				targetCells := lv.cells[lo : lo+len(val)]
+				w := written{ref: lv.ref, parts: stretchesOf(targetCells, lv.at)}
+				v.checkWriteOr(st, nil, w, lv.pos, lv.text+" is assigned", "", v.notListable(lv.expr, lv.pos))
+				v.put(st, targetCells, lv.ref, lv.at, val)
+				return
+			}
+			touched := make([]cell, 0, n*len(val))
+			for k := range n {
+				lo := k*stride + lv.elemLo
+				touched = append(touched, lv.cells[lo:lo+len(val)]...)
+			}
+			w := written{ref: lv.ref, parts: stretchesOf(touched, lv.at)}
+			v.checkWriteOr(st, nil, w, lv.pos, lv.text+" is assigned", "", v.notListable(lv.expr, lv.pos))
+			cur := v.fetch(st, st.mem, lv.cells, lv.ref, lv.at)
+			updated := v.unrolledSetSlice(st, cur, lv.arrayType, lv.elementIndex, lv.elemLo, val)
+			for k := range n {
+				lo := k*stride + lv.elemLo
+				v.put(st, lv.cells[lo:lo+len(val)], lv.ref, lv.at, updated[lo:lo+len(val)])
+			}
+			return
+		}
 		// An element of an array in memory: in a variable whose address
-		// is taken, which the function made, or in a struct.
+		// is taken, which the function made, in a struct, or in an assigned
+		// package-level variable.
 		c := lv.cells[0]
 		at := logic.Add(c.start(lv.at), lv.elementIndex)
 		w := written{ref: lv.ref, parts: []stretch{{key: c.key, lo: at, hi: logic.Add(at, logic.IntLit(1)), one: true}}}

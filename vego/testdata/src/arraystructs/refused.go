@@ -109,7 +109,7 @@ var shared buffer
 
 // @Ensures True
 func Shared() (r byte) {
-	return shared.out[0] // want `cannot verify Shared: shared has its address taken at refused.go:\d+; package-level structs that hold an array and whose address is taken are not supported yet`
+	return shared.out[0]
 }
 
 func takeShared() *buffer { return &shared }
