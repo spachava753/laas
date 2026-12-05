@@ -225,35 +225,85 @@ func (g *callGraph) outOf(n *callNode) *runsSet {
 }
 
 // summaryOf returns the summary of a node of the package: the join of out
-// over every node it reaches.
+// over every node it reaches. The summaries of all nodes are computed once,
+// over the strongly connected components of the graph in the order Tarjan's
+// algorithm completes them, which puts every component after those it
+// reaches: a component's summary is the join of its nodes' outs and of the
+// summaries of the components its edges lead to.
 func (pv *pkgVerifier) summaryOf(start *callNode) *runsSet {
 	g := pv.callGraph()
 	if g.summaries == nil {
-		g.summaries = map[*callNode]*runsSet{}
+		pv.computeSummaries()
 	}
-	if s := g.summaries[start]; s != nil {
-		return s
-	}
+	return g.summaries[start]
+}
+
+// computeSummaries gives every node of the graph its summary.
+func (pv *pkgVerifier) computeSummaries() {
+	g := pv.callGraph()
 	pv.noteReadsHeld()
-	s := newRunsSet()
-	seen := map[*callNode]bool{start: true}
-	queue := []*callNode{start}
-	for len(queue) > 0 {
-		n := queue[0]
-		queue = queue[1:]
-		s.join(g.outs[n])
-		if pv.readsHeld[n] {
-			s.ambient = true
-		}
+	g.summaries = map[*callNode]*runsSet{}
+	index, low := map[*callNode]int{}, map[*callNode]int{}
+	onStack := map[*callNode]bool{}
+	var stack []*callNode
+	next := 0
+	var visit func(n *callNode)
+	visit = func(n *callNode) {
+		index[n], low[n] = next, next
+		next++
+		stack = append(stack, n)
+		onStack[n] = true
 		for _, e := range n.edges {
-			if !seen[e.to] {
-				seen[e.to] = true
-				queue = append(queue, e.to)
+			if _, seen := index[e.to]; !seen {
+				visit(e.to)
+				low[n] = min(low[n], low[e.to])
+			} else if onStack[e.to] {
+				low[n] = min(low[n], index[e.to])
+			}
+		}
+		if low[n] != index[n] {
+			return
+		}
+		var members []*callNode
+		for {
+			m := stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
+			onStack[m] = false
+			members = append(members, m)
+			if m == n {
+				break
+			}
+		}
+		s := newRunsSet()
+		for _, m := range members {
+			g.summaries[m] = s
+		}
+		for _, m := range members {
+			s.join(g.outs[m])
+			if pv.readsHeld[m] {
+				s.ambient = true
+			}
+			for _, e := range m.edges {
+				if other := g.summaries[e.to]; other != s {
+					s.join(other)
+				}
 			}
 		}
 	}
-	g.summaries[start] = s
-	return s
+	var nodes []*callNode
+	for _, fn := range pv.order {
+		if node := g.byObj[fn.obj]; node != nil {
+			nodes = append(nodes, node)
+		}
+	}
+	for _, node := range g.lits {
+		nodes = append(nodes, node)
+	}
+	for _, n := range nodes {
+		if _, seen := index[n]; !seen {
+			visit(n)
+		}
+	}
 }
 
 // noteReadsHeld decides, once, which nodes read a package-level variable
@@ -332,11 +382,20 @@ func (pv *pkgVerifier) importedRuns(fn *types.Func) *runsSet {
 	if fn == nil || fn.Pkg() == nil || fn.Pkg() == pv.pass.Pkg {
 		return nil
 	}
-	fact := &runsFact{}
-	if !pv.pass.ImportObjectFact(fn.Origin(), fact) {
-		return nil
+	origin := fn.Origin()
+	if s, done := pv.runsCache[origin]; done {
+		return s
 	}
-	return fact.Runs.set()
+	if pv.runsCache == nil {
+		pv.runsCache = map[*types.Func]*runsSet{}
+	}
+	fact := &runsFact{}
+	var s *runsSet
+	if pv.pass.ImportObjectFact(origin, fact) {
+		s = fact.Runs.set()
+	}
+	pv.runsCache[origin] = s
+	return s
 }
 
 // visibleIndex returns the index of the implementations of every package
@@ -402,16 +461,14 @@ func (pv *pkgVerifier) ambientAt(call *ast.CallExpr, text string, unresolved fun
 }
 
 // keyMeets reports whether a key written as prefix and signature meets one of
-// the keys of a set: the same, or either signature "*".
+// the keys of a set, structurally matching "?" wildcards and "*".
 func keyMeets(keys map[string]bool, prefix, sig string) bool {
 	if keys[prefix+sig] || keys[prefix+"*"] {
 		return true
 	}
-	if sig == "*" {
-		for k := range keys {
-			if strings.HasPrefix(k, prefix) {
-				return true
-			}
+	for k := range keys {
+		if strings.HasPrefix(k, prefix) && sigMeets(k[len(prefix):], sig) {
+			return true
 		}
 	}
 	return false
@@ -421,6 +478,20 @@ func keyMeets(keys map[string]bool, prefix, sig string) bool {
 // method key or a function key that this package can see in the packages it
 // imports, or nil when it sees none that runs anything.
 func (pv *pkgVerifier) implsOf(methodKey, funcKey string) *runsSet {
+	cacheKey := methodKey + "\x00" + funcKey
+	if s, done := pv.implsCache[cacheKey]; done {
+		return s
+	}
+	if pv.implsCache == nil {
+		pv.implsCache = map[string]*runsSet{}
+	}
+	s := pv.implsOfUncached(methodKey, funcKey)
+	pv.implsCache[cacheKey] = s
+	return s
+}
+
+// implsOfUncached is implsOf without its cache.
+func (pv *pkgVerifier) implsOfUncached(methodKey, funcKey string) *runsSet {
 	methods, funcs := pv.visibleIndex()
 	var found *runsSet
 	add := func(m map[string]*runsSet, key string) {
@@ -433,7 +504,7 @@ func (pv *pkgVerifier) implsOf(methodKey, funcKey string) *runsSet {
 			if i := strings.Index(k, "|"); i >= 0 {
 				kp, ks = k[:i+1], k[i+1:]
 			}
-			if kp == prefix && (ks == sig || ks == "*" || sig == "*") {
+			if kp == prefix && sigMeets(ks, sig) {
 				if found == nil {
 					found = newRunsSet()
 				}
@@ -455,6 +526,19 @@ func (pv *pkgVerifier) implsOf(methodKey, funcKey string) *runsSet {
 // changes: an implementation that another package cannot see may be what a
 // call of a key there runs.
 func (pv *pkgVerifier) closed(s *runsSet) *runsSet {
+	if c := pv.closedCache[s]; c != nil {
+		return c
+	}
+	if pv.closedCache == nil {
+		pv.closedCache = map[*runsSet]*runsSet{}
+	}
+	c := pv.closedUncached(s)
+	pv.closedCache[s] = c
+	return c
+}
+
+// closedUncached is closed without its cache.
+func (pv *pkgVerifier) closedUncached(s *runsSet) *runsSet {
 	c := newRunsSet()
 	c.join(s)
 	done := map[string]bool{}
@@ -480,6 +564,19 @@ func (pv *pkgVerifier) closed(s *runsSet) *runsSet {
 // reach: its methods of a key's name and signature, its values of a key's
 // signature, and the methods formatting runs.
 func (pv *pkgVerifier) targetsOf(s *runsSet) []*callNode {
+	if found, done := pv.targetsCache[s]; done {
+		return found
+	}
+	if pv.targetsCache == nil {
+		pv.targetsCache = map[*runsSet][]*callNode{}
+	}
+	found := pv.targetsOfUncached(s)
+	pv.targetsCache[s] = found
+	return found
+}
+
+// targetsOfUncached is targetsOf without its cache.
+func (pv *pkgVerifier) targetsOfUncached(s *runsSet) []*callNode {
 	var found []*callNode
 	seen := map[*callNode]bool{}
 	add := func(n *callNode) {
@@ -495,9 +592,6 @@ func (pv *pkgVerifier) targetsOf(s *runsSet) []*callNode {
 			continue
 		}
 		key := canonSig(withoutRecv(sig))
-		if sig.RecvTypeParams().Len() > 0 {
-			key = "*"
-		}
 		if keyMeets(s.methods, fn.obj.Name()+"|", key) ||
 			s.format && slices.Contains([]string{"String", "Error", "Format", "GoString"}, fn.obj.Name()) {
 			add(node)
@@ -669,6 +763,11 @@ func (pv *pkgVerifier) imports(path string) bool {
 // value that can be called, and its entry does not say that it keeps a
 // parameter there, which a caller would have handed it.
 func (pv *pkgVerifier) resultHeld(callee *types.Func) bool {
+	// errors.New and fmt.Errorf make the error they return from what they
+	// are handed: it holds no code they kept from an earlier call.
+	if errorConstructor(callee) {
+		return false
+	}
 	origin := pv.originOf(callee)
 	if pv.importedRuns(origin) != nil {
 		return false

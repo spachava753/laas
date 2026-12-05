@@ -711,7 +711,7 @@ func (v *fnVerifier) apply(call *ast.CallExpr, fn *funcInfo, args map[*types.Var
 	// asks.
 	self := v.callGraph().byObj[v.fn.obj]
 	recursive := len(fn.requires) > 0 && self != nil && v.fn.decl != nil && v.fn.spelled == nil && v.fn.measure != nil &&
-		v.cycleThrough(self, v.callEdges(call, fn), true) != nil
+		v.cycleFor(self, call, fn, true) != nil
 	// Under a declared memory the clauses an entry declares for it come
 	// first; when one is not proved, it is reported alone (F22 of the
 	// review of step 2c).
@@ -1826,8 +1826,7 @@ func (v *fnVerifier) checkRecursion(callee *funcInfo, pre *specEnv, st *state, g
 	if self == nil || v.fn.decl == nil || v.fn.spelled != nil {
 		return
 	}
-	first := v.callEdges(call, callee)
-	through, direct := v.cycleThrough(self, first, false), v.cycleThrough(self, first, true)
+	through, direct := v.cycleFor(self, call, callee, false), v.cycleFor(self, call, callee, true)
 	// A trusted function of this package has a body to verify instead.
 	if callee.trust != nil && byFunc(v.callGraph().byObj, v.pkgVerifier.originOf(callee.obj)) != nil && (through != nil || direct != nil) {
 		shown := direct

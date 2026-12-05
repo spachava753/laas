@@ -109,6 +109,9 @@ type fnVerifier struct {
 	// writeBase is the struct type the write that checkWriteOr checks is
 	// made through, or nil; see cannotCover.
 	writeBase types.Type
+	// cycleCache caches cycleThrough per (self, call, callee, wantResolved)
+	// across unmerged paths of this function.
+	cycleCache map[cycleCacheKey]*cycle
 	// convertedAt holds, by the constant of an interface value, where a
 	// value with a structural footprint was converted to it; see
 	// conversion.

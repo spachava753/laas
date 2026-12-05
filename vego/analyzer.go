@@ -927,6 +927,12 @@ type pkgVerifier struct {
 	indexMethods, indexFuncs map[string]*runsSet
 	linkTargets              map[string]string
 	ambientKeys              *runsSet
+	// runsCache, implsCache, closedCache, and targetsCache keep what runs.go
+	// computes once for a package; a summary is never changed once made.
+	runsCache    map[*types.Func]*runsSet
+	implsCache   map[string]*runsSet
+	closedCache  map[*runsSet]*runsSet
+	targetsCache map[*runsSet][]*callNode
 	// views holds what a use of each contract may rely on; see viewOf.
 	views map[*funcInfo]*contractView
 	// caseTails holds the annotations that follow the last statement of a

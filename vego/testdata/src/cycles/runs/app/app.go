@@ -23,6 +23,7 @@ func (T) Read(p []byte) (int, error) {
 	UseVia(box.R)
 	UseLater(box)
 	UseNext(src)
+	_ = UseErrNoCode(0)
 	return 0, io.EOF
 }
 
@@ -165,3 +166,10 @@ func pred(r rune) bool { return UseIndex(pred) > 0 }
 // @Requires p != nil
 // @Ensures True
 func UseIndex(p lib.Pred) (i int) { return lib.Index("ab", p) } // want `this call may not end: UseIndex hands p to lib.Index\("ab", p\) at app.go:\d+:\d+, which may run pred, pred calls UseIndex`
+
+// UseErrNoCode hands nil to lib.ErrNoCode: errors.New and fmt.Errorf do
+// not make ErrNoCode ambient, so its Read key is intersected with the
+// operands and there is no cycle.
+//
+// @Ensures n > 0 -> err = nil
+func UseErrNoCode(n int) (err error) { return lib.ErrNoCode(n, nil) }

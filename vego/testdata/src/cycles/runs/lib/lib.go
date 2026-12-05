@@ -6,6 +6,7 @@ package lib
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -189,3 +190,22 @@ type Pred func(r rune) (b bool)
 // @Requires p != nil
 // @Ensures True
 func Index(s string, p Pred) (i int) { return strings.IndexFunc(s, p) }
+
+// ErrNoCode calls errors.New and fmt.Errorf with no code-holding operand,
+// and reads r when non-nil: its summary has Read, not ambient.
+//
+// @Requires r = nil
+// @Ensures n > 0 -> err = nil
+func ErrNoCode(n int, r io.Reader) (err error) {
+	if r != nil {
+		buf := make([]byte, 1)
+		_, _ = r.Read(buf)
+	}
+	if n > 0 {
+		return nil
+	}
+	if n == 0 {
+		return errors.New("zero")
+	}
+	return fmt.Errorf("n=%d", n)
+}
