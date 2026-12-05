@@ -1618,7 +1618,7 @@ func (v *fnVerifier) madeFrom(e ast.Expr, T *funcInfo, callee *types.Func, recei
 			immutSnap = v.snapshotImmutableFields(st, receiver, from)
 		}
 	}
-	v.madeAs(e, e, T, callee, from, "a value", "a function value", site, func(sv *fnVerifier, entry *state, carry *transport) value {
+	v.madeAs(e, e, T, callee, from, false, "a value", "a function value", site, func(sv *fnVerifier, entry *state, carry *transport) value {
 		kept := carry.value(receiver)
 		if len(immutSnap) > 0 {
 			sv.assumeImmutableFields(entry, kept, from, immutSnap, carry)
@@ -1637,7 +1637,7 @@ func (v *fnVerifier) madeFrom(e ast.Expr, T *funcInfo, callee *types.Func, recei
 // being converted (or receiver type for a method value, nil for a plain func);
 // as says what it is used as, and holder what holds it, in messages; receive
 // gives the receiver of a method in the state of the check.
-func (v *fnVerifier) madeAs(e, fun ast.Expr, T *funcInfo, callee *types.Func, from types.Type, as, holder string, site inlineSite,
+func (v *fnVerifier) madeAs(e, fun ast.Expr, T *funcInfo, callee *types.Func, from types.Type, scopedBufio bool, as, holder string, site inlineSite,
 	receive func(sv *fnVerifier, entry *state, carry *transport) value, st *state, guard []*logic.Term) {
 	sig := callee.Type().(*types.Signature)
 	if sig.TypeParams() != nil || sig.RecvTypeParams() != nil {
@@ -1685,9 +1685,14 @@ func (v *fnVerifier) madeAs(e, fun ast.Expr, T *funcInfo, callee *types.Func, fr
 	}
 	// What a value made by verified code runs must be rank-bounded across
 	// values (rank.go) so every chain of calls through values terminates.
-	if why := v.pkgVerifier.rankRefusalForFuncOrMethod(callee, from); why != "" {
-		v.unsupported(e.Pos(), rFuncCallsValues, fmt.Sprintf("%s may call through a function value or an interface value, and code that %s runs cannot be proved to terminate: %s",
-			callee.Name(), holder, why))
+	// A strictly scoped *bufio.Writer conversion (D8) fixes its kept writer
+	// at bufio.NewWriter and cannot escape to Reset or copy, so its shipped
+	// methods are strictly rank-decreasing.
+	if !(scopedBufio && isBufioWriterMethod(callee)) {
+		if why := v.pkgVerifier.rankRefusalForFuncOrMethod(callee, from); why != "" {
+			v.unsupported(e.Pos(), rFuncCallsValues, fmt.Sprintf("%s may call through a function value or an interface value, and code that %s runs cannot be proved to terminate: %s",
+				callee.Name(), holder, why))
+		}
 	}
 	// A contract of a type that vouches for the errors of a result is
 	// believed of every value of the type, so a value that verified code

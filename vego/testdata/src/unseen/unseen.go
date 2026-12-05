@@ -221,7 +221,7 @@ type flusher interface {
 // @Requires w != nil
 // @Ensures True
 func Buffered(w io.Writer) (f flusher) {
-	return bufio.NewWriter(w) // want `converting a value of type \*bufio.Writer to flusher is not supported yet: its Write calls through the writer it keeps`
+	return bufio.NewWriter(w) // want `bufio.NewWriter\(w\) is or holds a \*bufio.Writer converted to an interface` `converting a value of type \*bufio.Writer to flusher is not supported: flusher has a method with no contract`
 }
 
 // Shut converts to an interface with a state.

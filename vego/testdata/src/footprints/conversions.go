@@ -204,16 +204,30 @@ func BuildsName() {
 	b.WriteByte('x')
 }
 
-// WrapsWriter converts a Writer it made over w to an io.Writer, whose
-// Write calls through the writer it keeps.
+// WrapsWriter converts a strictly scoped Writer it made over w to an
+// io.Writer (D8 of F44).
 //
 // @Requires w != nil
 // @Modifies w
 // @Ensures True
 func WrapsWriter(w io.Writer) (err error) {
 	bw := bufio.NewWriter(w)
-	var x io.Writer = bw // want `vego: cannot verify WrapsWriter: converting a value of type \*bufio.Writer to io.Writer is not supported yet: its Write calls through the writer it keeps, and nothing proves yet that calls through values that wrap values end; pass the Writer itself to fmt.Fprintf, Fprint, or Fprintln, which then calls its own Write, or format into a string, as with fmt.Sprintf, and pass it to the Writer's own Write as \[\]byte\(s\)`
+	var x io.Writer = bw
 	_, err = x.Write([]byte("x"))
+	return err
+}
+
+// WrapsReader converts a Reader it made over r to an io.Reader, which stays
+// refused (bufio.Reader has no shipped Read entry).
+//
+// @Requires r != nil
+// @Modifies r
+// @Ensures True
+func WrapsReader(r io.Reader) (err error) {
+	br := bufio.NewReader(r)
+	var x io.Reader = br // want `vego: cannot verify WrapsReader: converting a value of type \*bufio.Reader to io.Reader is not supported yet: its Read calls through the reader it keeps`
+	buf := make([]byte, 1)
+	_, err = x.Read(buf)
 	return err
 }
 

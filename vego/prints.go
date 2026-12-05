@@ -161,7 +161,7 @@ func (v *fnVerifier) printedInto(call *ast.CallExpr, fn *funcInfo) (ast.Expr, *f
 			continue
 		}
 		t := v.info.TypeOf(b.expr)
-		if t == nil || isIface(t) || (growsUnbounded(t) == "" && wrapsKept(t) == "") {
+		if t == nil || isIface(t) || (growsUnbounded(t) == "" && wrapsKept(t) == "" && !isBufioWriter(t)) {
 			return nil, nil
 		}
 		obj, _, _ := types.LookupFieldOrMethod(t, true, v.pass.Pkg, "Write")

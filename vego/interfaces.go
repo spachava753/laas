@@ -108,6 +108,26 @@ func (v *fnVerifier) interfaceValue(e ast.Expr, want types.Type, st *state, guar
 	// A value with a method nobody verified (A1 of F39) may write anything
 	// behind its receiver: it has a footprint, and its row is unknown.
 	unseen := v.hasUnseen(from, want)
+	scopedBufio := false
+	if isBufioWriter(from) && want.Underlying().(*types.Interface).NumMethods() > 0 {
+		shown := func(t types.Type) string { return types.TypeString(t, types.RelativeTo(v.pass.Pkg)) }
+		switch {
+		case unseen:
+			v.unsupported(e.Pos(), rConvWrapsWriter, fmt.Sprintf("converting a value of type %s to %s is not supported: %s has a method with no contract", shown(from), shown(want), shown(want)))
+		case v.hasStates(want):
+			v.unsupported(e.Pos(), rConvWrapsWriter, fmt.Sprintf("converting a value of type %s to %s is not supported: %s has states", shown(from), shown(want), shown(want)))
+		default:
+			fl := v.ownOrigins()
+			if fl != nil && fl.bufioConvOK[ast.Unparen(e)] {
+				scopedBufio = true
+			} else if fl != nil && len(fl.refusals) > 0 {
+				panic(abort{})
+			} else {
+				v.unsupported(e.Pos(), rConvWrapsWriter, fmt.Sprintf("converting a value of type %s to %s is not supported: only a *bufio.Writer made here by bufio.NewWriter that does not escape can be converted to an interface; "+
+					"pass the Writer itself to fmt.Fprintf, Fprint, or Fprintln, or call the Writer's own methods", shown(from), shown(want)))
+			}
+		}
+	}
 	if method := v.stateSpeaker(want); optionalWrites || unseen || method != nil && (!v.hasStates(want) || v.hasFootprint(want)) {
 		behind = v.writingImplementation(from, want)
 		for _, c := range checks {
@@ -145,7 +165,7 @@ func (v *fnVerifier) interfaceValue(e ast.Expr, want types.Type, st *state, guar
 			// F38): its writes cannot fail to grow, and every exported
 			// method of the two types keeps what it owns growing only into
 			// new memory (TestBufferMethodsGrowth).
-			if shipped, _ := ownsDeclOf(object); v.ownsMemory(from) && shipped != nil && !(v.sizesOf() != nil && growsUnbounded(from) != "") {
+			if shipped, _ := ownsDeclOf(object); v.ownsMemory(from) && shipped != nil && !(v.sizesOf() != nil && growsUnbounded(from) != "") && !scopedBufio {
 				// A shipped owner itself is not converted: the bufio types
 				// call through what they keep and the buffers grow without
 				// a bound, which the refusals above say; any other shipped
@@ -176,6 +196,14 @@ func (v *fnVerifier) interfaceValue(e ast.Expr, want types.Type, st *state, guar
 	}
 	converted := v.evalConverted(e, want, st, guard)
 	v.held[ast.Unparen(e)] = converted
+	if scopedBufio {
+		if readyTerm := v.bufioReadyTerm(st, st.mem, converted, from); readyTerm != nil {
+			v.check(st, guard, logic.Implies(logic.Ne(converted[0], logic.RefLit(0)), readyTerm), e.Pos(),
+				"converting %s to %s requires ready(%s)", types.ExprString(ast.Unparen(e)), v.shown(want), types.ExprString(ast.Unparen(e)))
+		}
+		v.convertedBufios = append(v.convertedBufios, converted)
+		v.convertedBufioTypes = append(v.convertedBufioTypes, from)
+	}
 	if want.Underlying().(*types.Interface).NumMethods() > 0 {
 		v.madeInterface(e, converted, from, want, st, guard)
 		v.checkOptional(e, converted, from, want, checks, st, guard)
@@ -532,7 +560,9 @@ func (v *fnVerifier) madeMethod(e ast.Expr, held value, from, want types.Type, m
 	if fromPointer {
 		immutSnap = v.snapshotImmutableFields(st, held, from)
 	}
-	v.madeAs(e, fun, v.methodContract(method), concrete, from, "a method of "+types.TypeString(want, types.RelativeTo(v.pass.Pkg)), "an interface value", site,
+	fl := v.ownOrigins()
+	scopedBufio := isBufioWriter(from) && !v.hasStates(want) && !v.hasUnseen(from, want) && fl != nil && fl.bufioConvOK[ast.Unparen(e)]
+	v.madeAs(e, fun, v.methodContract(method), concrete, from, scopedBufio, "a method of "+types.TypeString(want, types.RelativeTo(v.pass.Pkg)), "an interface value", site,
 		func(sv *fnVerifier, entry *state, carry *transport) value {
 			kept := carry.value(held)
 			sv.placeFootprint(entry, v.methodContract(method), kept, from)
@@ -541,6 +571,14 @@ func (v *fnVerifier) madeMethod(e ast.Expr, held value, from, want types.Type, m
 			if T := v.methodContract(method); T != nil && T.receiver != nil && sv.entry[T.receiver] != nil && v.hasStates(want) && v.pointerKeyed(from) {
 				sv.notePointerKey(entry, kept)
 				entry.assume(logic.Eq(skey(sv.entry[T.receiver][0]), pkey(kept)))
+			}
+			if scopedBufio {
+				// D8: ready(bw) held at conversion and neither bw nor the
+				// converted interface can escape to Reset or copy *bw, so
+				// ready(kept) is monotone-true across every method call.
+				if readyTerm := sv.bufioReadyTerm(entry, entry.mem, kept, from); readyTerm != nil {
+					entry.assume(logic.Implies(logic.Ne(kept[0], logic.RefLit(0)), readyTerm))
+				}
 			}
 			if len(immutSnap) > 0 {
 				sv.assumeImmutableFields(entry, kept, from, immutSnap, carry)
@@ -994,22 +1032,73 @@ func (v *fnVerifier) placeFootprint(entry *state, T *funcInfo, kept value, from 
 	entry.assume(logic.Forall(a, logic.Forall(k, logic.Implies(inside, logic.And(append(append(facts, more...), cell)...)))))
 }
 
+// isBufioWriter reports whether t is *bufio.Writer (through aliases).
+func isBufioWriter(t types.Type) bool {
+	if t == nil {
+		return false
+	}
+	object, isPointer := pointee(t)
+	if !isPointer {
+		return false
+	}
+	named, ok := types.Unalias(object).(*types.Named)
+	return ok && named.Obj().Pkg() != nil && named.Obj().Pkg().Path() == "bufio" && named.Obj().Name() == "Writer"
+}
+
+// isBufioWriterMethod reports whether fn is one of the shipped methods of
+// *bufio.Writer whose contracts preserve ready(b) and never mutate wr.
+func isBufioWriterMethod(fn *types.Func) bool {
+	if fn == nil {
+		return false
+	}
+	switch fn.FullName() {
+	case "(*bufio.Writer).Write", "(*bufio.Writer).WriteString", "(*bufio.Writer).WriteByte", "(*bufio.Writer).Flush":
+		return true
+	}
+	return false
+}
+
+// bufioReadyTerm reads the ready state of a *bufio.Writer pointer in mem.
+func (v *fnVerifier) bufioReadyTerm(st *state, mem memory, ptr value, from types.Type) *logic.Term {
+	object, isPointer := pointee(from)
+	if !isPointer {
+		return nil
+	}
+	u, isStruct := object.Underlying().(*types.Struct)
+	if !isStruct {
+		return nil
+	}
+	decls := statesOf(u)
+	index := slices.IndexFunc(decls, func(d stateDecl) bool { return d.name == "ready" })
+	if index < 0 {
+		return nil
+	}
+	leaves, _ := layoutOf(object)
+	position := len(leaves) - len(decls) + index
+	var term *logic.Term
+	v.quietly(func() {
+		term = v.fetch(st, mem, v.cellsOf(object)[position:position+1], ptr[0], ptr[1])[0]
+	})
+	return term
+}
+
 // wrapsKept says why a value of a shipped type that calls through what it
 // keeps cannot be converted to an interface yet, with what to write
-// instead, or returns "". Its Write or Read calls through the writer or
-// the reader it keeps, and nothing proves yet that calls through values
-// that wrap values end (item 12 of the roadmap).
+// instead, or returns "". *bufio.Writer is allowed when strictly scoped (D8);
+// *bufio.Reader still has no shipped Read entry.
 func wrapsKept(t types.Type) string {
+	if t == nil {
+		return ""
+	}
 	object, isPointer := pointee(t)
-	named, ok := object.(*types.Named)
-	if !isPointer || !ok || named.Obj().Pkg() == nil {
+	if !isPointer {
+		return ""
+	}
+	named, ok := types.Unalias(object).(*types.Named)
+	if !ok || named.Obj().Pkg() == nil {
 		return ""
 	}
 	switch named.Obj().Pkg().Path() + "." + named.Obj().Name() {
-	case "bufio.Writer":
-		return "its Write calls through the writer it keeps, and nothing proves yet that calls through values that wrap values end; " +
-			"pass the Writer itself to fmt.Fprintf, Fprint, or Fprintln, which then calls its own Write, or format into a string, as with fmt.Sprintf, " +
-			"and pass it to the Writer's own Write as []byte(s)"
 	case "bufio.Reader":
 		return "its Read calls through the reader it keeps, and nothing proves yet that calls through values that wrap values end; " +
 			"read with the Reader's own methods, such as ReadByte"

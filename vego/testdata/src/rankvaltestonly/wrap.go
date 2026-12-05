@@ -51,3 +51,45 @@ func (p *privateOnly) Emit() {
 func MakePrivateOnly(w io.Writer) (e Emit) {
 	return &privateOnly{w: w}
 }
+
+type shadowed struct {
+	w      io.Writer
+	marker int64
+}
+
+// @Requires s != nil And s.w != nil
+// @Modifies s.w
+// @Ensures True
+func (s *shadowed) Emit() {
+	_, _ = s.w.Write([]byte("s"))
+}
+
+// MakeShadowed must succeed because wrap_test.go only declares a local variable
+// named shadowed (`shadowed := MakeShadowed(...)`), never naming the type.
+//
+// @Requires w != nil
+// @Ensures e != nil
+func MakeShadowed(w io.Writer) (e Emit) {
+	return &shadowed{w: w}
+}
+
+type shadowedRHS struct {
+	w       io.Writer
+	marker2 uint32
+}
+
+// @Requires s != nil And s.w != nil
+// @Modifies s.w
+// @Ensures True
+func (s *shadowedRHS) Emit() {
+	_, _ = s.w.Write([]byte("r"))
+}
+
+// MakeShadowedRHS must be refused because wrap_test.go references the type
+// shadowedRHS on the RHS of `shadowedRHS := &shadowedRHS{}` before binding.
+//
+// @Requires w != nil
+// @Ensures e != nil
+func MakeShadowedRHS(w io.Writer) (e Emit) {
+	return &shadowedRHS{w: w} // want `cannot verify MakeShadowedRHS: Emit may call through a function value or an interface value`
+}

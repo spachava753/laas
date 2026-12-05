@@ -95,6 +95,15 @@ type ownKind struct {
 	// that hands its argument back, is not one (F19 of the reviews of S3
 	// and S4 of F33).
 	throughCall map[ownRoot]bool
+	// bufioSites holds the local bufio.NewWriter call sites that produced
+	// this *bufio.Writer (or a value derived from one after interface
+	// conversion). bufioNotFresh is set when a *bufio.Writer may not come
+	// from a local bufio.NewWriter call. scopedBufio, when non-empty, names
+	// the converted *bufio.Writer expression that must stay strictly scoped
+	// (D8 of F44).
+	bufioSites    map[ast.Node]bool
+	bufioNotFresh bool
+	scopedBufio   string
 }
 
 func (k ownKind) holds() bool {
@@ -104,9 +113,18 @@ func (k ownKind) holds() bool {
 // union returns the kind of a value that may be either.
 func (k ownKind) union(o ownKind) ownKind {
 	out := ownKind{params: maps.Clone(k.params), tags: maps.Clone(k.tags), inside: maps.Clone(k.inside), unknown: firstReason(k.unknown, o.unknown),
-		scoped: k.scoped, decl: k.decl}
+		scoped: k.scoped, decl: k.decl, bufioSites: maps.Clone(k.bufioSites), bufioNotFresh: k.bufioNotFresh || o.bufioNotFresh, scopedBufio: k.scopedBufio}
 	if out.scoped == "" {
 		out.scoped, out.decl = o.scoped, o.decl
+	}
+	if out.scopedBufio == "" {
+		out.scopedBufio = o.scopedBufio
+	}
+	for site := range o.bufioSites {
+		if out.bufioSites == nil {
+			out.bufioSites = map[ast.Node]bool{}
+		}
+		out.bufioSites[site] = true
 	}
 	add := func(m *map[*types.Var]bool, from map[*types.Var]bool) {
 		for key := range from {
@@ -144,7 +162,7 @@ func (k ownKind) union(o ownKind) ownKind {
 
 func (k ownKind) equal(o ownKind) bool {
 	return maps.Equal(k.params, o.params) && maps.Equal(k.tags, o.tags) && maps.Equal(k.inside, o.inside) && k.unknown == o.unknown && k.scoped == o.scoped &&
-		maps.Equal(k.throughCall, o.throughCall)
+		maps.Equal(k.throughCall, o.throughCall) && maps.Equal(k.bufioSites, o.bufioSites) && k.bufioNotFresh == o.bufioNotFresh && k.scopedBufio == o.scopedBufio
 }
 
 // The statuses of a tag, in the order a join takes the worse.
@@ -212,14 +230,20 @@ type ownFlow struct {
 	why  map[ast.Expr]string
 	// operands holds, for each call, its operands with their kinds where
 	// the call stands, for R6 (checkOwnArguments).
-	operands  map[*ast.CallExpr][]ownOperand
-	refusals  []ownRefusal
-	keeps     map[*types.Var]bool
-	results   []ownResult
-	reported  map[string]bool
-	emitting  bool
-	deferred  []*ast.FuncLit
-	litAssign map[*types.Var]bool
+	operands       map[*ast.CallExpr][]ownOperand
+	refusals       []ownRefusal
+	keeps          map[*types.Var]bool
+	bufioUnsafe    map[*types.Var]bool
+	results        []ownResult
+	reported       map[string]bool
+	emitting       bool
+	deferred       []*ast.FuncLit
+	litAssign      map[*types.Var]bool
+	bufioConverted map[ast.Node]string
+	bufioEscaped   map[ast.Node]bool
+	bufioConvOK    map[ast.Expr]bool
+	suppressedConv map[ast.Expr]bool
+	capturedVars   map[*types.Var]bool
 }
 
 func (fl *ownFlow) refuse(pos token.Pos, class refusal, format string, args ...any) {
@@ -245,7 +269,7 @@ func (v *fnVerifier) ownsAnything(body ast.Node) bool {
 			return false
 		}
 		if e, ok := n.(ast.Expr); ok {
-			if t := v.info.TypeOf(e); t != nil && (reachesSourceOwner(t, map[types.Type]bool{}) != nil || holdsScoped(t) != nil) {
+			if t := v.info.TypeOf(e); t != nil && (reachesSourceOwner(t, map[types.Type]bool{}) != nil || holdsScoped(t) != nil || isBufioWriter(t)) {
 				found = true
 			}
 		}
@@ -253,7 +277,7 @@ func (v *fnVerifier) ownsAnything(body ast.Node) bool {
 	})
 	if !found && v.fn != nil {
 		for _, param := range slices.Concat(v.fn.params, v.fn.results) {
-			if reachesSourceOwner(param.Type(), map[types.Type]bool{}) != nil || holdsScoped(param.Type()) != nil {
+			if reachesSourceOwner(param.Type(), map[types.Type]bool{}) != nil || holdsScoped(param.Type()) != nil || isBufioWriter(param.Type()) {
 				found = true
 			}
 		}
@@ -272,18 +296,48 @@ func (v *fnVerifier) ownOrigins() *ownFlow {
 		v.ownFlowNone = true
 		return nil
 	}
-	fl := &ownFlow{made: map[ast.Expr]bool{}, why: map[ast.Expr]string{}, operands: map[*ast.CallExpr][]ownOperand{}, keeps: map[*types.Var]bool{}, reported: map[string]bool{}, litAssign: map[*types.Var]bool{}}
+	fl := &ownFlow{
+		made:           map[ast.Expr]bool{},
+		why:            map[ast.Expr]string{},
+		operands:       map[*ast.CallExpr][]ownOperand{},
+		keeps:          map[*types.Var]bool{},
+		bufioUnsafe:    map[*types.Var]bool{},
+		reported:       map[string]bool{},
+		litAssign:      map[*types.Var]bool{},
+		bufioConverted: map[ast.Node]string{},
+		bufioEscaped:   map[ast.Node]bool{},
+		bufioConvOK:    map[ast.Expr]bool{},
+		suppressedConv: map[ast.Expr]bool{},
+		capturedVars:   map[*types.Var]bool{},
+	}
 	v.ownFlowDone = fl
 	entry := ownFact{vars: map[*types.Var]ownKind{}, status: map[ownTag]tagStatus{}}
 	if v.fn != nil {
 		for _, param := range v.fn.params {
-			entry.vars[param] = ownKind{params: map[*types.Var]bool{param: true}}
+			entry.vars[param] = ownKind{params: map[*types.Var]bool{param: true}, bufioNotFresh: isBufioWriter(param.Type())}
 		}
 	}
 	ast.Inspect(body, func(n ast.Node) bool {
-		if d, ok := n.(*ast.DeferStmt); ok {
-			if lit, isLit := ast.Unparen(d.Call.Fun).(*ast.FuncLit); isLit {
+		switch n := n.(type) {
+		case *ast.DeferStmt:
+			if lit, isLit := ast.Unparen(n.Call.Fun).(*ast.FuncLit); isLit {
 				fl.deferred = append(fl.deferred, lit)
+			}
+		case *ast.CallExpr:
+			if v.pkgVerifier.isEncoderInner(n) && len(n.Args) == 1 {
+				fl.suppressedConv[ast.Unparen(n.Args[0])] = true
+			} else if callee := typeutil.StaticCallee(v.info, n); callee != nil {
+				if e := v.pkgVerifier.entryFor(callee.FullName()); e != nil && len(e.prints) == 1 {
+					if sig, ok := callee.Type().(*types.Signature); ok {
+						if bound, ok := bindArgs(v.info, n, paramsOf(sig), sig.Variadic()); ok {
+							for _, b := range bound {
+								if b.param.Name() == e.prints[0].name && b.expr != nil && isBufioWriter(v.info.TypeOf(b.expr)) {
+									fl.suppressedConv[ast.Unparen(b.expr)] = true
+								}
+							}
+						}
+					}
+				}
 			}
 		}
 		return true
@@ -313,7 +367,13 @@ func (v *fnVerifier) ownOrigins() *ownFlow {
 			}
 		}
 	}
-	run()
+	for {
+		prevConv, prevEsc, prevCap := len(fl.bufioConverted), len(fl.bufioEscaped), len(fl.capturedVars)
+		run()
+		if len(fl.bufioConverted) == prevConv && len(fl.bufioEscaped) == prevEsc && len(fl.capturedVars) == prevCap {
+			break
+		}
+	}
 	// Once the facts are fixed, each node is run once more from its fact,
 	// to record what is decided where it stands and what is refused.
 	fl.emitting = true
@@ -371,6 +431,11 @@ func (v *fnVerifier) ownTransfer(fl *ownFlow, n ast.Node, f *ownFact) {
 		v.ownKindOf(fl, n.Call, f)
 	case *ast.GoStmt:
 		v.ownKindOf(fl, n.Call, f)
+		for _, arg := range n.Call.Args {
+			k := v.ownResolve(v.ownKindOf(fl, arg, f), f)
+			v.ownMarkBufioUnsafe(fl, k)
+			v.ownEscapeBufio(fl, arg.Pos(), k, "handed to a goroutine", types.ExprString(arg))
+		}
 	case *ast.ExprStmt:
 		v.ownKindOf(fl, n.X, f)
 	case *ast.IncDecStmt, *ast.BranchStmt, *ast.LabeledStmt, *ast.EmptyStmt:
@@ -435,6 +500,10 @@ func (v *fnVerifier) ownAssign(fl *ownFlow, lhs, rhs ast.Expr, kind ownKind, f *
 			v.ownStoreMemory(fl, rhs, kind, f, "stored into "+target.Name+", which lives in memory")
 			return
 		}
+		if fl.capturedVars[variable] {
+			v.ownMarkBufioUnsafe(fl, kind)
+			v.ownEscapeBufio(fl, rhs.Pos(), kind, "assigned to "+target.Name+", which is captured by a function literal", types.ExprString(rhs))
+		}
 		f.vars[variable] = kind
 		return
 	case *ast.SelectorExpr:
@@ -460,6 +529,10 @@ func (v *fnVerifier) ownAssign(fl *ownFlow, lhs, rhs ast.Expr, kind ownKind, f *
 			if !viaPointer && len(index) == 1 {
 				// A field of a struct held in a local: part of its value.
 				if variable := v.localVar(target.X); variable != nil && !v.boxed[variable] {
+					if fl.capturedVars[variable] {
+						v.ownMarkBufioUnsafe(fl, kind)
+						v.ownEscapeBufio(fl, rhs.Pos(), kind, "assigned into "+variable.Name()+", which is captured by a function literal", types.ExprString(rhs))
+					}
 					f.vars[variable] = f.vars[variable].union(kind)
 					return
 				}
@@ -491,6 +564,8 @@ func (v *fnVerifier) ownStoreMemory(fl *ownFlow, at ast.Expr, kind ownKind, f *o
 		spelled = types.ExprString(at)
 	}
 	v.refuseScoped(fl, pos, kind, where, spelled)
+	v.ownMarkBufioUnsafe(fl, kind)
+	v.ownEscapeBufio(fl, pos, kind, where, spelled)
 	v.ownKeep(fl, kind)
 	v.ownEscape(kind, f, where)
 }
@@ -520,6 +595,8 @@ func (v *fnVerifier) ownEscape(kind ownKind, f *ownFact, why string) {
 func (v *fnVerifier) ownStoreOwned(fl *ownFlow, target *ast.SelectorExpr, rhs ast.Expr, kind ownKind, f *ownFact) {
 	kind = v.ownResolve(kind, f)
 	base := v.ownResolve(v.ownKindOf(fl, target.X, f), f)
+	v.ownMarkBufioUnsafe(fl, kind)
+	v.ownEscapeBufio(fl, target.Pos(), kind, "stored into owned field "+types.ExprString(target), types.ExprString(rhs))
 	// Whatever is new and nothing else refers to may come to be owned.
 	made := len(kind.tags) > 0 && len(kind.params) == 0 && len(kind.inside) == 0 && kind.unknown == ""
 	for tag := range kind.tags {
@@ -590,7 +667,17 @@ func (v *fnVerifier) rootOf(kind ownKind) ownRoot {
 
 // ownResolve turns the owned tags of a kind into inside of their roots.
 func (v *fnVerifier) ownResolve(kind ownKind, f *ownFact) ownKind {
-	out := ownKind{params: kind.params, inside: kind.inside, unknown: kind.unknown, scoped: kind.scoped, decl: kind.decl, throughCall: kind.throughCall}
+	out := ownKind{
+		params:        kind.params,
+		inside:        kind.inside,
+		unknown:       kind.unknown,
+		scoped:        kind.scoped,
+		decl:          kind.decl,
+		throughCall:   kind.throughCall,
+		bufioSites:    kind.bufioSites,
+		bufioNotFresh: kind.bufioNotFresh,
+		scopedBufio:   kind.scopedBufio,
+	}
 	for tag := range kind.tags {
 		if s := f.status[tag]; s.state == tagOwned {
 			inside := maps.Clone(out.inside)
@@ -642,7 +729,18 @@ func (v *fnVerifier) ownSite(site ast.Node, f *ownFact) ownKind {
 		}
 		for variable, kind := range f.vars {
 			if kind.tags[recent] {
-				next := ownKind{params: kind.params, inside: kind.inside, unknown: kind.unknown, tags: maps.Clone(kind.tags), scoped: kind.scoped, decl: kind.decl, throughCall: kind.throughCall}
+				next := ownKind{
+					params:        kind.params,
+					inside:        kind.inside,
+					unknown:       kind.unknown,
+					tags:          maps.Clone(kind.tags),
+					scoped:        kind.scoped,
+					decl:          kind.decl,
+					throughCall:   kind.throughCall,
+					bufioSites:    kind.bufioSites,
+					bufioNotFresh: kind.bufioNotFresh,
+					scopedBufio:   kind.scopedBufio,
+				}
 				delete(next.tags, recent)
 				next.tags[earlier] = true
 				f.vars[variable] = next
@@ -717,7 +815,105 @@ func (v *fnVerifier) ownKindOf(fl *ownFlow, e ast.Expr, f *ownFact) ownKind {
 	if scoped != nil && kind.scoped == "" {
 		kind.scoped, kind.decl = types.ExprString(e), scoped
 	}
+	if isBufioWriter(t) {
+		if len(kind.bufioSites) == 0 {
+			kind.bufioNotFresh = true
+		}
+		inner := ast.Unparen(e)
+		if !fl.suppressedConv[inner] && hasMethodIfaceTarget(v.findConversions().converted[inner]) {
+			spelled := types.ExprString(e)
+			for site := range kind.bufioSites {
+				if fl.bufioConverted[site] == "" {
+					fl.bufioConverted[site] = spelled
+				}
+			}
+			fresh := len(kind.bufioSites) > 0 && !kind.bufioNotFresh
+			escaped := false
+			for site := range kind.bufioSites {
+				if fl.bufioEscaped[site] {
+					escaped = true
+				}
+			}
+			if fl.emitting {
+				if !fresh {
+					fl.refuse(e.Pos(), rConvWrapsWriter, "converting %s to an interface is not supported: only a *bufio.Writer made here by bufio.NewWriter that does not escape can be converted; "+
+						"pass the Writer itself to fmt.Fprintf, Fprint, or Fprintln, or call the Writer's own methods", spelled)
+				} else if !escaped {
+					fl.bufioConvOK[inner] = true
+				}
+			}
+			if kind.scopedBufio == "" {
+				kind.scopedBufio = spelled
+			}
+		}
+	}
 	return kind
+}
+
+// hasMethodIfaceTarget reports whether any conversion target is an interface
+// with at least one method.
+func hasMethodIfaceTarget(targets []types.Type) bool {
+	for _, t := range targets {
+		if u, ok := types.Unalias(t).Underlying().(*types.Interface); ok && u.NumMethods() > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// isBufioSafeTrustedParam reports whether handing a strictly scoped
+// *bufio.Writer (converted to io.Writer / io.StringWriter, or as *bufio.Writer)
+// to param of a shipped trusted function is proven safe: the function keeps
+// nothing of param, never asserts it to *bufio.Writer to call Reset, and never
+// copies *bw.
+func isBufioSafeTrustedParam(fn *funcInfo, param *types.Var) bool {
+	if fn == nil || fn.trust == nil || fn.trust.file == nil || !fn.trust.file.shipped || param == nil {
+		return false
+	}
+	switch fn.obj.FullName() {
+	case "(*bufio.Writer).Write", "(*bufio.Writer).WriteString", "(*bufio.Writer).WriteByte", "(*bufio.Writer).Flush":
+		return len(fn.params) > 0 && param == fn.params[0]
+	case "(io.Writer).Write", "(io.StringWriter).WriteString":
+		return param == fn.receiver || (len(fn.params) > 0 && param == fn.params[0])
+	case "io.WriteString", "fmt.Fprintf", "fmt.Fprint", "fmt.Fprintln":
+		return len(fn.params) > 0 && param == fn.params[0]
+	}
+	return false
+}
+
+// ownMarkBufioUnsafe marks parameters carried by kind as unsafe for a strictly
+// scoped *bufio.Writer (D8 of F44).
+func (v *fnVerifier) ownMarkBufioUnsafe(fl *ownFlow, kind ownKind) {
+	for param := range kind.params {
+		fl.bufioUnsafe[param] = true
+	}
+	for root := range kind.inside {
+		if root.param != nil {
+			fl.bufioUnsafe[root.param] = true
+		}
+	}
+}
+
+// ownEscapeBufio records that any bufio.NewWriter site in kind escapes here,
+// and refuses when the value is or shares a site with a *bufio.Writer
+// converted to an interface.
+func (v *fnVerifier) ownEscapeBufio(fl *ownFlow, pos token.Pos, kind ownKind, where string, spelled ...string) {
+	convertedName := kind.scopedBufio
+	for site := range kind.bufioSites {
+		fl.bufioEscaped[site] = true
+		if convertedName == "" && fl.bufioConverted[site] != "" {
+			convertedName = fl.bufioConverted[site]
+		}
+	}
+	if convertedName == "" {
+		return
+	}
+	what := convertedName
+	if len(spelled) > 0 && spelled[0] != "" && spelled[0] != what {
+		what = spelled[0] + ", which holds " + convertedName + ","
+	}
+	fl.refuse(pos, rScopedKept, "%s is or holds a *bufio.Writer converted to an interface, which must stay scoped to this function so unverified code cannot call Reset or copy it, and here it is %s; "+
+		"pass it on only to verified functions that do not keep it or to io.WriteString, fmt.Fprintf, fmt.Fprint, fmt.Fprintln, or json.NewEncoder(...).Encode", what, where)
 }
 
 // refuseScoped refuses keeping a value of a scoped kind: what was done
@@ -770,7 +966,7 @@ func (v *fnVerifier) ownKindOfAny(fl *ownFlow, e ast.Expr, f *ownFact) ownKind {
 				fl.refuse(x.Pos(), rOwnsKept, "the method value %s holds memory that an owner owns, and a method value may keep it; call the method instead", types.ExprString(x))
 			}
 			// A method value of a scoped value holds it.
-			return ownKind{unknown: "it is a method value", scoped: base.scoped, decl: base.decl}
+			return ownKind{unknown: "it is a method value", scoped: base.scoped, decl: base.decl, scopedBufio: base.scopedBufio, bufioSites: base.bufioSites}
 		}
 		base := v.ownResolve(v.ownKindOf(fl, x.X, f), f)
 		holder := v.info.TypeOf(x.X)
@@ -889,6 +1085,8 @@ func (v *fnVerifier) ownLiteral(fl *ownFlow, lit *ast.CompositeLit, f *ownFact, 
 		}
 		kind := v.ownResolve(v.ownKindOf(fl, value, f), f)
 		if isStruct && ownedFieldAt(object, index) {
+			v.ownMarkBufioUnsafe(fl, kind)
+			v.ownEscapeBufio(fl, value.Pos(), kind, "stored into owned field of what the literal at "+v.placeOf(lit.Pos())+" makes", types.ExprString(value))
 			made := len(kind.tags) > 0 && len(kind.params) == 0 && len(kind.inside) == 0 && kind.unknown == ""
 			for tag := range kind.tags {
 				if f.status[tag].state != tagNew {
@@ -939,6 +1137,7 @@ func (v *fnVerifier) ownCaptured(fl *ownFlow, lit *ast.FuncLit, f *ownFact) {
 			return true
 		}
 		seen[variable] = true
+		fl.capturedVars[variable] = true
 		kind := v.ownResolve(f.vars[variable], f)
 		// A variable whose type is or holds a scoped value, as ownKindOf
 		// marks an expression.
@@ -951,6 +1150,8 @@ func (v *fnVerifier) ownCaptured(fl *ownFlow, lit *ast.FuncLit, f *ownFact) {
 			break
 		}
 		v.refuseScoped(fl, lit.Pos(), kind, "captured by the function literal at "+v.placeOf(lit.Pos())+", which may run after the call")
+		v.ownMarkBufioUnsafe(fl, kind)
+		v.ownEscapeBufio(fl, lit.Pos(), kind, "captured by the function literal at "+v.placeOf(lit.Pos())+", which may run after the call", variable.Name())
 		v.ownKeep(fl, kind)
 		v.ownEscape(kind, f, "captured by the function literal at "+v.placeOf(lit.Pos()))
 		return true
@@ -1015,17 +1216,19 @@ func (v *fnVerifier) ownRunLiteral(fl *ownFlow, lit *ast.FuncLit, f *ownFact) (r
 // parameters, the receiver first, whether it may keep what it is handed,
 // and for each result what it flows from.
 type ownCallee struct {
-	fn      *funcInfo
-	name    string
-	params  []*types.Var
-	keeps   func(param *types.Var) bool
-	results func(i int) ownResult
+	fn          *funcInfo
+	name        string
+	params      []*types.Var
+	keeps       func(param *types.Var) bool
+	bufioUnsafe func(param *types.Var) bool
+	results     func(i int) ownResult
 	// trusted is set for a trusted function, whose results may hold the
 	// argument's memory below the top level only where its entry says
 	// (F15), verified for a verified function, which assumes E.
 	trusted  bool
 	verified bool
 	why      string
+	bufioWhy string
 }
 
 // callResultType returns the type of result i of a call, or nil.
@@ -1061,6 +1264,8 @@ func (v *fnVerifier) ownCalleeOf(call *ast.CallExpr) *ownCallee {
 			params = append(params, param)
 		}
 		return &ownCallee{name: name, params: params, keeps: func(*types.Var) bool { return false },
+			bufioUnsafe: keepAll,
+			bufioWhy:    "a converted *bufio.Writer cannot be handed to " + name,
 			results: func(int) ownResult {
 				from := map[*types.Var]bool{}
 				for _, p := range params {
@@ -1072,13 +1277,13 @@ func (v *fnVerifier) ownCalleeOf(call *ast.CallExpr) *ownCallee {
 	switch {
 	case v.pkgVerifier.isEncoderInner(call):
 		// The encoder lives for the one expression; see json.go.
-		return &ownCallee{name: name, keeps: func(*types.Var) bool { return false }, results: unknown}
+		return &ownCallee{name: name, keeps: func(*types.Var) bool { return false }, bufioUnsafe: func(*types.Var) bool { return false }, results: unknown}
 	case value:
-		return &ownCallee{fn: fn, name: name, keeps: keepAll, results: unknown, why: "a function value may keep what it is handed"}
+		return &ownCallee{fn: fn, name: name, keeps: keepAll, bufioUnsafe: keepAll, results: unknown, why: "a function value may keep what it is handed"}
 	case fn == nil:
-		return &ownCallee{name: name, keeps: keepAll, results: unknown, why: "it has no contract"}
+		return &ownCallee{name: name, keeps: keepAll, bufioUnsafe: keepAll, results: unknown, why: "it has no contract"}
 	case method != nil && fn.trust == nil:
-		return &ownCallee{fn: fn, name: name, keeps: keepAll, results: unknown,
+		return &ownCallee{fn: fn, name: name, keeps: keepAll, bufioUnsafe: keepAll, results: unknown,
 			why: "a method of an interface declared in source may keep what it is handed"}
 	case fn.trust != nil:
 		// A trusted entry keeps only what its keeps lists, as the shipped
@@ -1089,6 +1294,10 @@ func (v *fnVerifier) ownCalleeOf(call *ast.CallExpr) *ownCallee {
 		}
 		c := &ownCallee{fn: fn, name: name, params: fn.params, trusted: true,
 			keeps: func(param *types.Var) bool { return param != nil && kept[param.Name()] }}
+		c.bufioUnsafe = func(param *types.Var) bool {
+			return c.keeps(param) || !isBufioSafeTrustedParam(fn, param)
+		}
+		c.bufioWhy = "nothing proves that " + name + " does not assert to *bufio.Writer and call Reset or copy it"
 		c.results = func(i int) ownResult {
 			if arg := v.withinParam(fn, i); arg != nil {
 				return ownResult{from: map[*types.Var]bool{arg: true}}
@@ -1111,7 +1320,7 @@ func (v *fnVerifier) ownCalleeOf(call *ast.CallExpr) *ownCallee {
 	}
 	summary := v.pkgVerifier.ownSummaryOf(fn)
 	if summary == nil {
-		return &ownCallee{fn: fn, name: name, keeps: keepAll, results: unknown, why: "nothing says what it keeps"}
+		return &ownCallee{fn: fn, name: name, keeps: keepAll, bufioUnsafe: keepAll, results: unknown, why: "nothing says what it keeps"}
 	}
 	return &ownCallee{fn: fn, name: name, params: fn.params, verified: true,
 		keeps: func(param *types.Var) bool {
@@ -1119,6 +1328,10 @@ func (v *fnVerifier) ownCalleeOf(call *ast.CallExpr) *ownCallee {
 			// cannot bind, counts as kept.
 			i := slices.Index(fn.params, param)
 			return i < 0 || summary.keeps[i]
+		},
+		bufioUnsafe: func(param *types.Var) bool {
+			i := slices.Index(fn.params, param)
+			return i < 0 || summary.keeps[i] || (i < len(summary.bufioUnsafe) && summary.bufioUnsafe[i])
 		},
 		results: func(i int) ownResult {
 			if i >= len(summary.results) {
@@ -1138,7 +1351,8 @@ func (v *fnVerifier) ownCalleeOf(call *ast.CallExpr) *ownCallee {
 			}
 			return out
 		},
-		why: "it may keep what it is handed"}
+		why:      "it may keep what it is handed",
+		bufioWhy: "it may pass a converted *bufio.Writer to code that could call Reset or copy it"}
 }
 
 // withinParam returns the parameter that a conjunct within(result, p) of a
@@ -1318,7 +1532,7 @@ func (v *fnVerifier) ownResults(fl *ownFlow, e ast.Expr, count int, f *ownFact) 
 				// The elements are copied; a copied element that refers to
 				// memory is stored.
 				if len(call.Args) == 2 && isSlice(v.info.TypeOf(call.Args[1])) && refersMemory(elemType(v.info.TypeOf(call.Args[1]))) {
-					v.ownStoreMemory(fl, call.Args[1], ownKind{unknown: kinds[1].unknown, scoped: kinds[1].scoped, decl: kinds[1].decl}, f, "copied")
+					v.ownStoreMemory(fl, call.Args[1], ownKind{unknown: kinds[1].unknown, scoped: kinds[1].scoped, decl: kinds[1].decl, scopedBufio: kinds[1].scopedBufio, bufioSites: kinds[1].bufioSites}, f, "copied")
 				}
 			}
 			return out
@@ -1331,7 +1545,7 @@ func (v *fnVerifier) ownResults(fl *ownFlow, e ast.Expr, count int, f *ownFact) 
 		returned := v.ownRunLiteral(fl, lit, f)
 		for i := range out {
 			// What the literal returns may be a scoped value it reaches.
-			out[i] = ownKind{unknown: "it comes from a function literal", scoped: returned.scoped, decl: returned.decl}
+			out[i] = ownKind{unknown: "it comes from a function literal", scoped: returned.scoped, decl: returned.decl, scopedBufio: returned.scopedBufio, bufioSites: returned.bufioSites}
 		}
 		return out
 	}
@@ -1389,9 +1603,15 @@ func (v *fnVerifier) ownResults(fl *ownFlow, e ast.Expr, count int, f *ownFact) 
 				}
 			}
 			v.refuseScoped(fl, op.expr.Pos(), kind, "handed to "+c.name+" as "+v.paramName(op.param)+" ("+why+")", types.ExprString(op.expr))
+			v.ownMarkBufioUnsafe(fl, kind)
+			v.ownEscapeBufio(fl, op.expr.Pos(), kind, "handed to "+c.name+" as "+v.paramName(op.param)+" ("+why+")", types.ExprString(op.expr))
 			v.ownKeep(fl, kind)
 			v.ownEscape(kind, f, "handed to "+c.name+", which may keep it")
 			continue
+		}
+		if c.bufioUnsafe != nil && c.bufioUnsafe(op.param) {
+			v.ownMarkBufioUnsafe(fl, kind)
+			v.ownEscapeBufio(fl, op.expr.Pos(), kind, "handed to "+c.name+" as "+v.paramName(op.param)+" ("+c.bufioWhy+")", types.ExprString(op.expr))
 		}
 		// A trusted function's results may hold the argument's memory below
 		// their top level only where its entry says (F15).
@@ -1433,6 +1653,20 @@ func (v *fnVerifier) ownResults(fl *ownFlow, e ast.Expr, count int, f *ownFact) 
 				if t := v.info.TypeOf(op.expr); !c.verified && isError(callResultType(v.info, call, i)) && t != nil && !isError(t) && v.concreteErrorType(op.expr, -1) == nil && len(from.inside) > 0 {
 					from.throughCall = maps.Clone(from.inside)
 				}
+				// Shipped writer methods/functions (io.WriteString, fmt.Fprint*,
+				// (*bufio.Writer).Write/WriteString/WriteByte/Flush) never wrap
+				// the *bufio.Writer receiver/writer into their returned error.
+				// Clear params/bufio tracking while keeping throughCall inside
+				// roots (F19 of F33) and marking unknown so err is not fresh.
+				if c.trusted && isError(callResultType(v.info, call, i)) && isBufioSafeTrustedParam(c.fn, op.param) {
+					from.params = nil
+					from.scopedBufio = ""
+					from.bufioSites = nil
+					from.bufioNotFresh = false
+					if from.unknown == "" {
+						from.unknown = "it comes from the call of " + c.name + " at " + v.placeOf(call.Pos())
+					}
+				}
 				kind = kind.union(from)
 			}
 			if op.param != nil && r.inside[op.param] {
@@ -1440,6 +1674,10 @@ func (v *fnVerifier) ownResults(fl *ownFlow, e ast.Expr, count int, f *ownFact) 
 			}
 		}
 		out[i] = kind
+	}
+	if callee := typeutil.StaticCallee(v.info, call); callee != nil && callee.FullName() == "bufio.NewWriter" && len(out) > 0 {
+		out[0].bufioSites = map[ast.Node]bool{call: true}
+		out[0].bufioNotFresh = false
 	}
 	return out
 }
@@ -1550,6 +1788,7 @@ func (v *fnVerifier) ownReturn(fl *ownFlow, ret *ast.ReturnStmt, f *ownFact) {
 			resultText = types.ExprString(ret.Results[i])
 		}
 		v.refuseScoped(fl, pos, kind, "returned by "+v.fn.obj.Name(), resultText)
+		v.ownEscapeBufio(fl, pos, kind, "returned by "+v.fn.obj.Name(), resultText)
 		if kind.unknown != "" {
 			r.unknown = true
 		}
@@ -1629,8 +1868,9 @@ func (v *fnVerifier) ownReturn(fl *ownFlow, ret *ast.ReturnStmt, f *ownFact) {
 // whose owned memory it may be. A body that uses Go the verifier refuses
 // has none.
 type ownSummary struct {
-	keeps   []bool
-	results []ownResultFact
+	keeps       []bool
+	bufioUnsafe []bool
+	results     []ownResultFact
 }
 
 // ownResultFact is ownResult with parameters by index, as it travels.
@@ -1657,7 +1897,7 @@ func (pv *pkgVerifier) ownSummaryOf(fn *funcInfo) *ownSummary {
 		for _, f := range pv.order {
 			if f.annotated() && f.decl != nil && f.decl.Body != nil && f.trust == nil && !isGeneric(f.obj) {
 				local = append(local, f)
-				s := &ownSummary{keeps: make([]bool, len(f.params))}
+				s := &ownSummary{keeps: make([]bool, len(f.params)), bufioUnsafe: make([]bool, len(f.params))}
 				for range f.results {
 					s.results = append(s.results, ownResultFact{fresh: true})
 				}
@@ -1684,7 +1924,7 @@ func (pv *pkgVerifier) ownSummaryOf(fn *funcInfo) *ownSummary {
 				if round >= widen {
 					next = joinSummaries(was, next)
 				}
-				same := next != nil && was != nil && slices.Equal(next.keeps, was.keeps) &&
+				same := next != nil && was != nil && slices.Equal(next.keeps, was.keeps) && slices.Equal(next.bufioUnsafe, was.bufioUnsafe) &&
 					slices.EqualFunc(next.results, was.results, func(a, b ownResultFact) bool {
 						return a.fresh == b.fresh && a.unknown == b.unknown && slices.Equal(a.from, b.from) && slices.Equal(a.inside, b.inside)
 					})
@@ -1699,7 +1939,11 @@ func (pv *pkgVerifier) ownSummaryOf(fn *funcInfo) *ownSummary {
 		return s
 	}
 	if fn.imported != nil && fn.imported.Verified && fn.imported.OwnKeeps != nil {
-		s := &ownSummary{keeps: slices.Clone(fn.imported.OwnKeeps)}
+		unsafe := slices.Clone(fn.imported.OwnBufioUnsafe)
+		if unsafe == nil {
+			unsafe = slices.Clone(fn.imported.OwnKeeps)
+		}
+		s := &ownSummary{keeps: slices.Clone(fn.imported.OwnKeeps), bufioUnsafe: unsafe}
 		for _, r := range fn.imported.OwnResults {
 			s.results = append(s.results, ownResultFact{fresh: r.Fresh, from: r.From, inside: r.Inside, unknown: r.Unknown})
 		}
@@ -1711,7 +1955,7 @@ func (pv *pkgVerifier) ownSummaryOf(fn *funcInfo) *ownSummary {
 // ownSummarize decides the summary of one function from its body, with
 // what is known now of its callees.
 func (pv *pkgVerifier) ownSummarize(fn *funcInfo) (summary *ownSummary) {
-	summary = &ownSummary{keeps: make([]bool, len(fn.params))}
+	summary = &ownSummary{keeps: make([]bool, len(fn.params)), bufioUnsafe: make([]bool, len(fn.params))}
 	for range fn.results {
 		summary.results = append(summary.results, ownResultFact{fresh: true})
 	}
@@ -1737,6 +1981,7 @@ func (pv *pkgVerifier) ownSummarize(fn *funcInfo) (summary *ownSummary) {
 	}
 	for i, p := range fn.params {
 		summary.keeps[i] = fl.keeps[p]
+		summary.bufioUnsafe[i] = fl.keeps[p] || fl.bufioUnsafe[p]
 	}
 	for i := range summary.results {
 		if i >= len(fl.results) {
@@ -1769,9 +2014,12 @@ func joinSummaries(a, b *ownSummary) *ownSummary {
 	if a == nil || b == nil {
 		return nil
 	}
-	out := &ownSummary{keeps: slices.Clone(a.keeps)}
+	out := &ownSummary{keeps: slices.Clone(a.keeps), bufioUnsafe: slices.Clone(a.bufioUnsafe)}
 	for i := range out.keeps {
 		out.keeps[i] = out.keeps[i] || i < len(b.keeps) && b.keeps[i]
+	}
+	for i := range out.bufioUnsafe {
+		out.bufioUnsafe[i] = out.bufioUnsafe[i] || i < len(b.bufioUnsafe) && b.bufioUnsafe[i]
 	}
 	for i, r := range a.results {
 		if i >= len(b.results) {

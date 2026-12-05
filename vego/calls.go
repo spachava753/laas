@@ -1096,6 +1096,11 @@ func (v *fnVerifier) apply(call *ast.CallExpr, fn *funcInfo, args map[*types.Var
 		for i, owner := range v.convertedOwners {
 			st.assume(logic.Implies(logic.And(guard...), v.ownerGrowth(st, before, st.mem, owner, v.convertedOwnerTypes[i], existed)))
 		}
+		for i, bw := range v.convertedBufios {
+			if readyTerm := v.bufioReadyTerm(st, st.mem, bw, v.convertedBufioTypes[i]); readyTerm != nil {
+				st.assume(logic.Implies(logic.And(guard...), logic.Implies(logic.Ne(bw[0], logic.RefLit(0)), readyTerm)))
+			}
+		}
 	}
 	// A footprint the call grew holds only what exists after it.
 	for _, grown := range v.growing {

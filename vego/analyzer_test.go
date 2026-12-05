@@ -143,6 +143,7 @@ var mainCorpus = []string{
 	"s4lib", "s4hiddenlib", "s4ok", "s4attacks", "s4zerolib", "s4zeroeat",
 	"rankval", "rankvallib", "rankvalclient", "rankvalbad", "rankvalreflect", "rankvalunsafe", "rankvaltestonly",
 	"rankcycle", "rankcyclelib", "rankcycleclient", "rankcyclehopbadlib", "rankcyclemidlib", "rankcyclebadclient", "rankcyclebadlib", "rankcyclebadclient2", "rankcycleunannotlib", "rankcycleunannotclient", "rankcyclebad",
+	"rankbuflib", "rankbufio", "rankbufiobad", "rankbufiocycles",
 }
 
 func TestAnalyzer(t *testing.T) {

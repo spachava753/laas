@@ -206,6 +206,12 @@ type fnVerifier struct {
 	// keeps G (ownerGrowth after footprint calls in calls.go).
 	convertedOwners     []value
 	convertedOwnerTypes []types.Type
+	// convertedBufios are strictly scoped *bufio.Writer values converted to an
+	// interface (D8 of F44), whose ready(bw) state is monotone-true across
+	// calls that write a footprint because neither bw nor the interface value
+	// can escape to Reset or copy *bw.
+	convertedBufios     []value
+	convertedBufioTypes []types.Type
 	ranged              map[ast.Expr]*ast.RangeStmt
 	// joins holds, by the name of the constant that stands for it, each
 	// region a join of the ends of a function literal made.

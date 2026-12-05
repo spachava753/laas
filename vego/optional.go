@@ -464,11 +464,10 @@ func (pv *pkgVerifier) precheckOptional() {
 	slices.SortFunc(exprs, func(a, b ast.Expr) int { return int(a.Pos() - b.Pos()) })
 	for _, e := range exprs {
 		from := pv.info.TypeOf(e)
-		// A buffer or a bufio type is refused at a conversion to an
-		// interface whose methods write behind its receiver, which every
-		// member of O that it implements has, before its methods are
-		// checked.
-		if from == nil || types.IsInterface(from) || growsUnbounded(from) != "" || wrapsKept(from) != "" {
+		// A buffer or a bufio type is refused at a conversion (or, for
+		// *bufio.Writer, checked at each conversion under monotone-true
+		// ready(bw), which precheckOne cannot see).
+		if from == nil || types.IsInterface(from) || growsUnbounded(from) != "" || wrapsKept(from) != "" || isBufioWriter(from) {
 			continue
 		}
 		for _, want := range found.converted[e] {

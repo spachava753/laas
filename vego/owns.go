@@ -1035,7 +1035,7 @@ func (v *fnVerifier) ownerFootprintAt(sink *state, mem memory, ptr value, t type
 		if !ok {
 			continue
 		}
-		in, more := v.valueFootprintAt(sink, mem, val, ft, alloc, pos, seen)
+		in, more := v.valueFootprintAt(sink, mem, val, ft, alloc, pos, seen, len(sourceOwnedFields(object)) > 0)
 		cases, facts = append(cases, in), append(facts, more...)
 	}
 	return logic.Or(cases...), facts
@@ -1043,9 +1043,10 @@ func (v *fnVerifier) ownerFootprintAt(sink *state, mem memory, ptr value, t type
 
 // valueFootprintAt states that a cell lies in what a value of an owned
 // field's type refers to, as a footprint holds it: a slice's stretch, a
-// map, a struct with what it owns, an interface value's row and the
-// states of what it holds.
-func (v *fnVerifier) valueFootprintAt(sink *state, mem memory, val value, ft types.Type, alloc *logic.Term, pos spans.Byte, seen map[types.Type]bool) (*logic.Term, []*logic.Term) {
+// map, a struct with what it owns, an interface value's row and (for a
+// source owner or a stateful interface, matching ownedParts) the states of
+// what it holds.
+func (v *fnVerifier) valueFootprintAt(sink *state, mem memory, val value, ft types.Type, alloc *logic.Term, pos spans.Byte, seen map[types.Type]bool, source bool) (*logic.Term, []*logic.Term) {
 	switch {
 	case isSlice(ft):
 		return logic.And(logic.Lt(logic.IntLit(0), val[3]), logic.Eq(alloc, val[0]), v.extent(val, ft).HoldsByte(pos)), nil
@@ -1053,8 +1054,11 @@ func (v *fnVerifier) valueFootprintAt(sink *state, mem memory, val value, ft typ
 		return logic.And(logic.Not(isNilRef(val)), logic.Eq(alloc, val[0]), logic.Eq(pos.Term(), logic.IntLit(0))), nil
 	case isIface(ft):
 		inRow, facts := v.rowAt(mem.region(footprintRegion, footprintSort), home(val[0]), alloc, pos)
-		// The states of what it holds lie at their own key (S0b of F34).
-		return logic.And(logic.Not(isNilRef(val)), logic.Or(inRow, logic.Eq(alloc, skey(val[0])))), facts
+		if v.hasStates(ft) || source {
+			// The states of what it holds lie at their own key (S0b of F34).
+			inRow = logic.Or(inRow, logic.Eq(alloc, skey(val[0])))
+		}
+		return logic.And(logic.Not(isNilRef(val)), inRow), facts
 	}
 	inStruct := logic.And(logic.Eq(alloc, val[0]), v.extent(val, ft).HoldsByte(pos))
 	owned, facts := v.ownerFootprintAt(sink, mem, val, ft, alloc, pos, seen)
@@ -1075,7 +1079,7 @@ func (v *fnVerifier) followStore(st *state, lv lvalue, val value) {
 	snapshot, ft := maps.Clone(st.mem), lv.typ
 	follow := &followLayer{ref: lv.ref, pos: spans.ByteOf(lv.cells[0].region(), lv.cells[0].start(lv.at)),
 		stored: func(alloc *logic.Term, pos spans.Byte) (*logic.Term, []*logic.Term) {
-			return v.valueFootprintAt(nil, snapshot, val, ft, alloc, pos, map[types.Type]bool{})
+			return v.valueFootprintAt(nil, snapshot, val, ft, alloc, pos, map[types.Type]bool{}, true)
 		}}
 	next := v.fresh("mem'"+footprintRegion, footprintSort)
 	v.layers[next.Name] = &layer{prev: st.mem.region(footprintRegion, footprintSort), key: footprintRegion, growth: true, follows: follow}

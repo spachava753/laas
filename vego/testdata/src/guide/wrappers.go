@@ -131,7 +131,7 @@ func WriteCount(w io.Writer, n int) (err error) {
 // @Ensures True
 func WriterAsWriter(w io.Writer) (err error) {
 	bw := bufio.NewWriter(w)
-	var x io.Writer = bw // want `vego: cannot verify WriterAsWriter: converting a value of type \*bufio.Writer to io.Writer is not supported yet: its Write calls through the writer it keeps, and nothing proves yet that calls through values that wrap values end; pass the Writer itself to fmt.Fprintf, Fprint, or Fprintln, which then calls its own Write, or format into a string, as with fmt.Sprintf, and pass it to the Writer's own Write as \[\]byte\(s\)`
+	var x io.Writer = bw
 	_, err = x.Write([]byte("x"))
 	return err
 }

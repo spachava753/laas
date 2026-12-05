@@ -731,19 +731,18 @@ func fieldHolderStruct(base types.Type, index []int) types.Type {
 // scanSyntaxOnlyMutations disqualifies any unexported non-exposed struct or
 // defined func type in pv.pass.Pkg whose reachable identifiers appear in a
 // same-package syntax-only file (such as a same-package _test.go or a file
-// excluded by build constraints).
+// excluded by build constraints). It tracks Go's lexical scopes so a local
+// variable that shadows a package-level type name (e.g. `dumper := Dumper(&out)`
+// in hex_test.go) is not mistaken for a reference to the package-level type.
 func (pv *pkgVerifier) scanSyntaxOnlyMutations(im *pkgImmutability, syntaxFiles []*ast.File) {
-	// Collect all identifier names occurring in syntax-only files.
-	syntaxIdents := map[string]bool{}
+	// Collect unshadowed package-level identifier references and selector/field
+	// names occurring in syntax-only files.
+	syntaxPkgIdents := map[string]bool{}
+	syntaxSelectors := map[string]bool{}
 	for _, file := range syntaxFiles {
-		ast.Inspect(file, func(n ast.Node) bool {
-			if id, ok := n.(*ast.Ident); ok {
-				syntaxIdents[id.Name] = true
-			}
-			return true
-		})
+		collectSyntaxRefs(file, syntaxPkgIdents, syntaxSelectors)
 	}
-	if len(syntaxIdents) == 0 {
+	if len(syntaxPkgIdents) == 0 && len(syntaxSelectors) == 0 {
 		return
 	}
 
@@ -840,18 +839,18 @@ func (pv *pkgVerifier) scanSyntaxOnlyMutations(im *pkgImmutability, syntaxFiles 
 		return walk(t)
 	}
 
-	// Check whether any identifier reaching (targetSK, targetFN) appears in syntaxIdents.
+	// Check whether any identifier reaching (targetSK, targetFN) appears in syntax-only files.
 	syntaxReaches := func(targetSK string, targetFN *types.TypeName) string {
 		for _, name := range scope.Names() {
 			obj := scope.Lookup(name)
 			switch obj := obj.(type) {
 			case *types.TypeName:
-				if typeReaches(obj.Type(), targetSK, targetFN) && syntaxIdents[obj.Name()] {
+				if typeReaches(obj.Type(), targetSK, targetFN) && syntaxPkgIdents[obj.Name()] {
 					return obj.Name()
 				}
 				if u, ok := obj.Type().Underlying().(*types.Struct); ok {
 					for field := range u.Fields() {
-						if typeReaches(field.Type(), targetSK, targetFN) && syntaxIdents[field.Name()] {
+						if typeReaches(field.Type(), targetSK, targetFN) && syntaxSelectors[field.Name()] {
 							return obj.Name() + "." + field.Name()
 						}
 					}
@@ -863,23 +862,23 @@ func (pv *pkgVerifier) scanSyntaxOnlyMutations(im *pkgImmutability, syntaxFiles 
 						// Check method params & results (NOT receiver; calling an interface
 						// method on an already-boxed value does not hand back *S).
 						for v := range sig.Params().Variables() {
-							if typeReaches(v.Type(), targetSK, targetFN) && syntaxIdents[m.Name()] {
+							if typeReaches(v.Type(), targetSK, targetFN) && syntaxSelectors[m.Name()] {
 								return obj.Name() + "." + m.Name()
 							}
 						}
 						for v := range sig.Results().Variables() {
-							if typeReaches(v.Type(), targetSK, targetFN) && syntaxIdents[m.Name()] {
+							if typeReaches(v.Type(), targetSK, targetFN) && syntaxSelectors[m.Name()] {
 								return obj.Name() + "." + m.Name()
 							}
 						}
 					}
 				}
 			case *types.Var:
-				if typeReaches(obj.Type(), targetSK, targetFN) && syntaxIdents[obj.Name()] {
+				if typeReaches(obj.Type(), targetSK, targetFN) && syntaxPkgIdents[obj.Name()] {
 					return obj.Name()
 				}
 			case *types.Func:
-				if typeReaches(obj.Type(), targetSK, targetFN) && syntaxIdents[obj.Name()] {
+				if typeReaches(obj.Type(), targetSK, targetFN) && syntaxPkgIdents[obj.Name()] {
 					return obj.Name()
 				}
 			}
@@ -897,6 +896,253 @@ func (pv *pkgVerifier) scanSyntaxOnlyMutations(im *pkgImmutability, syntaxFiles 
 			im.mutatedFunc[fn] = fmt.Sprintf("%s is referenced in a test or build-excluded file of package %s", ident, pv.pass.Pkg.Name())
 		}
 	}
+}
+
+// collectSyntaxRefs walks a syntax-only *ast.File with Go lexical scoping,
+// recording unshadowed identifier references in pkgIdents and selector /
+// composite-literal key names in selectors.
+func collectSyntaxRefs(file *ast.File, pkgIdents, selectors map[string]bool) {
+	var scopes []map[string]bool
+	shadowed := func(name string) bool {
+		for i := len(scopes) - 1; i >= 0; i-- {
+			if scopes[i][name] {
+				return true
+			}
+		}
+		return false
+	}
+	push := func() { scopes = append(scopes, map[string]bool{}) }
+	pop := func() { scopes = scopes[:len(scopes)-1] }
+	bind := func(id *ast.Ident) {
+		if id != nil && id.Name != "_" && len(scopes) > 0 {
+			scopes[len(scopes)-1][id.Name] = true
+		}
+	}
+	bindFields := func(fl *ast.FieldList) {
+		if fl == nil {
+			return
+		}
+		for _, f := range fl.List {
+			for _, name := range f.Names {
+				bind(name)
+			}
+		}
+	}
+
+	var walk func(n ast.Node)
+	walkFieldTypes := func(fl *ast.FieldList) {
+		if fl == nil {
+			return
+		}
+		for _, f := range fl.List {
+			walk(f.Type)
+		}
+	}
+	walk = func(n ast.Node) {
+		if n == nil {
+			return
+		}
+		switch n := n.(type) {
+		case *ast.File:
+			for _, d := range n.Decls {
+				walk(d)
+			}
+		case *ast.FuncDecl:
+			push()
+			if n.Type.TypeParams != nil {
+				bindFields(n.Type.TypeParams)
+				walkFieldTypes(n.Type.TypeParams)
+			}
+			walkFieldTypes(n.Recv)
+			walkFieldTypes(n.Type.Params)
+			walkFieldTypes(n.Type.Results)
+			bindFields(n.Recv)
+			bindFields(n.Type.Params)
+			bindFields(n.Type.Results)
+			walk(n.Body)
+			pop()
+		case *ast.FuncLit:
+			walkFieldTypes(n.Type.Params)
+			walkFieldTypes(n.Type.Results)
+			push()
+			bindFields(n.Type.Params)
+			bindFields(n.Type.Results)
+			walk(n.Body)
+			pop()
+		case *ast.BlockStmt:
+			push()
+			for _, s := range n.List {
+				walk(s)
+			}
+			pop()
+		case *ast.IfStmt:
+			push()
+			walk(n.Init)
+			walk(n.Cond)
+			walk(n.Body)
+			walk(n.Else)
+			pop()
+		case *ast.ForStmt:
+			push()
+			walk(n.Init)
+			walk(n.Cond)
+			walk(n.Post)
+			walk(n.Body)
+			pop()
+		case *ast.RangeStmt:
+			push()
+			walk(n.X)
+			if n.Tok == token.DEFINE {
+				if id, ok := n.Key.(*ast.Ident); ok {
+					bind(id)
+				} else {
+					walk(n.Key)
+				}
+				if id, ok := n.Value.(*ast.Ident); ok {
+					bind(id)
+				} else {
+					walk(n.Value)
+				}
+			} else {
+				walk(n.Key)
+				walk(n.Value)
+			}
+			walk(n.Body)
+			pop()
+		case *ast.SwitchStmt:
+			push()
+			walk(n.Init)
+			walk(n.Tag)
+			if n.Body != nil {
+				for _, s := range n.Body.List {
+					walk(s)
+				}
+			}
+			pop()
+		case *ast.TypeSwitchStmt:
+			push()
+			walk(n.Init)
+			if a, ok := n.Assign.(*ast.AssignStmt); ok && a.Tok == token.DEFINE {
+				for _, r := range a.Rhs {
+					walk(r)
+				}
+				for _, l := range a.Lhs {
+					if id, ok := l.(*ast.Ident); ok {
+						bind(id)
+					} else {
+						walk(l)
+					}
+				}
+			} else {
+				walk(n.Assign)
+			}
+			if n.Body != nil {
+				for _, s := range n.Body.List {
+					walk(s)
+				}
+			}
+			pop()
+		case *ast.CaseClause:
+			for _, e := range n.List {
+				walk(e)
+			}
+			push()
+			for _, s := range n.Body {
+				walk(s)
+			}
+			pop()
+		case *ast.SelectStmt:
+			if n.Body != nil {
+				for _, s := range n.Body.List {
+					walk(s)
+				}
+			}
+		case *ast.CommClause:
+			push()
+			walk(n.Comm)
+			for _, s := range n.Body {
+				walk(s)
+			}
+			pop()
+		case *ast.AssignStmt:
+			for _, r := range n.Rhs {
+				walk(r)
+			}
+			if n.Tok == token.DEFINE {
+				for _, l := range n.Lhs {
+					if id, ok := l.(*ast.Ident); ok {
+						bind(id)
+					} else {
+						walk(l)
+					}
+				}
+			} else {
+				for _, l := range n.Lhs {
+					walk(l)
+				}
+			}
+		case *ast.DeclStmt:
+			walk(n.Decl)
+		case *ast.GenDecl:
+			for _, spec := range n.Specs {
+				switch spec := spec.(type) {
+				case *ast.ValueSpec:
+					walk(spec.Type)
+					for _, v := range spec.Values {
+						walk(v)
+					}
+					if len(scopes) > 0 {
+						for _, name := range spec.Names {
+							bind(name)
+						}
+					}
+				case *ast.TypeSpec:
+					if spec.TypeParams != nil {
+						push()
+						bindFields(spec.TypeParams)
+						walkFieldTypes(spec.TypeParams)
+						walk(spec.Type)
+						pop()
+					} else {
+						walk(spec.Type)
+					}
+					if len(scopes) > 0 {
+						bind(spec.Name)
+					}
+				}
+			}
+		case *ast.SelectorExpr:
+			walk(n.X)
+			if n.Sel != nil {
+				selectors[n.Sel.Name] = true
+			}
+		case *ast.KeyValueExpr:
+			walk(n.Value)
+			if id, ok := n.Key.(*ast.Ident); ok {
+				selectors[id.Name] = true
+				if id.Name != "_" && !shadowed(id.Name) {
+					pkgIdents[id.Name] = true
+				}
+			} else {
+				walk(n.Key)
+			}
+		case *ast.Ident:
+			if n.Name != "_" && !shadowed(n.Name) {
+				pkgIdents[n.Name] = true
+			}
+		default:
+			ast.Inspect(n, func(child ast.Node) bool {
+				if child == n {
+					return true
+				}
+				if child != nil {
+					walk(child)
+				}
+				return false
+			})
+		}
+	}
+	walk(file)
 }
 
 // immutableStructField reports whether field fieldIdx of struct type t

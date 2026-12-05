@@ -26,6 +26,22 @@ trusted:
     reason: A probe; it inspects err and may call Bump on it.
     modifies: []
     runs: [err]
+  # F44 Step 3 (D8): project-trusted functions with empty keeps that could
+  # assert an io.Writer to *bufio.Writer and call Reset(nil).
+  rankbuflib.ExtTouch:
+    reason: A probe; takes io.Writer with empty keeps and no bufio-safe guarantee.
+    requires: ["w != nil"]
+    modifies: ["behind(w)"]
+    runs: [w]
+    vouches: [w]
+    asserts: {w: []}
+  rankbufiobad.ExtReset:
+    reason: A probe; takes io.Writer with empty keeps and no bufio-safe guarantee.
+    requires: ["w != nil"]
+    modifies: ["behind(w)"]
+    runs: [w]
+    vouches: [w]
+    asserts: {w: []}
   # F43, F8 of the review of step 0: a trusted function that calls N of
   # what it is handed, which a verified wrapper hands what it wraps.
   cycles/held/t1lib.Run:

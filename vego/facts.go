@@ -66,10 +66,13 @@ type contractFact struct {
 	DerivedResults bool
 	DerivedStores  bool
 	// OwnKeeps says, for each parameter, the receiver first, whether the
-	// function may keep it, and OwnResults what each result is, by the
-	// analysis of ownership (ownSummary). Nil when it has none.
-	OwnKeeps   []bool
-	OwnResults []OwnResultFact
+	// function may keep it, OwnBufioUnsafe whether it may keep it or hand it
+	// to a callee that is not proven safe for a strictly scoped *bufio.Writer
+	// (D8 of F44), and OwnResults what each result is, by the analysis of
+	// ownership (ownSummary). Nil when it has none.
+	OwnKeeps       []bool
+	OwnBufioUnsafe []bool
+	OwnResults     []OwnResultFact
 	// Calls holds the Calls annotations of the function, which give its
 	// function parameters contracts; see sourcecalls.go.
 	Calls []string
@@ -175,6 +178,7 @@ func (pv *pkgVerifier) publishedContract(fn *funcInfo, excused, verified bool) *
 	fact.DerivedResults, fact.DerivedStores = summary.results, summary.stores
 	if own := pv.ownSummaryOf(fn); own != nil {
 		fact.OwnKeeps = own.keeps
+		fact.OwnBufioUnsafe = own.bufioUnsafe
 		for _, r := range own.results {
 			fact.OwnResults = append(fact.OwnResults, OwnResultFact{Fresh: r.fresh, From: r.from, Inside: r.inside, Unknown: r.unknown})
 		}
