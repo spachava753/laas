@@ -1002,3 +1002,296 @@ func MakeFallthroughDrop(x int) (r SelfFn) {
 		}
 	}
 }
+
+// --- Probe 29: R1 — variadic in-place function literal ---
+
+// MakeInPlaceLitVariadic must refuse variadic in-place literal picking arg 1 (R1).
+//
+// @Ensures r != nil
+func MakeInPlaceLitVariadic() (r SelfFn) {
+	return func(param SelfFn) { // want `cannot verify MakeInPlaceLitVariadic:.*parameter #0 is used 2 times`
+		g := func(fs ...SelfFn) (out SelfFn) {
+			if len(fs) > 1 {
+				return fs[1]
+			}
+			return nil
+		}(nil, param)
+		if g != nil {
+			g(param)
+		}
+	}
+}
+
+// --- Probe 30: R2 — reassigned receiver, reassigned parameter, and copied receiver ---
+
+type valRecvBox struct {
+	fValRecv SelfFn
+}
+
+// @Ensures True
+func (b valRecvBox) Pick(param SelfFn) (out SelfFn) {
+	b = valRecvBox{fValRecv: param}
+	return b.fValRecv
+}
+
+// MakeValRecvAssign must refuse value receiver reassigned to hold param (R2).
+//
+// @Ensures r != nil
+func MakeValRecvAssign() (r SelfFn) {
+	return func(param SelfFn) { // want `cannot verify MakeValRecvAssign:.*parameter #0 is used 2 times`
+		var empty valRecvBox
+		g := empty.Pick(param)
+		if g != nil {
+			g(param)
+		}
+	}
+}
+
+type ptrRecvBox struct {
+	fPtrRecv SelfFn
+}
+
+// @Requires b != nil
+// @Ensures True
+func (b *ptrRecvBox) Pick(param SelfFn) (out SelfFn) {
+	b = &ptrRecvBox{fPtrRecv: param}
+	return b.fPtrRecv
+}
+
+// MakePtrRecvAssign must refuse pointer receiver reassigned to hold param (R2).
+//
+// @Ensures r != nil
+func MakePtrRecvAssign() (r SelfFn) {
+	return func(param SelfFn) { // want `cannot verify MakePtrRecvAssign:.*parameter #0 is used 2 times`
+		empty := &ptrRecvBox{}
+		g := empty.Pick(param)
+		if g != nil {
+			g(param)
+		}
+	}
+}
+
+type paramPtrBox struct {
+	fParamPtr SelfFn
+}
+
+// @Requires b != nil
+// @Ensures True
+func pickParamPtr(b *paramPtrBox, param SelfFn) (out SelfFn) {
+	b = &paramPtrBox{fParamPtr: param}
+	return b.fParamPtr
+}
+
+// MakeParamPtrAssign must refuse pointer parameter reassigned to hold param (R2).
+//
+// @Ensures r != nil
+func MakeParamPtrAssign() (r SelfFn) {
+	return func(param SelfFn) { // want `cannot verify MakeParamPtrAssign:.*parameter #0 is used 2 times`
+		empty := &paramPtrBox{}
+		g := pickParamPtr(empty, param)
+		if g != nil {
+			g(param)
+		}
+	}
+}
+
+// AssignFuncRecv is a defined function type with a contract for Probe 30.
+//
+// @Ensures True
+type AssignFuncRecv func(AssignFuncRecv)
+
+// @Ensures True
+func (f AssignFuncRecv) Call(param AssignFuncRecv) {
+	f = param
+	if f != nil {
+		f(param) // want `this call may not end`
+	}
+}
+
+// MakeFuncRecvAssign must refuse defined-func receiver reassigned before calling f(param) (R2).
+//
+// @Ensures r != nil
+func MakeFuncRecvAssign() (r AssignFuncRecv) {
+	return func(param AssignFuncRecv) { // want `cannot verify MakeFuncRecvAssign:.*parameter #0 is used 2 times`
+		var empty AssignFuncRecv
+		empty.Call(param)
+	}
+}
+
+type copyRecvBox struct {
+	fCopyRecv SelfFn
+}
+
+// @Ensures True
+func (b copyRecvBox) GetCopy() (out SelfFn) {
+	v := b
+	return v.fCopyRecv
+}
+
+// MakeCopyRecv must refuse returning a field through a copy of the receiver (R2b).
+//
+// @Ensures r != nil
+func MakeCopyRecv() (r SelfFn) {
+	return func(param SelfFn) { // want `cannot verify MakeCopyRecv:.*parameter #0 is used 2 times`
+		b := copyRecvBox{fCopyRecv: param}
+		g := b.GetCopy()
+		if g != nil {
+			g(param)
+		}
+	}
+}
+
+// --- Probe 31: R3 — recvIsOurRecv after reassignment and promoted embedded shadowing ---
+
+type helperRecvBox struct {
+	fHelperRecv SelfFn
+}
+
+// @Ensures True
+func (b helperRecvBox) Inner() (out SelfFn) {
+	return b.fHelperRecv
+}
+
+// @Ensures True
+func (b helperRecvBox) Outer(param SelfFn) (out SelfFn) {
+	b = helperRecvBox{fHelperRecv: param}
+	return b.Inner()
+}
+
+// MakeRecvAssignCallHelper must refuse reassigned receiver calling helper method (R3).
+//
+// @Ensures r != nil
+func MakeRecvAssignCallHelper() (r SelfFn) {
+	return func(param SelfFn) { // want `cannot verify MakeRecvAssignCallHelper:.*parameter #0 is used 2 times`
+		var empty helperRecvBox
+		g := empty.Outer(param)
+		if g != nil {
+			g(param)
+		}
+	}
+}
+
+// ShadowSelfFn is a distinct self-taking function type with a contract for Probe 31.
+//
+// @Ensures True
+type ShadowSelfFn func(ShadowSelfFn)
+
+type embedInnerBox struct {
+	fEmbed ShadowSelfFn
+}
+
+// @Ensures True
+func (i embedInnerBox) Inner() (out ShadowSelfFn) {
+	return i.fEmbed
+}
+
+type embedOuterBox struct {
+	embedInnerBox
+	fEmbed ShadowSelfFn
+}
+
+// @Ensures True
+func (o embedOuterBox) Get() (out ShadowSelfFn) {
+	return o.Inner()
+}
+
+// MakeRecvEmbedShadow must refuse promoted embedded method whose field name
+// collides with an outer field (R3).
+//
+// @Ensures r != nil
+func MakeRecvEmbedShadow() (r ShadowSelfFn) {
+	return func(param ShadowSelfFn) { // want `cannot verify MakeRecvEmbedShadow:.*parameter #0 is used 2 times`
+		o := embedOuterBox{embedInnerBox: embedInnerBox{fEmbed: param}}
+		g := o.Get()
+		if g != nil {
+			g(param)
+		}
+	}
+}
+
+// --- Probe 32: R4 — value receiver crossing a mutable intermediate pointer field ---
+
+type midPtrInner struct {
+	fMidLeaf Fn
+}
+
+type midPtrMid struct {
+	qMid *midPtrInner
+}
+
+type midPtrOuter struct {
+	pMid *midPtrMid
+}
+
+func mutateMidPtr(m *midPtrMid, in *midPtrInner) { m.qMid = in }
+
+// @Requires o.pMid != nil And o.pMid.qMid != nil
+// @Ensures True
+func (o midPtrOuter) Run() {
+	if o.pMid.qMid.fMidLeaf != nil {
+		o.pMid.qMid.fMidLeaf() // want `this call may not end`
+	}
+}
+
+// MakeValRecvMidPtr must refuse value conversion when an intermediate field
+// behind a pointer is mutated (R4).
+//
+// @Ensures out != nil
+func MakeValRecvMidPtr(f Fn) (out Runner) {
+	m := &midPtrMid{qMid: &midPtrInner{fMidLeaf: f}}
+	return midPtrOuter{pMid: m} // want `cannot verify MakeValRecvMidPtr:.*field midPtrMid\.qMid is not immutable`
+}
+
+type prePtrInner struct {
+	fPreLeaf Fn
+}
+
+type prePtrOuter struct {
+	pPre *prePtrInner
+}
+
+func mutatePrePtr(o *prePtrOuter, in *prePtrInner) { o.pPre = in }
+
+// @Requires o.pPre != nil
+// @Ensures True
+func (o prePtrOuter) Run() {
+	if o.pPre.fPreLeaf != nil {
+		o.pPre.fPreLeaf() // want `this call may not end`
+	}
+}
+
+// MakePtrConvPrePtrMut must refuse pointer conversion &prePtrOuter{...} when
+// the pre-pointer field pPre is mutated, even though fPreLeaf is immutable (R4).
+//
+// @Ensures out != nil
+func MakePtrConvPrePtrMut(f Fn) (out Runner) {
+	in := &prePtrInner{fPreLeaf: f}
+	return &prePtrOuter{pPre: in} // want `cannot verify MakePtrConvPrePtrMut:.*converting pointer \*prePtrOuter`
+}
+
+// --- Probe 33: R5 — interface method value duplication ---
+
+// SelfReceiver is an interface whose method takes another SelfReceiver.
+type SelfReceiver interface {
+	// @Requires True
+	// @Ensures True
+	Apply(other SelfReceiver)
+}
+
+// SelfReceiverFn is a contracted function type taking SelfReceiver.
+//
+// @Ensures True
+type SelfReceiverFn func(SelfReceiver)
+
+// MakeIfaceMethodValueDup must refuse calling an interface method value with
+// its own receiver s (R5).
+//
+// @Ensures r != nil
+func MakeIfaceMethodValueDup() (r SelfReceiverFn) {
+	return func(s SelfReceiver) { // want `cannot verify MakeIfaceMethodValueDup:.*parameter #0 is used 2 times`
+		if s != nil {
+			var f SelfReceiverFn = s.Apply
+			f(s)
+		}
+	}
+}

@@ -608,7 +608,11 @@ func (pv *pkgVerifier) scanMutations(im *pkgImmutability) {
 				if s := pv.info.Selections[n]; s != nil && s.Kind() == types.MethodVal {
 					if sig, ok := s.Obj().Type().(*types.Signature); ok && sig.Recv() != nil && isPointerRecv(sig) {
 						inner := ast.Unparen(n.X)
-						markValueAddr(inner, fmt.Sprintf("pointer method %s is selected on %s", n.Sel.Name, types.ExprString(inner)))
+						if xt := pv.info.TypeOf(inner); xt != nil {
+							if _, isPtr := ptrElem(xt); !isPtr {
+								markValueAddr(inner, fmt.Sprintf("pointer method %s is selected on %s", n.Sel.Name, types.ExprString(inner)))
+							}
+						}
 					}
 				}
 			case *ast.CallExpr:
@@ -2258,8 +2262,13 @@ func (pv *pkgVerifier) bodyVarMutations(ft *ast.FuncType, root ast.Node) (assign
 		case *ast.SelectorExpr:
 			if s := pv.info.Selections[n]; s != nil && s.Kind() == types.MethodVal {
 				if sig, ok := s.Obj().Type().(*types.Signature); ok && sig.Recv() != nil && isPointerRecv(sig) {
-					if v := rootValueVar(pv.info, n.X); v != nil {
-						addressed[v] = true
+					inner := ast.Unparen(n.X)
+					if xt := pv.info.TypeOf(inner); xt != nil {
+						if _, isPtr := ptrElem(xt); !isPtr {
+							if v := rootValueVar(pv.info, inner); v != nil {
+								addressed[v] = true
+							}
+						}
 					}
 				}
 			}
@@ -2351,9 +2360,15 @@ func (pv *pkgVerifier) analyzeFuncBody(r *pkgRanks, obj *types.Func, ft *ast.Fun
 			w.params = append(w.params, recv)
 			w.paramIndex[recv] = idx
 			// Receiver as a whole gets 1*c_T (so passing receiver whole to an
-			// indirect call forms a self-loop T -> T and is rejected).
+			// indirect call forms a self-loop T -> T and is rejected), plus
+			// 1*r_0 when it can hold code so static calls returning a copy of
+			// the receiver preserve the receiver argument's rank.
 			node := rankNodeForType(recv.Type())
-			env.vars[recv] = rankSet{{localC: map[rankNode]int{node: 1}}}
+			if holdsCode(recv.Type(), map[types.Type]bool{}) {
+				env.vars[recv] = rankSet{{params: map[int]int{0: 1}, localC: map[rankNode]int{node: 1}}}
+			} else {
+				env.vars[recv] = rankSet{{localC: map[rankNode]int{node: 1}}}
+			}
 			idx++
 		}
 		for p := range sig.Params().Variables() {
@@ -2962,6 +2977,12 @@ func (w *rankWalker) assignTarget(lhs ast.Expr, tok token.Token, rs rankSet, fm 
 			}
 			return
 		}
+		if !w.isOwnLocalVar(v) {
+			if holdsCode(v.Type(), map[types.Type]bool{}) {
+				w.invalidateMutableContainers(env, fmt.Sprintf("assignment to captured variable %s", v.Name()))
+			}
+			return
+		}
 		if w.hasGoto && holdsCode(v.Type(), map[types.Type]bool{}) && w.assigned[v] {
 			env.vars[v] = unboundedRankSet("reassigned variable in function with goto")
 			delete(env.fields, v)
@@ -2989,7 +3010,7 @@ func (w *rankWalker) assignTarget(lhs ast.Expr, tok token.Token, rs rankSet, fm 
 		// populate all sibling fields from env.vars[v] before allocating
 		// env.fields[v] so unwritten fields keep their prior rank (F2).
 		if id, ok := ast.Unparen(lhs.X).(*ast.Ident); ok {
-			if v, ok := w.pv.info.Uses[id].(*types.Var); ok && !v.IsField() && !w.addressed[v] && isStructType(v.Type()) {
+			if v, ok := w.pv.info.Uses[id].(*types.Var); ok && w.isOwnLocalVar(v) && !w.addressed[v] && isStructType(v.Type()) {
 				if env.fields[v] == nil {
 					base := env.vars[v]
 					if len(base) == 0 {
@@ -3011,7 +3032,7 @@ func (w *rankWalker) assignTarget(lhs ast.Expr, tok token.Token, rs rankSet, fm 
 		// Nested value-struct or local-array field mutation (e.g. s.inner.f = rs,
 		// a[0].f = rs): fold rs into the root local variable's rank too.
 		if rv := rootValueVar(w.pv.info, lhs); rv != nil {
-			if rv.Parent() != w.pv.pass.Pkg.Scope() && holdsCode(rv.Type(), map[types.Type]bool{}) {
+			if w.isOwnLocalVar(rv) && holdsCode(rv.Type(), map[types.Type]bool{}) {
 				delete(env.fields, rv)
 				if w.addressed[rv] {
 					w.invalidateMutableContainers(env, fmt.Sprintf("store into addressed %s", types.ExprString(lhs)))
@@ -3029,7 +3050,7 @@ func (w *rankWalker) assignTarget(lhs ast.Expr, tok token.Token, rs rankSet, fm 
 		w.evalExpr(lhs.X, env)
 		w.evalExpr(lhs.Index, env)
 		if rv := rootValueVar(w.pv.info, lhs); rv != nil {
-			if rv.Parent() != w.pv.pass.Pkg.Scope() && holdsCode(rv.Type(), map[types.Type]bool{}) {
+			if w.isOwnLocalVar(rv) && holdsCode(rv.Type(), map[types.Type]bool{}) {
 				delete(env.fields, rv)
 				if w.addressed[rv] {
 					w.invalidateMutableContainers(env, fmt.Sprintf("store into addressed %s", types.ExprString(lhs)))
@@ -3051,35 +3072,35 @@ func (w *rankWalker) assignTarget(lhs ast.Expr, tok token.Token, rs rankSet, fm 
 	}
 }
 
+// isOwnLocalVar reports whether v is a local variable declared in the function
+// or escaping literal currently being walked (not a package global or outer capture).
+func (w *rankWalker) isOwnLocalVar(v *types.Var) bool {
+	if v == nil || v.IsField() || v.Parent() == w.pv.pass.Pkg.Scope() {
+		return false
+	}
+	if w.outerBody != nil && (v.Pos() < w.litStart || v.Pos() >= w.litEnd) {
+		return false
+	}
+	return true
+}
+
 // recordDefer evaluates a defer statement's callee and arguments now and
 // schedules the deferred call to execute (with D1 invalidation) at exit.
 func (w *rankWalker) recordDefer(call *ast.CallExpr, env *rankEnv) {
 	// Evaluate operands now; record call to fire at function exit.
 	tv := w.pv.info.Types[call.Fun]
 	if tv.IsType() || tv.IsBuiltin() {
-		for _, arg := range call.Args {
-			w.evalExpr(arg, env)
-		}
+		w.evalCallArgs(call, nil, env)
 		return
 	}
 	if lit, ok := ast.Unparen(call.Fun).(*ast.FuncLit); ok {
-		var argRanks []rankSet
-		var argTypes []types.Type
-		for _, arg := range call.Args {
-			argRanks = append(argRanks, w.evalExpr(arg, env))
-			argTypes = append(argTypes, w.pv.info.TypeOf(arg))
-		}
+		argRanks, _, argTypes := w.evalCallArgs(call, nil, env)
 		env.deferred = append(env.deferred, deferredRankCall{call: call, inPlace: lit, argRanks: argRanks, argTypes: argTypes})
 		return
 	}
 	if id, ok := ast.Unparen(call.Fun).(*ast.Ident); ok {
 		if v, ok := w.pv.info.Uses[id].(*types.Var); ok && w.boundLits[v] != nil {
-			var argRanks []rankSet
-			var argTypes []types.Type
-			for _, arg := range call.Args {
-				argRanks = append(argRanks, w.evalExpr(arg, env))
-				argTypes = append(argTypes, w.pv.info.TypeOf(arg))
-			}
+			argRanks, _, argTypes := w.evalCallArgs(call, nil, env)
 			env.deferred = append(env.deferred, deferredRankCall{call: call, inPlace: w.boundLits[v], argRanks: argRanks, argTypes: argTypes})
 			return
 		}
@@ -3093,10 +3114,9 @@ func (w *rankWalker) recordDefer(call *ast.CallExpr, env *rankEnv) {
 				argTypes = append(argTypes, w.pv.info.TypeOf(sel.X))
 			}
 		}
-		for _, arg := range call.Args {
-			argRanks = append(argRanks, w.evalExpr(arg, env))
-			argTypes = append(argTypes, w.pv.info.TypeOf(arg))
-		}
+		callRanks, _, callTypes := w.evalCallArgs(call, nil, env)
+		argRanks = append(argRanks, callRanks...)
+		argTypes = append(argTypes, callTypes...)
 		env.deferred = append(env.deferred, deferredRankCall{call: call, staticFn: callee, argRanks: argRanks, argTypes: argTypes})
 		return
 	}
@@ -3124,12 +3144,7 @@ func (w *rankWalker) recordDefer(call *ast.CallExpr, env *rankEnv) {
 	} else {
 		funRank = w.evalExpr(call.Fun, env)
 	}
-	var argRanks []rankSet
-	var argTypes []types.Type
-	for _, arg := range call.Args {
-		argRanks = append(argRanks, w.evalExpr(arg, env))
-		argTypes = append(argTypes, w.pv.info.TypeOf(arg))
-	}
+	argRanks, _, argTypes := w.evalCallArgs(call, nil, env)
 	env.deferred = append(env.deferred, deferredRankCall{call: call, funRank: funRank, argRanks: argRanks, argTypes: argTypes})
 }
 
@@ -3159,6 +3174,9 @@ func (w *rankWalker) runDeferred(env *rankEnv) {
 }
 
 func (w *rankWalker) isCallingFuncReceiver(fun ast.Expr) bool {
+	if w.recvVar == nil || w.assigned[w.recvVar] || w.addressed[w.recvVar] {
+		return false
+	}
 	fun = ast.Unparen(fun)
 	if !w.recvIsPtr {
 		if _, isSig := w.recvType.Underlying().(*types.Signature); !isSig {
@@ -3641,7 +3659,7 @@ func (w *rankWalker) evalFieldSelect(e *ast.SelectorExpr, sel *types.Selection, 
 	}
 
 	// Case 1: Selecting a field (direct or nested inline) of the method's own receiver `r.a.f`.
-	if w.recvVar != nil {
+	if w.recvVar != nil && !w.assigned[w.recvVar] && !w.addressed[w.recvVar] {
 		if chain, ok := recvFieldChain(w.pv.info, e, w.recvVar); ok {
 			return w.evalReceiverFieldChain(e, chain)
 		}
@@ -3650,7 +3668,7 @@ func (w *rankWalker) evalFieldSelect(e *ast.SelectorExpr, sel *types.Selection, 
 	// Case 2: Selecting a field of a parameter `p.f` (for static helper methods like `d.flush()`).
 	if id, ok := ast.Unparen(e.X).(*ast.Ident); ok {
 		if v, ok := w.pv.info.Uses[id].(*types.Var); ok {
-			if pIdx, isParam := w.paramIndex[v]; isParam && v != w.recvVar {
+			if pIdx, isParam := w.paramIndex[v]; isParam && v != w.recvVar && !w.assigned[v] && !w.addressed[v] {
 				// If p is a *S with immutable field f, preserve paramField so a static
 				// caller passing its own receiver `flush(e)` avoids a false self-loop.
 				if elem, isPtr := ptrElem(v.Type()); isPtr && len(sel.Index()) == 1 {
@@ -3732,36 +3750,31 @@ func (w *rankWalker) evalReceiverFieldChain(e *ast.SelectorExpr, chain []fieldSt
 		return fieldRankSet(fieldKey{kind: fieldKeyRecv, field: fieldPath})
 	}
 	// Value receiver `(s S) M()`: direct & inline-struct fields are frozen in a
-	// value conversion `S{...}` (D3), while pointer conversion `*S` needs Rule 3!
-	if crossesPointerField(w.recvType, allIdx) {
-		// Behind a pointer field inside a value struct: must satisfy Rule 3 from the pointer on!
-		cur := w.recvType
-		for i := 0; i < len(allIdx)-1; i++ {
-			if el, isPtr := ptrElem(cur); isPtr {
-				cur = el
-			}
-			u, ok := cur.Underlying().(*types.Struct)
-			if !ok || allIdx[i] >= u.NumFields() {
-				return unboundedRankSet(fmt.Sprintf("field %s is behind mutable pointer", types.ExprString(e)))
-			}
-			cur = u.Field(allIdx[i]).Type()
-		}
+	// value conversion `S{...}` (D3), while pointer conversion `*S` needs Rule 3
+	// on every step. Once a chain crosses a pointer field, every step behind
+	// that pointer (both intermediate and final) lives on the heap and must
+	// satisfy Rule 3 immutability unconditionally (R4).
+	cur := w.recvType
+	crossedPtr := false
+	for _, idx := range allIdx {
 		if el, isPtr := ptrElem(cur); isPtr {
+			crossedPtr = true
 			cur = el
 		}
-		if ok, why := w.pv.immutableStructField(cur, allIdx[len(allIdx)-1]); !ok {
-			return unboundedRankSet(why)
+		if ok, why := w.pv.immutableStructField(cur, idx); !ok {
+			if crossedPtr {
+				return unboundedRankSet(why)
+			}
+			w.valRecvOnly = true
+			if w.valRecvWhy == "" {
+				w.valRecvWhy = why
+			}
 		}
-		return fieldRankSet(fieldKey{kind: fieldKeyRecv, field: fieldPath})
-	}
-	// Direct or inline-struct field of value receiver: frozen for value conversion!
-	// Record valRecvOnly if full Rule 3 immutability does NOT hold (so converting *S
-	// by pointer is still refused per D3).
-	if ok, why := w.checkPathImmutableWhy(w.recvType, allIdx); !ok {
-		w.valRecvOnly = true
-		if w.valRecvWhy == "" {
-			w.valRecvWhy = why
+		u, ok := cur.Underlying().(*types.Struct)
+		if !ok || idx >= u.NumFields() {
+			return unboundedRankSet(fmt.Sprintf("field %s is behind mutable pointer", types.ExprString(e)))
 		}
+		cur = u.Field(idx).Type()
 	}
 	return fieldRankSet(fieldKey{kind: fieldKeyRecv, field: fieldPath})
 }
@@ -3784,20 +3797,15 @@ func (w *rankWalker) checkPathImmutableWhy(base types.Type, index []int) (bool, 
 	return true, ""
 }
 
-func crossesPointerField(base types.Type, index []int) bool {
-	cur := base
-	for i := 0; i < len(index)-1; i++ {
-		if _, isPtr := ptrElem(cur); isPtr {
-			return true
-		}
-		u, ok := cur.Underlying().(*types.Struct)
-		if !ok || index[i] >= u.NumFields() {
-			return true
-		}
-		cur = u.Field(index[i]).Type()
+func derefUnalias(t types.Type) types.Type {
+	if t == nil {
+		return nil
 	}
-	_, isPtr := ptrElem(cur)
-	return isPtr
+	t = types.Unalias(t)
+	if elem, isPtr := ptrElem(t); isPtr {
+		return types.Unalias(elem)
+	}
+	return t
 }
 
 func isVarRoot(info *types.Info, e ast.Expr, target *types.Var) bool {
@@ -3840,6 +3848,9 @@ func (w *rankWalker) namedFuncValueRank(fn *types.Func) rankSet {
 // methodValueRank computes the symbolic rank of a method value x.M, combining
 // the receiver's fields with the method's local or imported conversion overhead.
 func (w *rankWalker) methodValueRank(m *types.Func, recvType types.Type, xRank rankSet, xFields map[string]rankSet) rankSet {
+	if isIfaceMethod(m) {
+		return xRank
+	}
 	origin := w.pv.originOf(m)
 	sig := origin.Type().(*types.Signature)
 	_, recvIsPtr := ptrElem(sig.Recv().Type())
@@ -3893,23 +3904,57 @@ func (w *rankWalker) methodValueRank(m *types.Func, recvType types.Type, xRank r
 	return unboundedRankSet(fmt.Sprintf("%s has no contract", origin.Name()))
 }
 
+// bindFuncLitParams extracts parameter variables from lit in positional order
+// (using nil for unnamed parameters) and reports whether lit is variadic.
+func bindFuncLitParams(info *types.Info, lit *ast.FuncLit) ([]*types.Var, bool) {
+	var params []*types.Var
+	if lit.Type.Params != nil {
+		for _, field := range lit.Type.Params.List {
+			if len(field.Names) == 0 {
+				params = append(params, nil)
+				continue
+			}
+			for _, name := range field.Names {
+				v, _ := info.Defs[name].(*types.Var)
+				params = append(params, v)
+			}
+		}
+	}
+	sig, _ := info.TypeOf(lit).(*types.Signature)
+	return params, sig != nil && sig.Variadic()
+}
+
+// argRankForParam returns the rank bound to parameter i, joining all packed
+// variadic arguments when variadic is true and i is the final parameter (R1).
+func argRankForParam(i int, params []*types.Var, variadic bool, argRanks []rankSet) rankSet {
+	p := params[i]
+	if p == nil || !holdsCode(p.Type(), map[types.Type]bool{}) {
+		return zeroRankSet()
+	}
+	if variadic && i == len(params)-1 {
+		rs := zeroRankSet()
+		for k := i; k < len(argRanks); k++ {
+			rs = rankSetJoin(rs, argRanks[k])
+		}
+		return rs
+	}
+	if i < len(argRanks) {
+		return argRanks[i]
+	}
+	return zeroRankSet()
+}
+
 // evalInPlaceLit evaluates a direct or callback-handed in-place function
 // literal inline with its argument ranks, isolating its own defer stack.
 func (w *rankWalker) evalInPlaceLit(lit *ast.FuncLit, argRanks []rankSet, env *rankEnv) []rankSet {
 	// Bind literal parameters to argument ranks in env (restoring after).
-	var params []*types.Var
-	if lit.Type.Params != nil {
-		for _, field := range lit.Type.Params.List {
-			for _, name := range field.Names {
-				if v, ok := w.pv.info.Defs[name].(*types.Var); ok {
-					params = append(params, v)
-				}
-			}
-		}
-	}
+	params, variadic := bindFuncLitParams(w.pv.info, lit)
 	saved := map[*types.Var]rankSet{}
 	savedFields := map[*types.Var]map[string]rankSet{}
 	for i, p := range params {
+		if p == nil {
+			continue
+		}
 		if prev, ok := env.vars[p]; ok {
 			saved[p] = prev
 		}
@@ -3917,11 +3962,7 @@ func (w *rankWalker) evalInPlaceLit(lit *ast.FuncLit, argRanks []rankSet, env *r
 			savedFields[p] = prevF
 		}
 		delete(env.fields, p)
-		if i < len(argRanks) && holdsCode(p.Type(), map[types.Type]bool{}) {
-			env.vars[p] = argRanks[i]
-		} else {
-			env.vars[p] = zeroRankSet()
-		}
+		env.vars[p] = argRankForParam(i, params, variadic, argRanks)
 	}
 	var results []*types.Var
 	if lit.Type.Results != nil {
@@ -3965,6 +4006,9 @@ func (w *rankWalker) evalInPlaceLit(lit *ast.FuncLit, argRanks []rankSet, env *r
 	w.loopContinues = savedConts
 	w.breakTargets = savedBrks
 	for _, p := range params {
+		if p == nil {
+			continue
+		}
 		if prev, ok := saved[p]; ok {
 			env.vars[p] = prev
 		} else {
@@ -3999,6 +4043,42 @@ func (w *rankWalker) evalInPlaceLit(lit *ast.FuncLit, argRanks []rankSet, env *r
 	return res
 }
 
+// evalCallArgs evaluates call.Args, expanding a single multi-return call
+// argument (f(pair())) into its tuple elements (R5).
+func (w *rankWalker) evalCallArgs(call *ast.CallExpr, handedSet map[ast.Expr]bool, env *rankEnv) ([]rankSet, []map[string]rankSet, []types.Type) {
+	if len(call.Args) == 1 {
+		if tup, ok := w.pv.info.TypeOf(call.Args[0]).(*types.Tuple); ok && tup.Len() > 1 {
+			vals := w.evalMulti(call.Args[0], tup.Len(), env)
+			argRanks := make([]rankSet, tup.Len())
+			argFields := make([]map[string]rankSet, tup.Len())
+			argTypes := make([]types.Type, tup.Len())
+			for i := range tup.Len() {
+				argRanks[i] = vals[i]
+				argTypes[i] = tup.At(i).Type()
+			}
+			return argRanks, argFields, argTypes
+		}
+	}
+	argRanks := make([]rankSet, 0, len(call.Args))
+	argFields := make([]map[string]rankSet, 0, len(call.Args))
+	argTypes := make([]types.Type, 0, len(call.Args))
+	for _, arg := range call.Args {
+		if handedSet != nil && handedSet[arg] {
+			if _, ok := ast.Unparen(arg).(*ast.FuncLit); ok {
+				argRanks = append(argRanks, zeroRankSet())
+				argFields = append(argFields, nil)
+				argTypes = append(argTypes, w.pv.info.TypeOf(arg))
+				continue
+			}
+		}
+		ar, af := w.evalExprWithFields(arg, env)
+		argRanks = append(argRanks, ar)
+		argFields = append(argFields, af)
+		argTypes = append(argTypes, w.pv.info.TypeOf(arg))
+	}
+	return argRanks, argFields, argTypes
+}
+
 // evalCall evaluates a call expression (type conversions, builtins with D1
 // invalidation, static calls, in-place literals, recursive closures, and
 // indirect calls) and returns the rankSets of its results.
@@ -4022,10 +4102,7 @@ func (w *rankWalker) evalCall(call *ast.CallExpr, env *rankEnv) []rankSet {
 	// Builtin call.
 	if tv.IsBuiltin() {
 		id, _ := ast.Unparen(call.Fun).(*ast.Ident)
-		var argRanks []rankSet
-		for _, arg := range call.Args {
-			argRanks = append(argRanks, w.evalExpr(arg, env))
-		}
+		w.evalCallArgs(call, nil, env)
 		if id != nil {
 			switch id.Name {
 			case "append":
@@ -4057,27 +4134,18 @@ func (w *rankWalker) evalCall(call *ast.CallExpr, env *rankEnv) []rankSet {
 
 	// Direct in-place function literal call: func(...){...}(args...)
 	if lit, ok := ast.Unparen(call.Fun).(*ast.FuncLit); ok {
-		var argRanks []rankSet
-		for _, arg := range call.Args {
-			argRanks = append(argRanks, w.evalExpr(arg, env))
-		}
+		argRanks, _, _ := w.evalCallArgs(call, nil, env)
 		return w.evalInPlaceLit(lit, argRanks, env)
 	}
 	// Local variable bound to an in-place literal or recursive closure.
 	if id, ok := ast.Unparen(call.Fun).(*ast.Ident); ok {
 		if v, ok := w.pv.info.Uses[id].(*types.Var); ok {
 			if lit := w.boundLits[v]; lit != nil {
-				var argRanks []rankSet
-				for _, arg := range call.Args {
-					argRanks = append(argRanks, w.evalExpr(arg, env))
-				}
+				argRanks, _, _ := w.evalCallArgs(call, nil, env)
 				return w.evalInPlaceLit(lit, argRanks, env)
 			}
 			if rc := w.pv.closureVars[v]; rc != nil && rc.lit != nil {
-				var argRanks []rankSet
-				for _, arg := range call.Args {
-					argRanks = append(argRanks, w.evalExpr(arg, env))
-				}
+				argRanks, _, _ := w.evalCallArgs(call, nil, env)
 				return w.evalRecClosureCall(rc, argRanks, env)
 			}
 		}
@@ -4115,9 +4183,9 @@ func (w *rankWalker) evalCall(call *ast.CallExpr, env *rankEnv) []rankSet {
 		funRank = w.evalExpr(call.Fun, env)
 	}
 	total := funRank
-	for _, arg := range call.Args {
-		ar := w.evalExpr(arg, env)
-		if holdsCode(w.pv.info.TypeOf(arg), map[types.Type]bool{}) {
+	argRanks, _, argTypes := w.evalCallArgs(call, nil, env)
+	for i, ar := range argRanks {
+		if i < len(argTypes) && holdsCode(argTypes[i], map[types.Type]bool{}) {
 			total = rankSetAdd(total, ar)
 		}
 	}
@@ -4145,27 +4213,17 @@ func (w *rankWalker) evalCall(call *ast.CallExpr, env *rankEnv) []rankSet {
 // self-call arguments, isolating its own defer stack.
 func (w *rankWalker) evalRecClosureCall(rc *recClosure, argRanks []rankSet, env *rankEnv) []rankSet {
 	// Walk recursive closure with bounded widening on self-calls.
-	var params []*types.Var
-	if rc.lit.Type.Params != nil {
-		for _, field := range rc.lit.Type.Params.List {
-			for _, name := range field.Names {
-				if v, ok := w.pv.info.Defs[name].(*types.Var); ok {
-					params = append(params, v)
-				}
-			}
-		}
-	}
+	params, variadic := bindFuncLitParams(w.pv.info, rc.lit)
 	savedBound := w.pv.closureVars[rc.variable]
 	// Temporarily prevent infinite recursion by breaking direct self-calls with widening.
 	// Walk closure body once with current argRanks; if it calls itself again, any rank
 	// increase widens to unbounded.
 	subEnv := env.clone()
 	for i, p := range params {
-		if i < len(argRanks) && holdsCode(p.Type(), map[types.Type]bool{}) {
-			subEnv.vars[p] = argRanks[i]
-		} else {
-			subEnv.vars[p] = zeroRankSet()
+		if p == nil {
+			continue
 		}
+		subEnv.vars[p] = argRankForParam(i, params, variadic, argRanks)
 	}
 	_ = savedBound
 	// Temporarily swap closureVars entry to nil so self-call doesn't infinitely recurse;
@@ -4178,10 +4236,11 @@ func (w *rankWalker) evalRecClosureCall(rc *recClosure, argRanks []rankSet, env 
 				return true
 			}
 			if id, ok := ast.Unparen(c.Fun).(*ast.Ident); ok && w.pv.info.Uses[id] == rc.variable {
-				for i, a := range c.Args {
-					if i < len(params) && holdsCode(params[i].Type(), map[types.Type]bool{}) {
-						ar := w.evalExpr(a, subEnv)
-						subEnv.vars[params[i]], _ = rankSetWiden(subEnv.vars[params[i]], ar, fmt.Sprintf("recursive closure %s amplifies rank", rc.variable.Name()))
+				callArgRanks, _, _ := w.evalCallArgs(c, nil, subEnv)
+				for i, p := range params {
+					if p != nil && holdsCode(p.Type(), map[types.Type]bool{}) {
+						ar := argRankForParam(i, params, variadic, callArgRanks)
+						subEnv.vars[p], _ = rankSetWiden(subEnv.vars[p], ar, fmt.Sprintf("recursive closure %s amplifies rank", rc.variable.Name()))
 					}
 				}
 			}
@@ -4189,7 +4248,7 @@ func (w *rankWalker) evalRecClosureCall(rc *recClosure, argRanks []rankSet, env 
 		})
 		same := true
 		for _, p := range params {
-			if !subEnv.vars[p].equal(prevVars[p]) {
+			if p != nil && !subEnv.vars[p].equal(prevVars[p]) {
 				same = false
 				break
 			}
@@ -4249,7 +4308,6 @@ func (w *rankWalker) evalStaticCall(call *ast.CallExpr, callee *types.Func, env 
 	sig := callee.Type().(*types.Signature)
 	var argRanks []rankSet
 	var argFields []map[string]rankSet
-	var argExprs []ast.Expr
 
 	// Evaluate receiver first if method.
 	if sig.Recv() != nil {
@@ -4257,7 +4315,6 @@ func (w *rankWalker) evalStaticCall(call *ast.CallExpr, callee *types.Func, env 
 			rr, rf := w.evalExprWithFields(sel.X, env)
 			argRanks = append(argRanks, rr)
 			argFields = append(argFields, rf)
-			argExprs = append(argExprs, sel.X)
 		}
 	}
 	// Identify handed callback args (in-place literals under calls / Calls,
@@ -4267,20 +4324,9 @@ func (w *rankWalker) evalStaticCall(call *ast.CallExpr, callee *types.Func, env 
 	for _, h := range w.pv.rankHandedArgs(call) {
 		handedSet[h] = true
 	}
-	for _, arg := range call.Args {
-		if handedSet[arg] {
-			if _, ok := ast.Unparen(arg).(*ast.FuncLit); ok {
-				argRanks = append(argRanks, zeroRankSet())
-				argFields = append(argFields, nil)
-				argExprs = append(argExprs, arg)
-				continue
-			}
-		}
-		ar, af := w.evalExprWithFields(arg, env)
-		argRanks = append(argRanks, ar)
-		argFields = append(argFields, af)
-		argExprs = append(argExprs, arg)
-	}
+	callRanks, callFields, _ := w.evalCallArgs(call, handedSet, env)
+	argRanks = append(argRanks, callRanks...)
+	argFields = append(argFields, callFields...)
 
 	return w.applyStaticCall(call, callee, argRanks, argFields, env)
 }
@@ -4339,9 +4385,21 @@ func (w *rankWalker) applyStaticCall(call *ast.CallExpr, callee *types.Func, arg
 		// and its trusted entry demand (matching findValueCallers).
 		sum := w.r.funcs[origin]
 		recvIsOurRecv := false
-		if sig.Recv() != nil && w.recvVar != nil {
+		if sig.Recv() != nil && w.recvVar != nil && !w.assigned[w.recvVar] && !w.addressed[w.recvVar] {
 			if sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr); ok && isVarRoot(w.pv.info, sel.X, w.recvVar) {
-				recvIsOurRecv = true
+				if s := w.pv.info.Selections[sel]; s != nil && len(s.Index()) == 1 &&
+					types.Identical(derefUnalias(sig.Recv().Type()), derefUnalias(w.recvType)) {
+					_, calleeRecvPtr := ptrElem(sig.Recv().Type())
+					if !w.recvIsPtr || calleeRecvPtr || !sum.valRecvOnly {
+						recvIsOurRecv = true
+					}
+				}
+			}
+		}
+		if recvIsOurRecv && sum.valRecvOnly && !w.recvIsPtr {
+			w.valRecvOnly = true
+			if w.valRecvWhy == "" {
+				w.valRecvWhy = sum.valRecvWhy
 			}
 		}
 		subDemand := w.substituteLocalRankSet(sum.demand, argRanks, argFields, recvIsOurRecv, sig)
