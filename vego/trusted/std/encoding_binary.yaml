@@ -1,0 +1,200 @@
+version: 1
+
+trusted:
+  (encoding/binary.littleEndian).Uint16:
+    reason: >-
+      Read from the source of Go 1.26.6 and 1.27.3 (encoding/binary/binary.go):
+      indexes b[0] and b[1], panicking if len(b) < 2, and writes nothing.
+    requires:
+      - "|b| >= 2"
+    modifies: []
+
+  (encoding/binary.littleEndian).Uint32:
+    reason: >-
+      Read from the source of Go 1.26.6 and 1.27.3 (encoding/binary/binary.go):
+      indexes b[0..3], panicking if len(b) < 4, and writes nothing.
+    requires:
+      - "|b| >= 4"
+    modifies: []
+
+  (encoding/binary.littleEndian).Uint64:
+    reason: >-
+      Read from the source of Go 1.26.6 and 1.27.3 (encoding/binary/binary.go):
+      indexes b[0..7], panicking if len(b) < 8, and writes nothing.
+    requires:
+      - "|b| >= 8"
+    modifies: []
+
+  (encoding/binary.littleEndian).PutUint16:
+    reason: >-
+      Read from the source of Go 1.26.6 and 1.27.3 (encoding/binary/binary.go):
+      writes b[0] and b[1], panicking if len(b) < 2, and leaves b[2:] unchanged.
+    requires:
+      - "|b| >= 2"
+    modifies: [b]
+    ensures:
+      - "|b'| = |b|"
+      - "Forall k in [2, |b|) : b'[k] = b[k]"
+
+  (encoding/binary.littleEndian).PutUint32:
+    reason: >-
+      Read from the source of Go 1.26.6 and 1.27.3 (encoding/binary/binary.go):
+      writes b[0..3], panicking if len(b) < 4, and leaves b[4:] unchanged.
+    requires:
+      - "|b| >= 4"
+    modifies: [b]
+    ensures:
+      - "|b'| = |b|"
+      - "Forall k in [4, |b|) : b'[k] = b[k]"
+
+  (encoding/binary.littleEndian).PutUint64:
+    reason: >-
+      Read from the source of Go 1.26.6 and 1.27.3 (encoding/binary/binary.go):
+      writes b[0..7], panicking if len(b) < 8, and leaves b[8:] unchanged.
+    requires:
+      - "|b| >= 8"
+    modifies: [b]
+    ensures:
+      - "|b'| = |b|"
+      - "Forall k in [8, |b|) : b'[k] = b[k]"
+
+  (encoding/binary.littleEndian).AppendUint16:
+    reason: >-
+      Read from the source of Go 1.26.6 and 1.27.3 (encoding/binary/binary.go):
+      appends 2 bytes to b, growing b's array to at most twice its new length
+      plus rounding when capacity is insufficient.
+    requires:
+      - "2 * (|b| + 2) + 65536 <= MaxAlloc"
+      - "2 * (|b| + 2) + 65536 <= MaxInt"
+    modifies: [b]
+    ensures:
+      - "|result| = |b| + 2"
+      - "Forall k in [0, |b|) : result[k] = b[k]"
+      - "fresh(result) Or within(result, b)"
+
+  (encoding/binary.littleEndian).AppendUint32:
+    reason: >-
+      Read from the source of Go 1.26.6 and 1.27.3 (encoding/binary/binary.go):
+      appends 4 bytes to b, growing b's array to at most twice its new length
+      plus rounding when capacity is insufficient.
+    requires:
+      - "2 * (|b| + 4) + 65536 <= MaxAlloc"
+      - "2 * (|b| + 4) + 65536 <= MaxInt"
+    modifies: [b]
+    ensures:
+      - "|result| = |b| + 4"
+      - "Forall k in [0, |b|) : result[k] = b[k]"
+      - "fresh(result) Or within(result, b)"
+
+  (encoding/binary.littleEndian).AppendUint64:
+    reason: >-
+      Read from the source of Go 1.26.6 and 1.27.3 (encoding/binary/binary.go):
+      appends 8 bytes to b, growing b's array to at most twice its new length
+      plus rounding when capacity is insufficient.
+    requires:
+      - "2 * (|b| + 8) + 65536 <= MaxAlloc"
+      - "2 * (|b| + 8) + 65536 <= MaxInt"
+    modifies: [b]
+    ensures:
+      - "|result| = |b| + 8"
+      - "Forall k in [0, |b|) : result[k] = b[k]"
+      - "fresh(result) Or within(result, b)"
+
+  (encoding/binary.bigEndian).Uint16:
+    reason: >-
+      Read from the source of Go 1.26.6 and 1.27.3 (encoding/binary/binary.go):
+      indexes b[0] and b[1], panicking if len(b) < 2, and writes nothing.
+    requires:
+      - "|b| >= 2"
+    modifies: []
+
+  (encoding/binary.bigEndian).Uint32:
+    reason: >-
+      Read from the source of Go 1.26.6 and 1.27.3 (encoding/binary/binary.go):
+      indexes b[0..3], panicking if len(b) < 4, and writes nothing.
+    requires:
+      - "|b| >= 4"
+    modifies: []
+
+  (encoding/binary.bigEndian).Uint64:
+    reason: >-
+      Read from the source of Go 1.26.6 and 1.27.3 (encoding/binary/binary.go):
+      indexes b[0..7], panicking if len(b) < 8, and writes nothing.
+    requires:
+      - "|b| >= 8"
+    modifies: []
+
+  (encoding/binary.bigEndian).PutUint16:
+    reason: >-
+      Read from the source of Go 1.26.6 and 1.27.3 (encoding/binary/binary.go):
+      writes b[0] and b[1], panicking if len(b) < 2, and leaves b[2:] unchanged.
+    requires:
+      - "|b| >= 2"
+    modifies: [b]
+    ensures:
+      - "|b'| = |b|"
+      - "Forall k in [2, |b|) : b'[k] = b[k]"
+
+  (encoding/binary.bigEndian).PutUint32:
+    reason: >-
+      Read from the source of Go 1.26.6 and 1.27.3 (encoding/binary/binary.go):
+      writes b[0..3], panicking if len(b) < 4, and leaves b[4:] unchanged.
+    requires:
+      - "|b| >= 4"
+    modifies: [b]
+    ensures:
+      - "|b'| = |b|"
+      - "Forall k in [4, |b|) : b'[k] = b[k]"
+
+  (encoding/binary.bigEndian).PutUint64:
+    reason: >-
+      Read from the source of Go 1.26.6 and 1.27.3 (encoding/binary/binary.go):
+      writes b[0..7], panicking if len(b) < 8, and leaves b[8:] unchanged.
+    requires:
+      - "|b| >= 8"
+    modifies: [b]
+    ensures:
+      - "|b'| = |b|"
+      - "Forall k in [8, |b|) : b'[k] = b[k]"
+
+  (encoding/binary.bigEndian).AppendUint16:
+    reason: >-
+      Read from the source of Go 1.26.6 and 1.27.3 (encoding/binary/binary.go):
+      appends 2 bytes to b, growing b's array to at most twice its new length
+      plus rounding when capacity is insufficient.
+    requires:
+      - "2 * (|b| + 2) + 65536 <= MaxAlloc"
+      - "2 * (|b| + 2) + 65536 <= MaxInt"
+    modifies: [b]
+    ensures:
+      - "|result| = |b| + 2"
+      - "Forall k in [0, |b|) : result[k] = b[k]"
+      - "fresh(result) Or within(result, b)"
+
+  (encoding/binary.bigEndian).AppendUint32:
+    reason: >-
+      Read from the source of Go 1.26.6 and 1.27.3 (encoding/binary/binary.go):
+      appends 4 bytes to b, growing b's array to at most twice its new length
+      plus rounding when capacity is insufficient.
+    requires:
+      - "2 * (|b| + 4) + 65536 <= MaxAlloc"
+      - "2 * (|b| + 4) + 65536 <= MaxInt"
+    modifies: [b]
+    ensures:
+      - "|result| = |b| + 4"
+      - "Forall k in [0, |b|) : result[k] = b[k]"
+      - "fresh(result) Or within(result, b)"
+
+  (encoding/binary.bigEndian).AppendUint64:
+    reason: >-
+      Read from the source of Go 1.26.6 and 1.27.3 (encoding/binary/binary.go):
+      appends 8 bytes to b, growing b's array to at most twice its new length
+      plus rounding when capacity is insufficient.
+    requires:
+      - "2 * (|b| + 8) + 65536 <= MaxAlloc"
+      - "2 * (|b| + 8) + 65536 <= MaxInt"
+    modifies: [b]
+    ensures:
+      - "|result| = |b| + 8"
+      - "Forall k in [0, |b|) : result[k] = b[k]"
+      - "fresh(result) Or within(result, b)"

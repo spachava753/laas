@@ -1,6 +1,11 @@
 package stdentries
 
 import (
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"math"
 	"math/rand"
 	"sort"
@@ -351,4 +356,166 @@ func TrigAndRand(x, y float64, n int64, m int32) (a int64, b int32) {
 // @Ensures True
 func RandNonPositive(n int64) (a int64) {
 	return rand.Int63n(n) // want `precondition of Int63n may not hold: n > 0`
+}
+
+// BinaryPutGet calls encoding/binary.LittleEndian and BigEndian Put/Uint
+// methods directly through the package-level globals in both orders.
+//
+// @Requires |a| >= 8 And |b| >= 8
+// @Modifies a, b
+// @Ensures |a'| = |a| And |b'| = |b|
+func BinaryPutGet(a, b []byte, v16 uint16, v32 uint32, v64 uint64, swap bool) (u16 uint16, u32 uint32, u64 uint64) {
+	if swap {
+		binary.BigEndian.PutUint16(b, v16)
+		binary.LittleEndian.PutUint16(a, v16)
+		binary.BigEndian.PutUint32(b, v32)
+		binary.LittleEndian.PutUint32(a, v32)
+		binary.BigEndian.PutUint64(b, v64)
+		binary.LittleEndian.PutUint64(a, v64)
+	} else {
+		binary.LittleEndian.PutUint16(a, v16)
+		binary.BigEndian.PutUint16(b, v16)
+		binary.LittleEndian.PutUint32(a, v32)
+		binary.BigEndian.PutUint32(b, v32)
+		binary.LittleEndian.PutUint64(a, v64)
+		binary.BigEndian.PutUint64(b, v64)
+	}
+	u16 = binary.LittleEndian.Uint16(a) ^ binary.BigEndian.Uint16(b)
+	u32 = binary.LittleEndian.Uint32(a) ^ binary.BigEndian.Uint32(b)
+	u64 = binary.LittleEndian.Uint64(a) ^ binary.BigEndian.Uint64(b)
+	return u16, u32, u64
+}
+
+// BinaryAppend calls encoding/binary AppendUint* on LittleEndian and BigEndian.
+//
+// @Requires |out| <= 100
+// @Modifies out
+// @Ensures |r| = |out| + 28
+func BinaryAppend(out []byte, v16 uint16, v32 uint32, v64 uint64) (r []byte) {
+	r = binary.LittleEndian.AppendUint16(out, v16)
+	r = binary.LittleEndian.AppendUint32(r, v32)
+	r = binary.LittleEndian.AppendUint64(r, v64)
+	r = binary.BigEndian.AppendUint16(r, v16)
+	r = binary.BigEndian.AppendUint32(r, v32)
+	r = binary.BigEndian.AppendUint64(r, v64)
+	return r
+}
+
+// BinaryTooShort passes a 3-byte slice to Uint32.
+//
+// @Requires |b| = 3
+// @Ensures True
+func BinaryTooShort(b []byte) (v uint32) {
+	return binary.BigEndian.Uint32(b) // want `precondition of Uint32 may not hold: \|b\| >= 4`
+}
+
+// Base64EncodeOps exercises EncodedLen, DecodedLen, Encode, EncodeToString, and AppendEncode.
+//
+// @Requires enc != nil And |src| <= 100 And |dst| >= 4 * ((|src| + 2) / 3) And |out| <= 100
+// @Modifies dst, out
+// @Ensures |r| >= |out|
+func Base64EncodeOps(enc *base64.Encoding, dst, src, out []byte) (s string, r []byte) {
+	_ = enc.EncodedLen(len(src))
+	_ = enc.DecodedLen(len(dst))
+	enc.Encode(dst, src)
+	s = enc.EncodeToString(src)
+	r = enc.AppendEncode(out, src)
+	return s, r
+}
+
+// Base64DecodeTwo decodes two strings in both orders and mutates each fresh slice.
+//
+// @Requires enc != nil
+// @Ensures |s| = 0 And |t| = 0 -> err = nil
+// @Ensures err = nil -> |a| <= |s| And |b| <= |t|
+func Base64DecodeTwo(enc *base64.Encoding, s, t string, swap bool) (a, b []byte, err error) {
+	if swap {
+		b, err = enc.DecodeString(t)
+		if err != nil {
+			return nil, nil, fmt.Errorf("decode b: %w", err)
+		}
+		a, err = enc.DecodeString(s)
+		if err != nil {
+			return nil, nil, fmt.Errorf("decode a: %w", err)
+		}
+	} else {
+		a, err = enc.DecodeString(s)
+		if err != nil {
+			return nil, nil, fmt.Errorf("decode a: %w", err)
+		}
+		b, err = enc.DecodeString(t)
+		if err != nil {
+			return nil, nil, fmt.Errorf("decode b: %w", err)
+		}
+	}
+	if len(a) > 0 {
+		a[0] = 1
+	}
+	if len(b) > 0 {
+		b[0] = 2
+	}
+	return a, b, nil
+}
+
+// Base64DecodeBuf exercises (*Encoding).Decode into a caller-supplied buffer.
+//
+// @Requires enc != nil And |dst| >= |src|
+// @Modifies dst
+// @Ensures |src| = 0 -> n = 0 And err = nil
+func Base64DecodeBuf(enc *base64.Encoding, dst, src []byte) (n int, err error) {
+	return enc.Decode(dst, src)
+}
+
+// Base64NilEnc forgets enc != nil.
+//
+// @Requires |src| <= 100
+// @Ensures True
+func Base64NilEnc(enc *base64.Encoding, src []byte) (s string) {
+	return enc.EncodeToString(src) // want `precondition of EncodeToString may not hold: enc != nil`
+}
+
+// Base64EncodeShort passes a dst that is too short for Encode.
+//
+// @Requires enc != nil And |src| = 3 And |dst| = 3
+// @Modifies dst
+// @Ensures True
+func Base64EncodeShort(enc *base64.Encoding, dst, src []byte) {
+	enc.Encode(dst, src) // want `precondition of Encode may not hold`
+}
+
+// JSONNumberUse exercises (json.Number).String, Int64, and Float64.
+//
+// @Ensures |text| = |n|
+func JSONNumberUse(n json.Number) (text string, iv int64, fv float64, err error) {
+	text = n.String()
+	iv, err = n.Int64()
+	if err != nil {
+		return text, 0, 0, fmt.Errorf("int64: %w", err)
+	}
+	fv, err = n.Float64()
+	if err != nil {
+		return text, iv, 0, fmt.Errorf("float64: %w", err)
+	}
+	return text, iv, fv, nil
+}
+
+// JSONNumberBadLen claims String changes the length of Number.
+//
+// @Ensures |text| > |n|
+func JSONNumberBadLen(n json.Number) (text string) {
+	return n.String() // want `postcondition may not hold: \|text\| > \|n\|`
+}
+
+// JoinTwo joins two errors, preserving nil when both are nil.
+//
+// @Ensures e1 = nil And e2 = nil <-> err = nil
+func JoinTwo(e1, e2 error) (err error) {
+	return errors.Join(e1, e2)
+}
+
+// JoinBadNil claims Join returns nil even when e1 may be non-nil.
+//
+// @Ensures err = nil
+func JoinBadNil(e1, e2 error) (err error) {
+	return errors.Join(e1, e2) // want `postcondition may not hold: err = nil`
 }

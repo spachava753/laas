@@ -184,3 +184,33 @@ trusted:
     decodes: [v]
     vouches: [dec]
     modifies: [dec]
+
+  (encoding/json.Number).String:
+    reason: >-
+      "String returns the literal text of the number." Read from
+      encoding/json/decode.go and v2_decode.go in all four builds (Go 1.26.6
+      and Go 1.27.3, v1 and v2): returns string(n), copying nothing and
+      preserving length and bytes.
+    modifies: []
+    ensures:
+      - "|result| = |n|"
+      - "Forall k in [0, |n|) : result[k] = n[k]"
+
+  (encoding/json.Number).Int64:
+    reason: >-
+      "Int64 returns the number as an int64." Read from
+      encoding/json/decode.go and v2_decode.go in all four builds (Go 1.26.6
+      and Go 1.27.3, v1 and v2): calls strconv.ParseInt(string(n), 10, 64),
+      returning a *strconv.NumError on error (so vouches holds).
+    vouches: [result2]
+    modifies: []
+
+  (encoding/json.Number).Float64:
+    reason: >-
+      "Float64 returns the number as a float64." Read from
+      encoding/json/decode.go and v2_decode.go in all four builds (Go 1.26.6
+      and Go 1.27.3, v1 and v2): calls strconv.ParseFloat(string(n), 64),
+      returning a *strconv.NumError on error (so vouches holds). Floats are
+      opaque.
+    vouches: [result2]
+    modifies: []

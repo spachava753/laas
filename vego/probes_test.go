@@ -63,6 +63,7 @@ var probedBy = map[string]string{
 	"io.WriteString":                  "checkHTTPEntries, with a probedWriter whose WriteString is the writer's",
 	"(*encoding/json.Encoder).Encode": "TestJSONEntries, with the recorder of testdata/jsonharness",
 	"(*encoding/json.Encoder).SetEscapeHTML": "TestJSONEntries, with the recorder of testdata/jsonharness",
+	"errors.Join":                     "joinErrorHarness, with recordingError",
 	"context.WithoutCancel":           "checkContextWithoutCancel, with a probedContext",
 	"fmt.Fprintf":                     "keptFormatting, with a keptWriter",
 	"fmt.Fprint":                      "keptFormatting, with a keptWriter",

@@ -1,0 +1,124 @@
+version: 1
+
+trusted:
+  (*encoding/base64.Encoding).EncodedLen:
+    reason: >-
+      "EncodedLen returns the length in bytes of the base64 encoding of an
+      input buffer of length n." Read from encoding/base64/base64.go in Go
+      1.26.6 and 1.27.3: it dereferences enc.padChar, returning
+      n/3*4 + (n%3*8+5)/6 for NoPadding and (n+2)/3*4 for padded encodings.
+      For negative n the result can be negative, and for padded encodings
+      (n+2)/3*4 wraps in int once 4 * ((n + 2) / 3) > MaxInt (at 1610612734
+      on a 32-bit target, held by TestNarrowBase64Edge and TestBase64386).
+    requires:
+      - "enc != nil"
+      - "0 <= n"
+      - "4 * ((n + 2) / 3) <= MaxInt"
+    modifies: []
+    ensures:
+      - "(n / 3) * 4 + ((n % 3) * 8 + 5) / 6 <= result"
+      - "result <= 4 * ((n + 2) / 3)"
+
+  (*encoding/base64.Encoding).DecodedLen:
+    reason: >-
+      "DecodedLen returns the maximum length in bytes of the decoded data
+      corresponding to n bytes of base64-encoded data." Read from
+      encoding/base64/base64.go in Go 1.26.6 and 1.27.3: it dereferences
+      enc.padChar, returning n/4*3 + n%4*6/8 for NoPadding and n/4*3 for
+      padded encodings. Requires n >= 0 so the result is non-negative.
+    requires:
+      - "enc != nil"
+      - "0 <= n"
+    modifies: []
+    ensures:
+      - "(n / 4) * 3 <= result"
+      - "result <= (n / 4) * 3 + ((n % 4) * 6) / 8"
+
+  (*encoding/base64.Encoding).Encode:
+    reason: >-
+      "Encode encodes src using the encoding enc, writing
+      enc.EncodedLen(len(src)) bytes to dst." Read from
+      encoding/base64/base64.go in Go 1.26.6 and 1.27.3: dereferences enc
+      for non-empty src and writes at most 4 * ((|src| + 2) / 3) bytes into
+      dst. Requiring enc != nil and 4 * ((|src| + 2) / 3) <= |dst| covers
+      both padded and unpadded encodings without panic.
+    requires:
+      - "enc != nil"
+      - "4 * ((|src| + 2) / 3) <= |dst|"
+    modifies: [dst]
+    ensures:
+      - "|dst'| = |dst|"
+
+  (*encoding/base64.Encoding).EncodeToString:
+    reason: >-
+      "EncodeToString returns the base64 encoding of src." Read from
+      encoding/base64/base64.go in Go 1.26.6 and 1.27.3: allocates
+      make([]byte, enc.EncodedLen(len(src))), encodes into it, and returns
+      string(buf). Requiring 4 * ((|src| + 2) / 3) within MaxAlloc and
+      MaxInt rules out int wrap in EncodedLen (which panics in make at
+      1610612734 bytes on 386, held by TestBase64386) and over-sized makes.
+    requires:
+      - "enc != nil"
+      - "4 * ((|src| + 2) / 3) <= MaxAlloc"
+      - "4 * ((|src| + 2) / 3) <= MaxInt"
+    modifies: []
+    ensures:
+      - "(|src| / 3) * 4 + ((|src| % 3) * 8 + 5) / 6 <= |result|"
+      - "|result| <= 4 * ((|src| + 2) / 3)"
+
+  (*encoding/base64.Encoding).AppendEncode:
+    reason: >-
+      "AppendEncode appends the base64 encoded src to dst and returns the
+      extended buffer." Read from encoding/base64/base64.go in Go 1.26.6
+      and 1.27.3: computes n := enc.EncodedLen(len(src)), grows dst via
+      slices.Grow(dst, n) (which allocates at most twice the new length plus
+      page rounding), and encodes into dst[len(dst):][:n].
+    requires:
+      - "enc != nil"
+      - "2 * (|dst| + 4 * ((|src| + 2) / 3)) + 65536 <= MaxAlloc"
+      - "2 * (|dst| + 4 * ((|src| + 2) / 3)) + 65536 <= MaxInt"
+    modifies: [dst]
+    ensures:
+      - "|dst| + (|src| / 3) * 4 + ((|src| % 3) * 8 + 5) / 6 <= |result|"
+      - "|result| <= |dst| + 4 * ((|src| + 2) / 3)"
+      - "Forall k in [0, |dst|) : result[k] = dst[k]"
+      - "fresh(result) Or within(result, dst)"
+
+  (*encoding/base64.Encoding).Decode:
+    reason: >-
+      "Decode decodes src using the encoding enc. It writes at most
+      enc.DecodedLen(len(src)) bytes to dst and returns the number of bytes
+      written." Read from encoding/base64/base64.go in Go 1.26.6 and 1.27.3:
+      fast loops may write 1-2 bytes past n within dst, never past len(dst),
+      when len(dst) >= enc.DecodedLen(len(src)). Requiring
+      (|src| / 4) * 3 + ((|src| % 4) * 6) / 8 <= |dst| covers both padded
+      and unpadded encodings. Every error returned has concrete type
+      CorruptInputError (underlying int64, pure Error() method), so vouches
+      holds.
+    requires:
+      - "enc != nil"
+      - "(|src| / 4) * 3 + ((|src| % 4) * 6) / 8 <= |dst|"
+    vouches: [err]
+    modifies: [dst]
+    ensures:
+      - "|dst'| = |dst|"
+      - "0 <= n And n <= |dst| And n <= |src|"
+      - "|src| = 0 -> n = 0 And err = nil"
+
+  (*encoding/base64.Encoding).DecodeString:
+    reason: >-
+      "DecodeString returns the bytes represented by the base64 string s."
+      Read from encoding/base64/base64.go in Go 1.26.6 and 1.27.3: allocates
+      dbuf := make([]byte, enc.DecodedLen(len(s))) (at most 3/4 * |s| + 2,
+      never overflowing MaxInt or MaxAlloc), decodes []byte(s) into dbuf,
+      and returns dbuf[:n], err. On error dbuf[:n] may expose unwritten
+      capacity up to DecodedLen(|s|) <= |s| (Class O). Every error has
+      concrete type CorruptInputError, so vouches holds.
+    requires:
+      - "enc != nil"
+    vouches: [result2]
+    modifies: []
+    ensures:
+      - "0 <= |result1| And |result1| <= |s|"
+      - "|s| = 0 -> |result1| = 0 And result2 = nil"
+      - "fresh(result1)"

@@ -7,6 +7,7 @@ package sizes
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -246,4 +247,17 @@ func AllSplitN(line string) (parts []string) {
 // @Ensures |parts| <= 3
 func KeepAfterN(line string) (parts []string) {
 	return strings.SplitAfterN(line, "\n", 3)
+}
+
+// @Requires enc != nil
+// @Ensures |s| = 0 -> err = nil
+func Base64Sized(enc *base64.Encoding, src []byte, s string) (encoded string, decoded []byte, err error) {
+	encoded = enc.EncodeToString(src)
+	decoded, err = enc.DecodeString(s)
+	return encoded, decoded, err
+}
+
+// @Ensures |errs| = 0 -> err = nil
+func JoinedSized(errs []error) (err error) {
+	return errors.Join(errs...)
 }

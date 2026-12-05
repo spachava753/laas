@@ -99,6 +99,9 @@ func (e *evaluator) number(t *logic.Term) *big.Int {
 		if t.Args[0].Sort == logic.SeqOf(logic.IntSeq) {
 			return big.NewInt(int64(len(e.rows(t.Args[0]))))
 		}
+		if t.Args[0].Sort == logic.SeqOf(logic.Err) {
+			return big.NewInt(int64(len(e.errSequence(t.Args[0]))))
+		}
 		return big.NewInt(int64(len(e.sequence(t.Args[0]))))
 	case logic.OpIte:
 		if e.holds(t.Args[0]) {
@@ -180,6 +183,34 @@ func (e *evaluator) rows(t *logic.Term) [][]*big.Int {
 	panic("cannot evaluate sequence of sequences " + t.String())
 }
 
+// errSequence computes a sequence of error terms, such as a []error.
+func (e *evaluator) errSequence(t *logic.Term) []*logic.Term {
+	switch t.Op {
+	case logic.OpFill:
+		return slices.Repeat([]*logic.Term{t.Args[1]}, int(e.number(t.Args[0]).Int64()))
+	case logic.OpPush:
+		pushed := pushes(t)
+		elements := slices.Clone(e.errSequence(pushed[len(pushed)-1].Args[0]))
+		for _, push := range slices.Backward(pushed) {
+			elements = append(elements, push.Args[1])
+		}
+		return elements
+	}
+	panic("cannot evaluate error sequence " + t.String())
+}
+
+// errorOf evaluates an error term, including selecting from a []error.
+func (e *evaluator) errorOf(t *logic.Term) error {
+	if t.Op == logic.OpSelect {
+		elements, index := e.errSequence(t.Args[0]), e.number(t.Args[1])
+		if index.Sign() < 0 || index.Cmp(big.NewInt(int64(len(elements)))) >= 0 {
+			panic(fmt.Sprintf("a formula reads %s at %s, outside its %d elements: %s", t.Args[0], index, len(elements), t))
+		}
+		return e.errors.error(elements[index.Int64()])
+	}
+	return e.errors.error(t)
+}
+
 // pushes returns the chain of pushes that t starts, from the last push to
 // the first; the sequence the first one pushes onto is not a push.
 func pushes(t *logic.Term) []*logic.Term {
@@ -199,11 +230,11 @@ func (e *evaluator) holds(t *logic.Term) bool {
 		// The resolver writes = of booleans as an iff and of sequences as
 		// a quantified formula, so only numbers and errors come here.
 		if t.Args[0].Sort == logic.Err {
-			return e.errors.error(t.Args[0]) == e.errors.error(t.Args[1])
+			return e.errorOf(t.Args[0]) == e.errorOf(t.Args[1])
 		}
 		return e.number(t.Args[0]).Cmp(e.number(t.Args[1])) == 0
 	case logic.OpIs:
-		return errors.Is(e.errors.error(t.Args[0]), e.errors.error(t.Args[1]))
+		return errors.Is(e.errorOf(t.Args[0]), e.errorOf(t.Args[1]))
 	case logic.OpLe:
 		return e.number(t.Args[0]).Cmp(e.number(t.Args[1])) <= 0
 	case logic.OpLt:
@@ -219,7 +250,7 @@ func (e *evaluator) holds(t *logic.Term) bool {
 	case logic.OpOr:
 		return slices.ContainsFunc(t.Args, e.holds)
 	case logic.OpIsNil:
-		return e.errors.error(t.Args[0]) == nil
+		return e.errorOf(t.Args[0]) == nil
 	case logic.OpBound:
 		// A boolean key bound by a quantifier over the keys of a map holds
 		// its number, which is 1 for true.

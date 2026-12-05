@@ -5,7 +5,10 @@ import (
 	"context"
 	"crypto/md5"
 	"crypto/sha256"
+	"encoding/base64"
+	"encoding/binary"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"go/importer"
@@ -67,6 +70,9 @@ type sample struct {
 	// opened or closed itself (S0b of F34); known is false where it knows
 	// nothing, and an entry that reads such a state fails.
 	ghost func(name, state string, primed bool) (holds, known bool)
+	// panicked holds the recovered panic value when a call panicked; if the
+	// sample's inputs met requires, checkContract fails.
+	panicked any
 }
 
 // table returns a function that answers what a random table says, the
@@ -289,6 +295,128 @@ var harnesses = map[string]func(rng *rand.Rand) sample{
 		before := snapshot(src)
 		return sample{before: before, after: []any{src}, results: []any{hex.EncodeToString(src)}}
 	},
+	"(encoding/binary.littleEndian).Uint16":       binaryReadHarness(binary.LittleEndian, 2, func(b []byte) any { return binary.LittleEndian.Uint16(b) }),
+	"(encoding/binary.littleEndian).Uint32":       binaryReadHarness(binary.LittleEndian, 4, func(b []byte) any { return binary.LittleEndian.Uint32(b) }),
+	"(encoding/binary.littleEndian).Uint64":       binaryReadHarness(binary.LittleEndian, 8, func(b []byte) any { return binary.LittleEndian.Uint64(b) }),
+	"(encoding/binary.littleEndian).PutUint16":    binaryPutHarness(binary.LittleEndian, 2, func(rng *rand.Rand) any { return uint16(rng.Uint32()) }, func(b []byte, v any) { binary.LittleEndian.PutUint16(b, v.(uint16)) }),
+	"(encoding/binary.littleEndian).PutUint32":    binaryPutHarness(binary.LittleEndian, 4, func(rng *rand.Rand) any { return rng.Uint32() }, func(b []byte, v any) { binary.LittleEndian.PutUint32(b, v.(uint32)) }),
+	"(encoding/binary.littleEndian).PutUint64":    binaryPutHarness(binary.LittleEndian, 8, func(rng *rand.Rand) any { return rng.Uint64() }, func(b []byte, v any) { binary.LittleEndian.PutUint64(b, v.(uint64)) }),
+	"(encoding/binary.littleEndian).AppendUint16": binaryAppendHarness(binary.LittleEndian, func(rng *rand.Rand) any { return uint16(rng.Uint32()) }, func(b []byte, v any) []byte { return binary.LittleEndian.AppendUint16(b, v.(uint16)) }),
+	"(encoding/binary.littleEndian).AppendUint32": binaryAppendHarness(binary.LittleEndian, func(rng *rand.Rand) any { return rng.Uint32() }, func(b []byte, v any) []byte { return binary.LittleEndian.AppendUint32(b, v.(uint32)) }),
+	"(encoding/binary.littleEndian).AppendUint64": binaryAppendHarness(binary.LittleEndian, func(rng *rand.Rand) any { return rng.Uint64() }, func(b []byte, v any) []byte { return binary.LittleEndian.AppendUint64(b, v.(uint64)) }),
+	"(encoding/binary.bigEndian).Uint16":          binaryReadHarness(binary.BigEndian, 2, func(b []byte) any { return binary.BigEndian.Uint16(b) }),
+	"(encoding/binary.bigEndian).Uint32":          binaryReadHarness(binary.BigEndian, 4, func(b []byte) any { return binary.BigEndian.Uint32(b) }),
+	"(encoding/binary.bigEndian).Uint64":          binaryReadHarness(binary.BigEndian, 8, func(b []byte) any { return binary.BigEndian.Uint64(b) }),
+	"(encoding/binary.bigEndian).PutUint16":       binaryPutHarness(binary.BigEndian, 2, func(rng *rand.Rand) any { return uint16(rng.Uint32()) }, func(b []byte, v any) { binary.BigEndian.PutUint16(b, v.(uint16)) }),
+	"(encoding/binary.bigEndian).PutUint32":       binaryPutHarness(binary.BigEndian, 4, func(rng *rand.Rand) any { return rng.Uint32() }, func(b []byte, v any) { binary.BigEndian.PutUint32(b, v.(uint32)) }),
+	"(encoding/binary.bigEndian).PutUint64":       binaryPutHarness(binary.BigEndian, 8, func(rng *rand.Rand) any { return rng.Uint64() }, func(b []byte, v any) { binary.BigEndian.PutUint64(b, v.(uint64)) }),
+	"(encoding/binary.bigEndian).AppendUint16":    binaryAppendHarness(binary.BigEndian, func(rng *rand.Rand) any { return uint16(rng.Uint32()) }, func(b []byte, v any) []byte { return binary.BigEndian.AppendUint16(b, v.(uint16)) }),
+	"(encoding/binary.bigEndian).AppendUint32":    binaryAppendHarness(binary.BigEndian, func(rng *rand.Rand) any { return rng.Uint32() }, func(b []byte, v any) []byte { return binary.BigEndian.AppendUint32(b, v.(uint32)) }),
+	"(encoding/binary.bigEndian).AppendUint64":    binaryAppendHarness(binary.BigEndian, func(rng *rand.Rand) any { return rng.Uint64() }, func(b []byte, v any) []byte { return binary.BigEndian.AppendUint64(b, v.(uint64)) }),
+	"(*encoding/base64.Encoding).EncodedLen": func(rng *rand.Rand) sample {
+		enc := randomBase64Encoding(rng)
+		n := []int{-2, -1, 0, 1, 2, 3, 4, 5, 10, 100}[rng.Intn(10)]
+		before := snapshot(enc, n)
+		if enc == nil || n < 0 {
+			return sample{before: before, after: []any{enc, n}}
+		}
+		return sample{before: before, after: []any{enc, n}, results: []any{enc.EncodedLen(n)}}
+	},
+	"(*encoding/base64.Encoding).DecodedLen": func(rng *rand.Rand) sample {
+		enc := randomBase64Encoding(rng)
+		n := []int{-2, -1, 0, 1, 2, 3, 4, 5, 10, 100}[rng.Intn(10)]
+		before := snapshot(enc, n)
+		if enc == nil || n < 0 {
+			return sample{before: before, after: []any{enc, n}}
+		}
+		return sample{before: before, after: []any{enc, n}, results: []any{enc.DecodedLen(n)}}
+	},
+	"(*encoding/base64.Encoding).Encode": func(rng *rand.Rand) sample {
+		enc := randomBase64Encoding(rng)
+		src := []byte(randomText(rng))
+		need := 4 * ((len(src) + 2) / 3)
+		dlen := need + rng.Intn(5) - 1
+		if dlen < 0 {
+			dlen = 0
+		}
+		dst := make([]byte, dlen)
+		before := snapshot(enc, dst, src)
+		var panicked any
+		func() {
+			defer func() { panicked = recover() }()
+			enc.Encode(dst, src)
+		}()
+		return sample{before: before, after: []any{enc, dst, src}, panicked: panicked}
+	},
+	"(*encoding/base64.Encoding).EncodeToString": func(rng *rand.Rand) sample {
+		enc := randomBase64Encoding(rng)
+		src := []byte(randomText(rng))
+		before := snapshot(enc, src)
+		if enc == nil {
+			return sample{before: before, after: []any{enc, src}}
+		}
+		return sample{before: before, after: []any{enc, src}, results: []any{enc.EncodeToString(src)}}
+	},
+	"(*encoding/base64.Encoding).AppendEncode": func(rng *rand.Rand) sample {
+		enc := randomBase64Encoding(rng)
+		dst, src := roomyBytes(rng), []byte(randomText(rng))
+		before := snapshot(enc, dst, src)
+		if enc == nil {
+			return sample{before: before, after: []any{enc, dst, src}}
+		}
+		return sample{before: before, after: []any{enc, dst, src}, results: []any{enc.AppendEncode(dst, src)}}
+	},
+	"(*encoding/base64.Encoding).Decode": func(rng *rand.Rand) sample {
+		enc := randomBase64Encoding(rng)
+		var src []byte
+		if enc != nil && rng.Intn(2) == 0 {
+			src = []byte(enc.EncodeToString([]byte(randomText(rng))))
+		} else {
+			src = []byte([]string{"", "A", "AA", "AAA", "AAAA", "AA==", "AAA=", "!!!", "AB\nCD", "AAAAAAAA", randomText(rng)}[rng.Intn(11)])
+		}
+		need := (len(src)/4)*3 + ((len(src)%4)*6)/8
+		dlen := need + rng.Intn(5) - 1
+		if dlen < 0 {
+			dlen = 0
+		}
+		dst := make([]byte, dlen)
+		before := snapshot(enc, dst, src)
+		if enc == nil || len(dst) < need {
+			return sample{before: before, after: []any{enc, dst, src}}
+		}
+		n, err := enc.Decode(dst, src)
+		return sample{before: before, after: []any{enc, dst, src}, results: []any{n, err}}
+	},
+	"(*encoding/base64.Encoding).DecodeString": func(rng *rand.Rand) sample {
+		enc := randomBase64Encoding(rng)
+		var s string
+		if enc != nil && rng.Intn(2) == 0 {
+			s = enc.EncodeToString([]byte(randomText(rng)))
+		} else {
+			s = []string{"", "A", "AA", "AAA", "AAAA", "AA==", "AAA=", "!!!", "AB\nCD", randomText(rng)}[rng.Intn(10)]
+		}
+		before := snapshot(enc, s)
+		if enc == nil {
+			return sample{before: before, after: []any{enc, s}}
+		}
+		out, err := enc.DecodeString(s)
+		return sample{before: before, after: []any{enc, s}, results: []any{out, err}}
+	},
+	"(encoding/json.Number).String": func(rng *rand.Rand) sample {
+		n := json.Number([]string{"", "0", "-42", "3.14", "9223372036854775807", "bad", randomText(rng)}[rng.Intn(7)])
+		return sample{before: []any{n}, results: []any{n.String()}}
+	},
+	"(encoding/json.Number).Int64": func(rng *rand.Rand) sample {
+		n := json.Number([]string{"", "0", "-42", "3.14", "9223372036854775807", "-9223372036854775808", "99999999999999999999", "bad", randomText(rng)}[rng.Intn(9)])
+		v, err := n.Int64()
+		return sample{before: []any{n}, results: []any{v, err}}
+	},
+	"(encoding/json.Number).Float64": func(rng *rand.Rand) sample {
+		n := json.Number([]string{"", "0", "-42", "3.14", "1e500", "-1e-324", "NaN", "bad", randomText(rng)}[rng.Intn(9)])
+		v, err := n.Float64()
+		return sample{before: []any{n}, results: []any{v, err}}
+	},
+	"errors.Join": joinErrorHarness,
 	"strconv.Itoa": func(rng *rand.Rand) sample {
 		i := rng.Intn(2001) - 1000
 		return sample{before: []any{i}, results: []any{strconv.Itoa(i)}}
@@ -2116,6 +2244,8 @@ var reviewedErrorTypes = map[string]bool{
 	// The type of context.DeadlineExceeded, an empty struct whose methods
 	// Error, Timeout, and Temporary return constants.
 	"context.deadlineExceededError": true,
+	// base64.CorruptInputError is an int64 whose Error formats its integer.
+	"base64.CorruptInputError": true,
 }
 
 // grounder converts Go values to the terms that denote them. Each error that
@@ -2187,6 +2317,12 @@ func (g *grounder) groundTerm(value any) *logic.Term {
 			seq = logic.Push(seq, logic.Bytes(element))
 		}
 		return seq
+	case []error:
+		seq := logic.Fill(logic.IntLit(0), logic.NilErr())
+		for _, element := range value {
+			seq = logic.Push(seq, g.groundTerm(element))
+		}
+		return seq
 	case uint8:
 		return logic.IntLit(int64(value))
 	case int64:
@@ -2235,6 +2371,8 @@ func (g *grounder) groundTerm(value any) *logic.Term {
 			return logic.BigLit(new(big.Int).SetUint64(v.Uint()))
 		case v.CanFloat():
 			return logic.Const("unreadable float", logic.Float)
+		case v.Kind() == reflect.String:
+			return logic.Bytes(v.String())
 		case (v.Kind() == reflect.Pointer || v.Kind() == reflect.Map) && v.IsNil():
 			return logic.RefLit(0)
 		case v.Kind() == reflect.Map:
@@ -2622,6 +2760,9 @@ func checkContract(t *testing.T, pv *pkgVerifier, key string, fn *funcInfo, harn
 		if !satisfied {
 			continue
 		}
+		if call.panicked != nil {
+			t.Fatalf("%s panicked on inputs that met its requires: %v", key, call.panicked)
+		}
 		checked++
 		for i, param := range fn.params {
 			if _, isFunc := param.Type().Underlying().(*types.Signature); isFunc {
@@ -3005,14 +3146,17 @@ func TestReadFileEntry(t *testing.T) {
 // IsTimeout its Timeout. It also has every other method of lookedFor
 // (probes_test.go), which an assertion could find.
 type recordingError struct {
-	log      *keptLog
-	timeout  bool
-	allowed  bool
-	wrapping error
+	log        *keptLog
+	timeout    bool
+	allowed    bool
+	allowError bool
+	wrapping   error
 }
 
 func (e recordingError) Error() string {
-	e.log.called("Error of the error handed to an os predicate")
+	if !e.allowError {
+		e.log.called("Error of the error handed to an os predicate")
+	}
 	return "recorded"
 }
 
@@ -3375,4 +3519,104 @@ func TestSplitNEdge386(t *testing.T) {
 			t.Errorf("%s on 386 should hold at |s| = MaxInt32, n = 0", key)
 		}
 	}
+}
+
+func binaryReadHarness(order any, need int, call func([]byte) any) func(rng *rand.Rand) sample {
+	return func(rng *rand.Rand) sample {
+		n := []int{0, 1, need - 1, need, need + 1, need + 4}[rng.Intn(6)]
+		if n < 0 {
+			n = 0
+		}
+		b := make([]byte, n)
+		for i := range b {
+			b[i] = byte(rng.Intn(256))
+		}
+		before := snapshot(order, b)
+		var res any
+		var panicked any
+		func() {
+			defer func() { panicked = recover() }()
+			res = call(b)
+		}()
+		if panicked != nil {
+			return sample{before: before, after: []any{order, b}, panicked: panicked}
+		}
+		return sample{before: before, after: []any{order, b}, results: []any{res}}
+	}
+}
+
+func binaryPutHarness(order any, need int, val func(*rand.Rand) any, call func([]byte, any)) func(rng *rand.Rand) sample {
+	return func(rng *rand.Rand) sample {
+		n := []int{0, 1, need - 1, need, need + 1, need + 4}[rng.Intn(6)]
+		if n < 0 {
+			n = 0
+		}
+		b := make([]byte, n)
+		for i := range b {
+			b[i] = byte(rng.Intn(256))
+		}
+		v := val(rng)
+		before := snapshot(order, b, v)
+		var panicked any
+		func() {
+			defer func() { panicked = recover() }()
+			call(b, v)
+		}()
+		return sample{before: before, after: []any{order, b, v}, panicked: panicked}
+	}
+}
+
+func binaryAppendHarness(order any, val func(*rand.Rand) any, call func([]byte, any) []byte) func(rng *rand.Rand) sample {
+	return func(rng *rand.Rand) sample {
+		b, v := roomyBytes(rng), val(rng)
+		before := snapshot(order, b, v)
+		return sample{before: before, after: []any{order, b, v}, results: []any{call(b, v)}}
+	}
+}
+
+func randomBase64Encoding(rng *rand.Rand) *base64.Encoding {
+	encs := []*base64.Encoding{
+		nil,
+		base64.StdEncoding,
+		base64.URLEncoding,
+		base64.RawStdEncoding,
+		base64.RawURLEncoding,
+		base64.StdEncoding.Strict(),
+	}
+	return encs[rng.Intn(len(encs))]
+}
+
+// joinErrorHarness tests errors.Join with mixes of nil, standard, and
+// recordingError values, verifying that Join calls no method of errs during
+// the call and that joined.Error() calls only Error() and no lookedFor method.
+func joinErrorHarness(rng *rand.Rand) sample {
+	k := &keptLog{goroutine: goroutineID()}
+	n := rng.Intn(5)
+	errs := make([]error, n)
+	for i := range errs {
+		errs[i] = []error{nil, nil, errors.New("boom"), io.EOF, recordingError{log: k, wrapping: fs.ErrNotExist}}[rng.Intn(5)]
+	}
+	before := snapshot(errs)
+	done := k.enter()
+	joined := errors.Join(errs...)
+	done()
+	k.check()
+	// Verify joined.Error() invokes only Error() and none of the other lookedFor methods.
+	if joined != nil {
+		k2 := &keptLog{}
+		errs2 := make([]error, len(errs))
+		for i, e := range errs {
+			if _, ok := e.(recordingError); ok {
+				errs2[i] = recordingError{log: k2, allowError: true, wrapping: fs.ErrNotExist}
+			} else {
+				errs2[i] = e
+			}
+		}
+		j2 := errors.Join(errs2...)
+		done2 := k2.enter()
+		_ = j2.Error()
+		done2()
+		k2.check()
+	}
+	return sample{before: before, after: []any{errs}, results: []any{joined}}
 }
