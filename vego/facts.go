@@ -76,6 +76,10 @@ type contractFact struct {
 	// Rank carries Feature 44's solved rank demand, overhead, and exact
 	// ReturnRank summary across packages; see rank.go.
 	Rank RankSummaryFact
+	// NoStateWrites is set when the verified function and everything it may
+	// call never modifies any interface or pointer state (stateRegion); see
+	// mayWriteStates in keepsvars.go.
+	NoStateWrites bool
 }
 
 // RankTermFact is one linear demand or ReturnRank term as it travels in
@@ -166,6 +170,7 @@ func (pv *pkgVerifier) publishedContract(fn *funcInfo, excused, verified bool) *
 	fact.Excused, fact.Verified, fact.KnownErrors = excused, verified, pv.knownReturns[fn]
 	fact.CallsValues = pv.mayCallValues(fn.obj)
 	fact.Rank = pv.exportRankSummary(fn)
+	fact.NoStateWrites = !pv.mayWriteStates(fn)
 	summary := pv.memSummary(fn.obj)
 	fact.DerivedResults, fact.DerivedStores = summary.results, summary.stores
 	if own := pv.ownSummaryOf(fn); own != nil {

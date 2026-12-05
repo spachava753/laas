@@ -130,3 +130,31 @@ func WrapStep(s Step) (w Step) {
 		return s(x)
 	}
 }
+
+// SelfStep is a self-applicable callback type for cross-package variadic tests (F5).
+//
+// @Requires f != nil
+// @Ensures True
+type SelfStep func(f SelfStep)
+
+// CallSecondSelf calls fs[1](x) (tests variadic arg > first across packages, F5).
+//
+// @Requires x != nil And |fs| >= 2
+// @Ensures True
+func CallSecondSelf(x SelfStep, fs ...SelfStep) {
+	if fs[1] != nil {
+		fs[1](x)
+	}
+}
+
+// UnverifiedCaller has an uncontracted Call method (tests importedTypeConversionRank, F8).
+type UnverifiedCaller struct {
+	F SelfStep
+}
+
+// Call is intentionally unannotated.
+func (u UnverifiedCaller) Call() {
+	if u.F != nil {
+		u.F(u.F)
+	}
+}

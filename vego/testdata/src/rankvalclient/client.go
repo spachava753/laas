@@ -131,3 +131,23 @@ func MakeLoopImportedWrap() (a LoopStepAction) {
 		_ = s(1)
 	}
 }
+
+// MakeVariadicSecondImported must refuse doubling param via 2nd imported variadic arg (F5).
+//
+// @Ensures r != nil
+func MakeVariadicSecondImported() (r rankvallib.SelfStep) {
+	return func(param rankvallib.SelfStep) { // want `cannot verify MakeVariadicSecondImported: the function literal used as a value may call through a function value or an interface value`
+		rankvallib.CallSecondSelf(param, nil, param)
+	}
+}
+
+// MakeUnverifiedConv must refuse converting an imported type with an uncontracted
+// target-interface method inside a function value (F8).
+//
+// @Ensures r != nil
+func MakeUnverifiedConv() (r rankvallib.SelfStep) {
+	return func(param rankvallib.SelfStep) { // want `cannot verify MakeUnverifiedConv: the function literal used as a value may call through a function value or an interface value`
+		var c rankvallib.Caller = rankvallib.UnverifiedCaller{F: param}
+		c.Call()
+	}
+}

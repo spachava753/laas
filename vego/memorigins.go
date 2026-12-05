@@ -1404,7 +1404,11 @@ func (v *fnVerifier) convertedPointer(e ast.Expr) (string, types.Type) {
 			return v.convertedPointer(call.Args[0])
 		}
 	}
-	if object, isPointer := pointee(v.info.TypeOf(e)); isPointer {
+	t := v.info.TypeOf(e)
+	if t == nil {
+		return "", nil
+	}
+	if object, isPointer := pointee(t); isPointer {
 		return types.ExprString(e), object
 	}
 	return "", nil

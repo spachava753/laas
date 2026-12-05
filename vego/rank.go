@@ -44,6 +44,19 @@ import (
 // unbounded on any store or Modifies covering mutable callable memory, and
 // every return value of an indirect call is unbounded.
 
+
+// ptrElem unwraps a Go pointer type (*T) to its element type T, unlike layout.go's
+// pointee which boxes non-struct pointers and skips structs holding arrays.
+func ptrElem(t types.Type) (types.Type, bool) {
+	if t == nil {
+		return nil, false
+	}
+	if p, ok := types.Unalias(t).Underlying().(*types.Pointer); ok {
+		return p.Elem(), true
+	}
+	return nil, false
+}
+
 const (
 	maxRankTerms    = 32
 	maxFixpointIter = 24
@@ -61,10 +74,12 @@ type pkgImmutability struct {
 	exposedTypes   map[*types.TypeName]string
 	exposedStructs map[string]string // typeKey(untagged(struct)) -> exposure path
 
-	// mutatedWhole marks struct types (by untagged key) or defined func types
-	// (by *types.TypeName) that may be overwritten as a whole.
+	// mutatedWhole marks struct types (by untagged key), mutatedFunc marks
+	// defined func types (by *types.TypeName), and mutatedSig marks underlying
+	// function signatures (by typeKey) that may be overwritten as a whole.
 	mutatedWhole map[string]string
 	mutatedFunc  map[*types.TypeName]string
+	mutatedSig   map[string]string
 
 	// mutatedField marks individual fields of structs (by untagged key -> field name).
 	mutatedField map[string]map[string]string
@@ -82,6 +97,7 @@ func (pv *pkgVerifier) immutability() *pkgImmutability {
 		exposedStructs: map[string]string{},
 		mutatedWhole:   map[string]string{},
 		mutatedFunc:    map[*types.TypeName]string{},
+		mutatedSig:     map[string]string{},
 		mutatedField:   map[string]map[string]string{},
 	}
 	pv.immut = im
@@ -173,14 +189,23 @@ func (pv *pkgVerifier) markWholeMutated(im *pkgImmutability, t types.Type, reaso
 	}
 	seen[key] = true
 	if named, ok := t.(*types.Named); ok && named.Obj().Pkg() == pv.pass.Pkg {
-		if _, isSig := named.Underlying().(*types.Signature); isSig {
+		if sig, isSig := named.Underlying().(*types.Signature); isSig {
 			if _, exists := im.mutatedFunc[named.Obj()]; !exists {
 				im.mutatedFunc[named.Obj()] = reason
+			}
+			sk := typeKey(withoutRecv(sig))
+			if _, exists := im.mutatedSig[sk]; !exists {
+				im.mutatedSig[sk] = reason
 			}
 			return
 		}
 	}
 	switch u := t.Underlying().(type) {
+	case *types.Signature:
+		sk := typeKey(withoutRecv(u))
+		if _, exists := im.mutatedSig[sk]; !exists {
+			im.mutatedSig[sk] = reason
+		}
 	case *types.Struct:
 		sk := typeKey(untagged(u))
 		if _, exists := im.mutatedWhole[sk]; !exists {
@@ -345,17 +370,53 @@ func (pv *pkgVerifier) scanMutations(im *pkgImmutability) {
 		return v != nil && !v.IsField() && v.Pkg() == pv.pass.Pkg && v.Parent() == pv.pass.Pkg.Scope()
 	}
 
-	markLocalAddr := func(e ast.Expr) {
-		id, ok := ast.Unparen(e).(*ast.Ident)
-		if !ok {
-			return
-		}
-		if v, ok := pv.info.Uses[id].(*types.Var); ok && !v.IsField() {
-			if isPkgVar(v) {
-				// Address of pkg var taken; if pkgVar is ever reassigned, handled below.
-				addressedLocal[v] = true
-			} else {
-				addressedLocal[v] = true
+	markValueAddr := func(e ast.Expr, reason string) {
+		cur := ast.Unparen(e)
+		for {
+			switch x := cur.(type) {
+			case *ast.ParenExpr:
+				cur = x.X
+			case *ast.Ident:
+				if v, ok := pv.info.Uses[x].(*types.Var); ok && !v.IsField() {
+					addressedLocal[v] = true
+				}
+				return
+			case *ast.SelectorExpr:
+				if s := pv.info.Selections[x]; s != nil && s.Kind() == types.FieldVal {
+					if f, ok := s.Obj().(*types.Var); ok {
+						recv := s.Recv()
+						if elem, isPtr := ptrElem(recv); isPtr {
+							recv = elem
+						}
+						if holder := fieldHolderStruct(recv, s.Index()); holder != nil {
+							pv.markFieldMutated(im, holder, f.Name(), reason)
+						}
+					}
+					if s.Indirect() {
+						return
+					}
+					if xt := pv.info.TypeOf(x.X); xt != nil {
+						if _, isPtr := ptrElem(xt); isPtr {
+							return
+						}
+					}
+					cur = x.X
+					continue
+				}
+				if v, ok := pv.info.Uses[x.Sel].(*types.Var); ok && isPkgVar(v) {
+					addressedLocal[v] = true
+				}
+				return
+			case *ast.IndexExpr:
+				if xt := pv.info.TypeOf(x.X); xt != nil {
+					if _, isArr := xt.Underlying().(*types.Array); isArr {
+						cur = x.X
+						continue
+					}
+				}
+				return
+			default:
+				return
 			}
 		}
 	}
@@ -383,7 +444,7 @@ func (pv *pkgVerifier) scanMutations(im *pkgImmutability) {
 				if f, ok := sel.Obj().(*types.Var); ok {
 					// Determine the concrete struct holding this field.
 					recv := sel.Recv()
-					if elem, isPtr := pointee(recv); isPtr {
+					if elem, isPtr := ptrElem(recv); isPtr {
 						recv = elem
 					}
 					// Walk embedded path to the immediate struct owning field f.
@@ -534,62 +595,32 @@ func (pv *pkgVerifier) scanMutations(im *pkgImmutability) {
 			case *ast.UnaryExpr:
 				if n.Op == token.AND {
 					inner := ast.Unparen(n.X)
-					markLocalAddr(inner)
-					if sel, ok := inner.(*ast.SelectorExpr); ok {
-						if s := pv.info.Selections[sel]; s != nil && s.Kind() == types.FieldVal {
-							if f, ok := s.Obj().(*types.Var); ok {
-								recv := s.Recv()
-								if elem, isPtr := pointee(recv); isPtr {
-									recv = elem
-								}
-								if holder := fieldHolderStruct(recv, s.Index()); holder != nil {
-									pv.markFieldMutated(im, holder, f.Name(), fmt.Sprintf("the address of field %s is taken", f.Name()))
-								}
-							}
-						}
-					}
+					markValueAddr(inner, fmt.Sprintf("the address of %s is taken", types.ExprString(inner)))
 				}
 			case *ast.SliceExpr:
 				inner := ast.Unparen(n.X)
-				if _, isArr := pv.info.TypeOf(inner).Underlying().(*types.Array); isArr {
-					markLocalAddr(inner)
-					if sel, ok := inner.(*ast.SelectorExpr); ok {
-						if s := pv.info.Selections[sel]; s != nil && s.Kind() == types.FieldVal {
-							if f, ok := s.Obj().(*types.Var); ok {
-								recv := s.Recv()
-								if elem, isPtr := pointee(recv); isPtr {
-									recv = elem
-								}
-								if holder := fieldHolderStruct(recv, s.Index()); holder != nil {
-									pv.markFieldMutated(im, holder, f.Name(), fmt.Sprintf("field %s is sliced", f.Name()))
-								}
-							}
-						}
+				if xt := pv.info.TypeOf(inner); xt != nil {
+					if _, isArr := xt.Underlying().(*types.Array); isArr {
+						markValueAddr(inner, fmt.Sprintf("%s is sliced", types.ExprString(inner)))
 					}
 				}
 			case *ast.SelectorExpr:
 				if s := pv.info.Selections[n]; s != nil && s.Kind() == types.MethodVal {
 					if sig, ok := s.Obj().Type().(*types.Signature); ok && sig.Recv() != nil && isPointerRecv(sig) {
 						inner := ast.Unparen(n.X)
-						markLocalAddr(inner)
-						if sel, ok := inner.(*ast.SelectorExpr); ok {
-							if fs := pv.info.Selections[sel]; fs != nil && fs.Kind() == types.FieldVal {
-								if f, ok := fs.Obj().(*types.Var); ok {
-									recv := fs.Recv()
-									if elem, isPtr := pointee(recv); isPtr {
-										recv = elem
-									}
-									if holder := fieldHolderStruct(recv, fs.Index()); holder != nil {
-										pv.markFieldMutated(im, holder, f.Name(), fmt.Sprintf("pointer method %s is selected on field %s", n.Sel.Name, f.Name()))
-									}
-								}
-							}
-						}
+						markValueAddr(inner, fmt.Sprintf("pointer method %s is selected on %s", n.Sel.Name, types.ExprString(inner)))
 					}
 				}
 			case *ast.CallExpr:
 				tv := pv.info.Types[n.Fun]
 				if tv.IsType() {
+					// Pointer-to-func type conversion (*func(...))(e) or (*otherFn)(e)
+					// can alias and overwrite a defined function value (F6).
+					if elem, isPtr := ptrElem(tv.Type); isPtr {
+						if _, isSig := elem.Underlying().(*types.Signature); isSig {
+							pv.markWholeMutated(im, elem, fmt.Sprintf("pointer conversion to %s", types.TypeString(tv.Type, types.RelativeTo(pv.pass.Pkg))), nil)
+						}
+					}
 					break
 				}
 				if tv.IsBuiltin() {
@@ -665,7 +696,7 @@ func (pv *pkgVerifier) scanMutations(im *pkgImmutability) {
 func fieldHolderStruct(base types.Type, index []int) types.Type {
 	cur := base
 	for i := 0; i < len(index)-1; i++ {
-		if elem, isPtr := pointee(cur); isPtr {
+		if elem, isPtr := ptrElem(cur); isPtr {
 			cur = elem
 		}
 		u, ok := cur.Underlying().(*types.Struct)
@@ -674,7 +705,7 @@ func fieldHolderStruct(base types.Type, index []int) types.Type {
 		}
 		cur = u.Field(index[i]).Type()
 	}
-	if elem, isPtr := pointee(cur); isPtr {
+	if elem, isPtr := ptrElem(cur); isPtr {
 		cur = elem
 	}
 	if _, ok := cur.Underlying().(*types.Struct); !ok {
@@ -861,7 +892,7 @@ func (pv *pkgVerifier) scanSyntaxOnlyMutations(im *pkgImmutability, syntaxFiles 
 // overwritten or addressed after construction.
 func (pv *pkgVerifier) immutableStructField(t types.Type, fieldIdx int) (bool, string) {
 	t = types.Unalias(t)
-	if elem, isPtr := pointee(t); isPtr {
+	if elem, isPtr := ptrElem(t); isPtr {
 		t = types.Unalias(elem)
 	}
 	named, ok := t.(*types.Named)
@@ -904,14 +935,15 @@ func (pv *pkgVerifier) immutableStructField(t types.Type, fieldIdx int) (bool, s
 // through a pointer/slice/map/addressed var).
 func (pv *pkgVerifier) immutableDefinedFunc(t types.Type) (bool, string) {
 	t = types.Unalias(t)
-	if elem, isPtr := pointee(t); isPtr {
+	if elem, isPtr := ptrElem(t); isPtr {
 		t = types.Unalias(elem)
 	}
 	named, ok := t.(*types.Named)
 	if !ok {
 		return false, "unnamed function type"
 	}
-	if _, isSig := named.Underlying().(*types.Signature); !isSig {
+	sig, isSig := named.Underlying().(*types.Signature)
+	if !isSig {
 		return false, "not a defined function type"
 	}
 	if named.Obj().Pkg() != pv.pass.Pkg {
@@ -929,6 +961,9 @@ func (pv *pkgVerifier) immutableDefinedFunc(t types.Type) (bool, string) {
 	}
 	if why, mut := im.mutatedFunc[named.Obj()]; mut {
 		return false, fmt.Sprintf("type %s may be overwritten (%s)", named.Obj().Name(), why)
+	}
+	if why, mut := im.mutatedSig[typeKey(withoutRecv(sig))]; mut {
+		return false, fmt.Sprintf("function signature of %s may be overwritten (%s)", named.Obj().Name(), why)
 	}
 	return true, ""
 }
@@ -974,7 +1009,7 @@ func (n rankNode) label(pkg *types.Package) string {
 
 func rankNodeForType(t types.Type) rankNode {
 	t = types.Unalias(t)
-	if elem, isPtr := pointee(t); isPtr {
+	if elem, isPtr := ptrElem(t); isPtr {
 		t = types.Unalias(elem)
 	}
 	if named, ok := t.(*types.Named); ok {
@@ -1386,7 +1421,7 @@ type nodeRankResult struct {
 
 type escapingLitEntry struct {
 	lit       *ast.FuncLit
-	enclosing *ast.BlockStmt
+	enclosing ast.Node
 	assigned  map[*types.Var]bool
 	addressed map[*types.Var]bool
 }
@@ -1487,20 +1522,29 @@ func (pv *pkgVerifier) solveRanks() *pkgRanks {
 				if decl.Tok != token.VAR {
 					continue
 				}
-				ast.Inspect(decl, func(n ast.Node) bool {
-					lit, ok := n.(*ast.FuncLit)
-					if !ok || inPlaceLits[lit] || closureLits[lit] != nil {
-						return true
+				for _, spec := range decl.Specs {
+					vs, ok := spec.(*ast.ValueSpec)
+					if !ok {
+						continue
 					}
-					escapingLits = append(escapingLits, escapingLitEntry{
-						lit:       lit,
-						enclosing: nil,
-						assigned:  map[*types.Var]bool{},
-						addressed: map[*types.Var]bool{},
-					})
-					r.lits[lit] = &funcRankSummary{}
-					return true
-				})
+					for _, val := range vs.Values {
+						assigned, addressed := pv.bodyVarMutations(nil, val)
+						ast.Inspect(val, func(n ast.Node) bool {
+							lit, ok := n.(*ast.FuncLit)
+							if !ok || inPlaceLits[lit] || closureLits[lit] != nil {
+								return true
+							}
+							escapingLits = append(escapingLits, escapingLitEntry{
+								lit:       lit,
+								enclosing: val,
+								assigned:  assigned,
+								addressed: addressed,
+							})
+							r.lits[lit] = &funcRankSummary{}
+							return true
+						})
+					}
+				}
 			}
 		}
 	}
@@ -1965,20 +2009,18 @@ func (e *rankEnv) joinFrom(o *rankEnv) {
 			e.vars[k] = slices.Clone(rs)
 		}
 	}
-	for k, om := range o.fields {
-		if cm, ok := e.fields[k]; ok {
-			for fn, rs := range om {
-				if cur, has := cm[fn]; has {
-					cm[fn] = rankSetJoin(cur, rs)
-				} else {
-					cm[fn] = slices.Clone(rs)
-				}
-			}
-		}
-	}
-	for k := range e.fields {
-		if _, ok := o.fields[k]; !ok {
+	for k, cm := range e.fields {
+		om, ok := o.fields[k]
+		if !ok || om == nil {
 			delete(e.fields, k)
+			continue
+		}
+		for fn, cur := range cm {
+			if ors, has := om[fn]; has {
+				cm[fn] = rankSetJoin(cur, ors)
+			} else {
+				delete(cm, fn)
+			}
 		}
 	}
 	for _, od := range o.deferred {
@@ -2038,20 +2080,25 @@ func (e *rankEnv) widenFrom(o *rankEnv, reason string) bool {
 			changed = true
 		}
 	}
-	// On loop back-edges, drop per-field maps for mutated structs (conservative).
-	for k, om := range o.fields {
-		if cm, ok := e.fields[k]; ok {
-			for fn, rs := range om {
-				if cur, has := cm[fn]; has {
-					w, c := rankSetWiden(cur, rs, reason)
-					cm[fn] = w
-					if c {
-						changed = true
-					}
-				} else {
-					delete(cm, fn)
+	// On loop back-edges, widen shared per-field entries and drop any field
+	// map or field missing on the back-edge so reads fall back to e.vars[k] (F2).
+	for k, cm := range e.fields {
+		om, ok := o.fields[k]
+		if !ok || om == nil {
+			delete(e.fields, k)
+			changed = true
+			continue
+		}
+		for fn, cur := range cm {
+			if ors, has := om[fn]; has {
+				w, c := rankSetWiden(cur, ors, reason)
+				cm[fn] = w
+				if c {
 					changed = true
 				}
+			} else {
+				delete(cm, fn)
+				changed = true
 			}
 		}
 	}
@@ -2094,8 +2141,53 @@ func (e *rankEnv) widenFrom(o *rankEnv, reason string) bool {
 	return changed
 }
 
-// bodyVarMutations collects locals reassigned or addressed within body.
-func (pv *pkgVerifier) bodyVarMutations(ft *ast.FuncType, body *ast.BlockStmt) (assigned, addressed map[*types.Var]bool) {
+// rootValueVar peels parentheses, value-struct field selections (not through a
+// pointer or indirect embedded pointer), and fixed-size array indexing to find
+// the local (non-field) variable whose storage is modified or addressed in
+// place, or nil.
+func rootValueVar(info *types.Info, e ast.Expr) *types.Var {
+	cur := ast.Unparen(e)
+	for {
+		switch x := cur.(type) {
+		case *ast.ParenExpr:
+			cur = x.X
+		case *ast.Ident:
+			if v, ok := info.Uses[x].(*types.Var); ok && !v.IsField() {
+				return v
+			}
+			return nil
+		case *ast.SelectorExpr:
+			if s := info.Selections[x]; s != nil && s.Kind() == types.FieldVal {
+				if s.Indirect() {
+					return nil
+				}
+				if xt := info.TypeOf(x.X); xt != nil {
+					if _, isPtr := ptrElem(xt); isPtr {
+						return nil
+					}
+					cur = x.X
+					continue
+				}
+			}
+			return nil
+		case *ast.IndexExpr:
+			if xt := info.TypeOf(x.X); xt != nil {
+				if _, isArr := xt.Underlying().(*types.Array); isArr {
+					cur = x.X
+					continue
+				}
+			}
+			return nil
+		default:
+			return nil
+		}
+	}
+}
+
+// bodyVarMutations collects locals reassigned or addressed (directly or via
+// value-struct fields, array elements, array slices, or pointer-receiver
+// method selections) within root.
+func (pv *pkgVerifier) bodyVarMutations(ft *ast.FuncType, root ast.Node) (assigned, addressed map[*types.Var]bool) {
 	assigned = map[*types.Var]bool{}
 	addressed = map[*types.Var]bool{}
 	if ft != nil && ft.Results != nil {
@@ -2108,7 +2200,7 @@ func (pv *pkgVerifier) bodyVarMutations(ft *ast.FuncType, body *ast.BlockStmt) (
 		}
 	}
 	hasGoto := false
-	ast.Inspect(body, func(n ast.Node) bool {
+	ast.Inspect(root, func(n ast.Node) bool {
 		switch n := n.(type) {
 		case *ast.BranchStmt:
 			if n.Tok == token.GOTO {
@@ -2126,37 +2218,39 @@ func (pv *pkgVerifier) bodyVarMutations(ft *ast.FuncType, body *ast.BlockStmt) (
 			}
 		case *ast.AssignStmt:
 			for _, lhs := range n.Lhs {
-				if id, ok := ast.Unparen(lhs).(*ast.Ident); ok {
-					if n.Tok == token.DEFINE && pv.info.Defs[id] != nil {
-						continue
-					}
-					if v, ok := pv.info.Uses[id].(*types.Var); ok && !v.IsField() {
-						assigned[v] = true
-					}
+				inner := ast.Unparen(lhs)
+				if id, ok := inner.(*ast.Ident); ok && n.Tok == token.DEFINE && pv.info.Defs[id] != nil {
+					continue
+				}
+				if v := rootValueVar(pv.info, inner); v != nil {
+					assigned[v] = true
 				}
 			}
 		case *ast.IncDecStmt:
-			if id, ok := ast.Unparen(n.X).(*ast.Ident); ok {
-				if v, ok := pv.info.Uses[id].(*types.Var); ok && !v.IsField() {
-					assigned[v] = true
-				}
+			if v := rootValueVar(pv.info, n.X); v != nil {
+				assigned[v] = true
 			}
 		case *ast.RangeStmt:
 			if n.Tok == token.ASSIGN || !pv.freshEachIteration(n.Pos()) {
 				for _, target := range []ast.Expr{n.Key, n.Value} {
 					if target != nil {
-						if id, ok := ast.Unparen(target).(*ast.Ident); ok {
-							if v, ok := pv.info.Uses[id].(*types.Var); ok && !v.IsField() {
-								assigned[v] = true
-							}
+						if v := rootValueVar(pv.info, target); v != nil {
+							assigned[v] = true
 						}
 					}
 				}
 			}
 		case *ast.UnaryExpr:
 			if n.Op == token.AND {
-				if id, ok := ast.Unparen(n.X).(*ast.Ident); ok {
-					if v, ok := pv.info.Uses[id].(*types.Var); ok && !v.IsField() {
+				if v := rootValueVar(pv.info, n.X); v != nil {
+					addressed[v] = true
+				}
+			}
+		case *ast.SliceExpr:
+			inner := ast.Unparen(n.X)
+			if xt := pv.info.TypeOf(inner); xt != nil {
+				if _, isArr := xt.Underlying().(*types.Array); isArr {
+					if v := rootValueVar(pv.info, inner); v != nil {
 						addressed[v] = true
 					}
 				}
@@ -2164,10 +2258,8 @@ func (pv *pkgVerifier) bodyVarMutations(ft *ast.FuncType, body *ast.BlockStmt) (
 		case *ast.SelectorExpr:
 			if s := pv.info.Selections[n]; s != nil && s.Kind() == types.MethodVal {
 				if sig, ok := s.Obj().Type().(*types.Signature); ok && sig.Recv() != nil && isPointerRecv(sig) {
-					if id, ok := ast.Unparen(n.X).(*ast.Ident); ok {
-						if v, ok := pv.info.Uses[id].(*types.Var); ok && !v.IsField() {
-							addressed[v] = true
-						}
+					if v := rootValueVar(pv.info, n.X); v != nil {
+						addressed[v] = true
 					}
 				}
 			}
@@ -2175,7 +2267,7 @@ func (pv *pkgVerifier) bodyVarMutations(ft *ast.FuncType, body *ast.BlockStmt) (
 		return true
 	})
 	if hasGoto {
-		ast.Inspect(body, func(n ast.Node) bool {
+		ast.Inspect(root, func(n ast.Node) bool {
 			if id, ok := n.(*ast.Ident); ok {
 				if v, ok := pv.info.Defs[id].(*types.Var); ok && !v.IsField() {
 					assigned[v] = true
@@ -2200,22 +2292,24 @@ type rankWalker struct {
 	boundLits    map[*types.Var]*ast.FuncLit
 	assigned     map[*types.Var]bool
 	addressed    map[*types.Var]bool
-	outerBody    *ast.BlockStmt // non-nil when walking an escaping literal
+	outerBody    ast.Node // non-nil when walking an escaping literal
 	outerAssign  map[*types.Var]bool
 	outerAddr    map[*types.Var]bool
 	hasGoto      bool
 	demand       rankSet
 	returnRanks  []rankSet
-	valRecvOnly  bool
-	valRecvWhy   string
-	litStart     token.Pos
-	litEnd       token.Pos
+	valRecvOnly   bool
+	valRecvWhy    string
+	litStart      token.Pos
+	litEnd        token.Pos
+	loopContinues []*rankEnv
+	breakTargets  []*rankEnv
 }
 
 // analyzeFuncBody runs flow-sensitive rank propagation over a function or
 // literal body, collecting its rank demand, value-receiver flag, and exact
 // symbolic return ranks.
-func (pv *pkgVerifier) analyzeFuncBody(r *pkgRanks, obj *types.Func, ft *ast.FuncType, body *ast.BlockStmt, outerBody *ast.BlockStmt, outerAssign, outerAddr map[*types.Var]bool) *funcRankSummary {
+func (pv *pkgVerifier) analyzeFuncBody(r *pkgRanks, obj *types.Func, ft *ast.FuncType, body *ast.BlockStmt, outerBody ast.Node, outerAssign, outerAddr map[*types.Var]bool) *funcRankSummary {
 	assigned, addressed := pv.bodyVarMutations(ft, body)
 	bound, _ := literalUses(pv.info, body)
 	w := &rankWalker{
@@ -2253,7 +2347,7 @@ func (pv *pkgVerifier) analyzeFuncBody(r *pkgRanks, obj *types.Func, ft *ast.Fun
 		if recv := sig.Recv(); recv != nil {
 			w.recvVar = recv
 			w.recvType = recv.Type()
-			_, w.recvIsPtr = pointee(recv.Type())
+			_, w.recvIsPtr = ptrElem(recv.Type())
 			w.params = append(w.params, recv)
 			w.paramIndex[recv] = idx
 			// Receiver as a whole gets 1*c_T (so passing receiver whole to an
@@ -2454,7 +2548,11 @@ func (w *rankWalker) walkStmt(s ast.Stmt, env *rankEnv) {
 		if s.Tag != nil {
 			w.evalExpr(s.Tag, env)
 		}
+		brk := &rankEnv{vars: map[*types.Var]rankSet{}, fields: map[*types.Var]map[string]rankSet{}}
+		brkHit := false
+		w.breakTargets = append(w.breakTargets, brk)
 		var merged *rankEnv
+		var fallEnv *rankEnv
 		hasDefault := false
 		for _, stmt := range s.Body.List {
 			cc := stmt.(*ast.CaseClause)
@@ -2465,11 +2563,32 @@ func (w *rankWalker) walkStmt(s ast.Stmt, env *rankEnv) {
 			for _, e := range cc.List {
 				w.evalExpr(e, branch)
 			}
+			if fallEnv != nil {
+				branch.joinFrom(fallEnv)
+				fallEnv = nil
+			}
 			w.walkStmts(cc.Body, branch)
+			if len(cc.Body) > 0 {
+				if br, ok := cc.Body[len(cc.Body)-1].(*ast.BranchStmt); ok && br.Tok == token.FALLTHROUGH {
+					fallEnv = branch
+					continue
+				}
+			}
 			if merged == nil {
 				merged = branch
 			} else {
 				merged.joinFrom(branch)
+			}
+		}
+		w.breakTargets = w.breakTargets[:len(w.breakTargets)-1]
+		if len(brk.vars) > 0 || len(brk.deferred) > 0 {
+			brkHit = true
+		}
+		if fallEnv != nil {
+			if merged == nil {
+				merged = fallEnv
+			} else {
+				merged.joinFrom(fallEnv)
 			}
 		}
 		if !hasDefault {
@@ -2477,6 +2596,13 @@ func (w *rankWalker) walkStmt(s ast.Stmt, env *rankEnv) {
 				merged = env.clone()
 			} else {
 				merged.joinFrom(env)
+			}
+		}
+		if brkHit {
+			if merged == nil {
+				merged = brk
+			} else {
+				merged.joinFrom(brk)
 			}
 		}
 		if merged != nil {
@@ -2503,6 +2629,8 @@ func (w *rankWalker) walkStmt(s ast.Stmt, env *rankEnv) {
 				assignName, _ = a.Lhs[0].(*ast.Ident)
 			}
 		}
+		brk := &rankEnv{vars: map[*types.Var]rankSet{}, fields: map[*types.Var]map[string]rankSet{}}
+		w.breakTargets = append(w.breakTargets, brk)
 		var merged *rankEnv
 		hasDefault := false
 		for _, stmt := range s.Body.List {
@@ -2527,11 +2655,19 @@ func (w *rankWalker) walkStmt(s ast.Stmt, env *rankEnv) {
 				merged.joinFrom(branch)
 			}
 		}
+		w.breakTargets = w.breakTargets[:len(w.breakTargets)-1]
 		if !hasDefault {
 			if merged == nil {
 				merged = env.clone()
 			} else {
 				merged.joinFrom(env)
+			}
+		}
+		if len(brk.vars) > 0 || len(brk.deferred) > 0 {
+			if merged == nil {
+				merged = brk
+			} else {
+				merged.joinFrom(brk)
 			}
 		}
 		if merged != nil {
@@ -2542,12 +2678,20 @@ func (w *rankWalker) walkStmt(s ast.Stmt, env *rankEnv) {
 			w.walkStmt(s.Init, env)
 		}
 		head := env.clone()
+		brk := &rankEnv{vars: map[*types.Var]rankSet{}, fields: map[*types.Var]map[string]rankSet{}}
+		w.breakTargets = append(w.breakTargets, brk)
 		for iter := 0; iter < maxLoopIter; iter++ {
 			if s.Cond != nil {
 				w.evalExpr(s.Cond, head)
 			}
+			cont := &rankEnv{vars: map[*types.Var]rankSet{}, fields: map[*types.Var]map[string]rankSet{}}
+			w.loopContinues = append(w.loopContinues, cont)
 			bodyEnv := head.clone()
 			w.walkStmt(s.Body, bodyEnv)
+			w.loopContinues = w.loopContinues[:len(w.loopContinues)-1]
+			if len(cont.vars) > 0 || len(cont.deferred) > 0 {
+				bodyEnv.joinFrom(cont)
+			}
 			if s.Post != nil {
 				w.walkStmt(s.Post, bodyEnv)
 			}
@@ -2562,28 +2706,60 @@ func (w *rankWalker) walkStmt(s ast.Stmt, env *rankEnv) {
 				}
 			}
 		}
+		w.breakTargets = w.breakTargets[:len(w.breakTargets)-1]
+		if len(brk.vars) > 0 || len(brk.deferred) > 0 {
+			head.joinFrom(brk)
+		}
 		*env = *head
 	case *ast.RangeStmt:
 		xRank := w.evalExpr(s.X, env)
 		xt := w.pv.info.TypeOf(s.X)
 		if rangesByCalling(xt) {
-			// Range over function: seq(yield), where yield runs the loop body.
-			// Values yielded by seq come from an indirect call -> unbounded (D1 rule 3).
+			// Range over function: seq(yield), where seq is an indirect call
+			// that may run yield 0..N times and mutate callable containers
+			// between iterations (F3). Values yielded by seq are unbounded (D1).
 			savedDemand := w.demand
 			w.demand = nil
-			bodyEnv := env.clone()
-			for _, target := range []ast.Expr{s.Key, s.Value} {
-				if target == nil {
-					continue
+			head := env.clone()
+			w.invalidateMutableContainers(head, "range over function may mutate callable containers")
+			brk := &rankEnv{vars: map[*types.Var]rankSet{}, fields: map[*types.Var]map[string]rankSet{}}
+			w.breakTargets = append(w.breakTargets, brk)
+			for iter := 0; iter < maxLoopIter; iter++ {
+				cont := &rankEnv{vars: map[*types.Var]rankSet{}, fields: map[*types.Var]map[string]rankSet{}}
+				w.loopContinues = append(w.loopContinues, cont)
+				bodyEnv := head.clone()
+				for _, target := range []ast.Expr{s.Key, s.Value} {
+					if target == nil {
+						continue
+					}
+					tt := w.pv.info.TypeOf(target)
+					rs := zeroRankSet()
+					if holdsCode(tt, map[types.Type]bool{}) {
+						rs = unboundedRankSet("value yielded by ranging over a function")
+					}
+					w.assignTarget(target, s.Tok, rs, nil, bodyEnv)
 				}
-				tt := w.pv.info.TypeOf(target)
-				rs := zeroRankSet()
-				if holdsCode(tt, map[types.Type]bool{}) {
-					rs = unboundedRankSet("value yielded by ranging over a function")
+				w.walkStmt(s.Body, bodyEnv)
+				w.loopContinues = w.loopContinues[:len(w.loopContinues)-1]
+				if len(cont.vars) > 0 || len(cont.deferred) > 0 {
+					bodyEnv.joinFrom(cont)
 				}
-				w.assignTarget(target, s.Tok, rs, nil, bodyEnv)
+				w.invalidateMutableContainers(bodyEnv, "range over function may mutate callable containers")
+				if !head.widenFrom(bodyEnv, "range over function may repeatedly wrap a callable value") {
+					break
+				}
+				if iter == maxLoopIter-1 {
+					for v := range head.vars {
+						if holdsCode(v.Type(), map[types.Type]bool{}) {
+							head.vars[v] = unboundedRankSet("range loop did not stabilize")
+						}
+					}
+				}
 			}
-			w.walkStmt(s.Body, bodyEnv)
+			w.breakTargets = w.breakTargets[:len(w.breakTargets)-1]
+			if len(brk.vars) > 0 || len(brk.deferred) > 0 {
+				head.joinFrom(brk)
+			}
 			bodyDemand := w.demand
 			w.demand = savedDemand
 			if len(bodyDemand) == 0 {
@@ -2593,18 +2769,34 @@ func (w *rankWalker) walkStmt(s ast.Stmt, env *rankEnv) {
 				yieldRank := rankSetAdd(rankSet{{constPart: 1}}, bodyDemand)
 				w.addDemand(rankSetAdd(xRank, yieldRank))
 			}
-			env.joinFrom(bodyEnv)
+			*env = *head
 			return
 		}
-		// Standard range over slice/array/map/string/int.
+		// Standard range over slice/array/map/string/int. Store the ranged
+		// container's rank in head.vars under a synthetic var of type xt so
+		// D1 invalidation on slice/map/pointer-to-array mutations invalidates
+		// subsequent iterations' yielded elements too (F3).
 		head := env.clone()
+		var rangeVar *types.Var
+		if xt != nil {
+			rangeVar = types.NewVar(s.X.Pos(), w.pv.pass.Pkg, "<range>", xt)
+			head.vars[rangeVar] = xRank
+		}
+		brk := &rankEnv{vars: map[*types.Var]rankSet{}, fields: map[*types.Var]map[string]rankSet{}}
+		w.breakTargets = append(w.breakTargets, brk)
 		for iter := 0; iter < maxLoopIter; iter++ {
+			curXRank := xRank
+			if rangeVar != nil {
+				curXRank = head.vars[rangeVar]
+			}
+			cont := &rankEnv{vars: map[*types.Var]rankSet{}, fields: map[*types.Var]map[string]rankSet{}}
+			w.loopContinues = append(w.loopContinues, cont)
 			bodyEnv := head.clone()
 			if s.Key != nil {
 				kt := w.pv.info.TypeOf(s.Key)
 				kr := zeroRankSet()
 				if holdsCode(kt, map[types.Type]bool{}) {
-					kr = xRank
+					kr = curXRank
 				}
 				w.assignTarget(s.Key, s.Tok, kr, nil, bodyEnv)
 			}
@@ -2612,41 +2804,97 @@ func (w *rankWalker) walkStmt(s ast.Stmt, env *rankEnv) {
 				vt := w.pv.info.TypeOf(s.Value)
 				vr := zeroRankSet()
 				if holdsCode(vt, map[types.Type]bool{}) {
-					vr = xRank
+					vr = curXRank
 				}
 				w.assignTarget(s.Value, s.Tok, vr, nil, bodyEnv)
 			}
 			w.walkStmt(s.Body, bodyEnv)
+			w.loopContinues = w.loopContinues[:len(w.loopContinues)-1]
+			if len(cont.vars) > 0 || len(cont.deferred) > 0 {
+				bodyEnv.joinFrom(cont)
+			}
 			if !head.widenFrom(bodyEnv, "range loop may repeatedly wrap a callable value") {
 				break
 			}
+			if iter == maxLoopIter-1 {
+				for v := range head.vars {
+					if holdsCode(v.Type(), map[types.Type]bool{}) {
+						head.vars[v] = unboundedRankSet("range loop did not stabilize")
+					}
+				}
+			}
+		}
+		w.breakTargets = w.breakTargets[:len(w.breakTargets)-1]
+		if len(brk.vars) > 0 || len(brk.deferred) > 0 {
+			head.joinFrom(brk)
+		}
+		if rangeVar != nil {
+			delete(head.vars, rangeVar)
 		}
 		*env = *head
+	case *ast.BranchStmt:
+		switch s.Tok {
+		case token.CONTINUE:
+			if len(w.loopContinues) > 0 {
+				if s.Label != nil {
+					for _, target := range w.loopContinues {
+						target.joinFrom(env)
+					}
+				} else {
+					w.loopContinues[len(w.loopContinues)-1].joinFrom(env)
+				}
+			}
+		case token.BREAK:
+			if len(w.breakTargets) > 0 {
+				if s.Label != nil {
+					for _, target := range w.breakTargets {
+						target.joinFrom(env)
+					}
+				} else {
+					w.breakTargets[len(w.breakTargets)-1].joinFrom(env)
+				}
+			}
+		}
 	case *ast.DeferStmt:
 		w.recordDefer(s.Call, env)
 	case *ast.ReturnStmt:
+		retEnv := env.clone()
 		var vals []rankSet
 		if len(s.Results) == 1 && len(w.results) > 1 {
-			vals = w.evalMulti(s.Results[0], len(w.results), env)
+			vals = w.evalMulti(s.Results[0], len(w.results), retEnv)
 		} else if len(s.Results) > 0 {
 			for _, res := range s.Results {
-				vals = append(vals, w.evalExpr(res, env))
+				vals = append(vals, w.evalExpr(res, retEnv))
 			}
 		} else {
 			// Naked return uses named result vars.
 			for _, v := range w.results {
 				if v != nil {
-					vals = append(vals, env.vars[v])
+					vals = append(vals, retEnv.vars[v])
 				} else {
 					vals = append(vals, zeroRankSet())
 				}
 			}
 		}
-		// Run deferred calls before return completes.
-		w.runDeferred(env)
+		// Assign return values into named result vars BEFORE running deferred
+		// calls so a deferred closure reading or modifying a named result sees
+		// the assigned value and its overwrite is reflected in w.returnRanks.
+		for i, v := range w.results {
+			if v != nil && i < len(vals) {
+				retEnv.vars[v] = vals[i]
+				delete(retEnv.fields, v)
+			}
+		}
+		w.runDeferred(retEnv)
 		for i := range w.returnRanks {
-			if i < len(vals) {
-				w.returnRanks[i] = rankSetJoin(w.returnRanks[i], vals[i])
+			var final rankSet
+			if i < len(w.results) && w.results[i] != nil {
+				final = retEnv.vars[w.results[i]]
+			} else if i < len(vals) {
+				final = vals[i]
+			}
+			if len(final) > 0 {
+				w.returnRanks[i] = rankSetJoin(w.returnRanks[i], final)
 			}
 		}
 	case *ast.LabeledStmt:
@@ -2657,6 +2905,8 @@ func (w *rankWalker) walkStmt(s ast.Stmt, env *rankEnv) {
 	case *ast.GoStmt:
 		w.addDemand(unboundedRankSet("go statement"))
 	case *ast.SelectStmt:
+		brk := &rankEnv{vars: map[*types.Var]rankSet{}, fields: map[*types.Var]map[string]rankSet{}}
+		w.breakTargets = append(w.breakTargets, brk)
 		var merged *rankEnv
 		for _, stmt := range s.Body.List {
 			cc := stmt.(*ast.CommClause)
@@ -2669,6 +2919,14 @@ func (w *rankWalker) walkStmt(s ast.Stmt, env *rankEnv) {
 				merged = branch
 			} else {
 				merged.joinFrom(branch)
+			}
+		}
+		w.breakTargets = w.breakTargets[:len(w.breakTargets)-1]
+		if len(brk.vars) > 0 || len(brk.deferred) > 0 {
+			if merged == nil {
+				merged = brk
+			} else {
+				merged.joinFrom(brk)
 			}
 		}
 		if merged != nil {
@@ -2727,14 +2985,40 @@ func (w *rankWalker) assignTarget(lhs ast.Expr, tok token.Token, rs rankSet, fm 
 		}
 	case *ast.SelectorExpr:
 		w.evalExpr(lhs.X, env)
-		// Direct assignment to field of a non-addressed local value struct: update field map.
+		// Direct assignment to field of a non-addressed local value struct:
+		// populate all sibling fields from env.vars[v] before allocating
+		// env.fields[v] so unwritten fields keep their prior rank (F2).
 		if id, ok := ast.Unparen(lhs.X).(*ast.Ident); ok {
 			if v, ok := w.pv.info.Uses[id].(*types.Var); ok && !v.IsField() && !w.addressed[v] && isStructType(v.Type()) {
 				if env.fields[v] == nil {
-					env.fields[v] = map[string]rankSet{}
+					base := env.vars[v]
+					if len(base) == 0 {
+						base = zeroRankSet()
+					}
+					fm := map[string]rankSet{}
+					if st, ok := v.Type().Underlying().(*types.Struct); ok {
+						for field := range st.Fields() {
+							fm[field.Name()] = slices.Clone(base)
+						}
+					}
+					env.fields[v] = fm
 				}
 				env.fields[v][lhs.Sel.Name] = rs
 				env.vars[v] = rankSetJoin(env.vars[v], rs)
+				return
+			}
+		}
+		// Nested value-struct or local-array field mutation (e.g. s.inner.f = rs,
+		// a[0].f = rs): fold rs into the root local variable's rank too.
+		if rv := rootValueVar(w.pv.info, lhs); rv != nil {
+			if rv.Parent() != w.pv.pass.Pkg.Scope() && holdsCode(rv.Type(), map[types.Type]bool{}) {
+				delete(env.fields, rv)
+				if w.addressed[rv] {
+					w.invalidateMutableContainers(env, fmt.Sprintf("store into addressed %s", types.ExprString(lhs)))
+					env.vars[rv] = unboundedRankSet(fmt.Sprintf("addressed variable %s is mutated", rv.Name()))
+					return
+				}
+				env.vars[rv] = rankSetJoin(env.vars[rv], rs)
 				return
 			}
 		}
@@ -2744,6 +3028,18 @@ func (w *rankWalker) assignTarget(lhs ast.Expr, tok token.Token, rs rankSet, fm 
 	case *ast.IndexExpr:
 		w.evalExpr(lhs.X, env)
 		w.evalExpr(lhs.Index, env)
+		if rv := rootValueVar(w.pv.info, lhs); rv != nil {
+			if rv.Parent() != w.pv.pass.Pkg.Scope() && holdsCode(rv.Type(), map[types.Type]bool{}) {
+				delete(env.fields, rv)
+				if w.addressed[rv] {
+					w.invalidateMutableContainers(env, fmt.Sprintf("store into addressed %s", types.ExprString(lhs)))
+					env.vars[rv] = unboundedRankSet(fmt.Sprintf("addressed variable %s is mutated", rv.Name()))
+					return
+				}
+				env.vars[rv] = rankSetJoin(env.vars[rv], rs)
+				return
+			}
+		}
 		if lt := w.pv.info.TypeOf(lhs); holdsCode(lt, map[types.Type]bool{}) {
 			w.invalidateMutableContainers(env, fmt.Sprintf("store into %s", types.ExprString(lhs)))
 		}
@@ -2810,7 +3106,7 @@ func (w *rankWalker) recordDefer(call *ast.CallExpr, env *rankEnv) {
 		funRank = w.evalExpr(sel.X, env)
 	} else if w.recvVar != nil && w.isCallingFuncReceiver(call.Fun) {
 		if w.recvIsPtr {
-			elem, _ := pointee(w.recvType)
+			elem, _ := ptrElem(w.recvType)
 			if ok, why := w.pv.immutableDefinedFunc(elem); !ok {
 				funRank = unboundedRankSet(why)
 			} else {
@@ -2870,7 +3166,7 @@ func (w *rankWalker) isCallingFuncReceiver(fun ast.Expr) bool {
 		}
 		return isVarRoot(w.pv.info, fun, w.recvVar)
 	}
-	elem, _ := pointee(w.recvType)
+	elem, _ := ptrElem(w.recvType)
 	if _, isSig := elem.Underlying().(*types.Signature); !isSig {
 		return false
 	}
@@ -2951,15 +3247,14 @@ func (w *rankWalker) evalExprWithFields(e ast.Expr, env *rankEnv) (rankSet, map[
 	if targets := w.pv.findConversions().converted[inner]; len(targets) > 0 {
 		from := w.pv.info.TypeOf(inner)
 		if from != nil && !types.IsInterface(from) {
-			hasMethods := false
+			var targetIfaces []*types.Interface
 			for _, want := range targets {
 				if iface, ok := want.Underlying().(*types.Interface); ok && iface.NumMethods() > 0 {
-					hasMethods = true
-					break
+					targetIfaces = append(targetIfaces, iface)
 				}
 			}
-			if hasMethods {
-				return w.applyConcreteConversionRank(from, rs, fm), nil
+			if len(targetIfaces) > 0 {
+				return w.applyConcreteConversionRank(from, targetIfaces, rs, fm), nil
 			}
 		}
 	}
@@ -2967,14 +3262,14 @@ func (w *rankWalker) evalExprWithFields(e ast.Expr, env *rankEnv) (rankSet, map[
 }
 
 // applyConcreteConversionRank computes ReturnRank when a concrete value of type
-// from (with overall rank rs and optional per-field ranks fm) is boxed into an
-// interface with methods.
-func (w *rankWalker) applyConcreteConversionRank(from types.Type, rs rankSet, fm map[string]rankSet) rankSet {
+// from (with overall rank rs and optional per-field ranks fm) is boxed into one
+// or more interfaces with methods.
+func (w *rankWalker) applyConcreteConversionRank(from types.Type, targetIfaces []*types.Interface, rs rankSet, fm map[string]rankSet) rankSet {
 	if isError(from) {
 		return rs
 	}
 	base := types.Unalias(from)
-	if elem, isPtr := pointee(base); isPtr {
+	if elem, isPtr := ptrElem(base); isPtr {
 		base = types.Unalias(elem)
 	}
 	// Local package type: substitute field ranks into symbolic returnShape.
@@ -2984,53 +3279,93 @@ func (w *rankWalker) applyConcreteConversionRank(from types.Type, rs rankSet, fm
 			return substituteNodeShape(shape, rs, fm, nil)
 		}
 	}
-	// Imported concrete type: read imported contracts of its methods.
+	// Imported concrete type: read imported contracts or trust entries of its methods.
 	if named, ok := base.(*types.Named); ok && named.Obj().Pkg() != nil && named.Obj().Pkg() != w.pv.pass.Pkg {
-		return w.importedTypeConversionRank(from, rs, fm)
+		return w.importedTypeConversionRank(from, targetIfaces, rs, fm)
 	}
 	return rs
 }
 
 // importedTypeConversionRank computes the symbolic rank of converting an
-// imported concrete type from to an interface using its published RankSummary.
-func (w *rankWalker) importedTypeConversionRank(from types.Type, rs rankSet, fm map[string]rankSet) rankSet {
-	_, fromPtr := pointee(from)
+// imported concrete type from to targetIfaces using published RankSummaries or
+// trust entries, refusing uncontracted target-interface methods as unbounded (F8).
+func (w *rankWalker) importedTypeConversionRank(from types.Type, targetIfaces []*types.Interface, rs rankSet, fm map[string]rankSet) rankSet {
+	_, fromPtr := ptrElem(from)
 	var out rankSet
 	anyNonLeaf := false
-	for sel := range types.NewMethodSet(from).Methods() {
-		m, ok := sel.Obj().(*types.Func)
-		if !ok {
-			continue
+	seenMethods := map[*types.Func]bool{}
+	foldMethod := func(m *types.Func, required bool) (rankSet, bool) {
+		if m == nil {
+			if required {
+				return unboundedRankSet("unresolved imported method"), true
+			}
+			return nil, false
 		}
-		fn := w.pv.importedContract(m)
-		if fn == nil || fn.imported == nil || !fn.imported.Rank.Known {
-			continue
+		origin := w.pv.originOf(m)
+		if seenMethods[origin] {
+			return nil, false
 		}
-		rf := fn.imported.Rank
-		if rf.Unbounded {
-			return unboundedRankSet(rf.Reason)
-		}
-		if fromPtr && rf.ValRecvOnly {
-			return unboundedRankSet(fmt.Sprintf("converting pointer %s to an interface invokes value-receiver method %s on mutable memory", from, m.Name()))
-		}
-		if len(rf.Demand) == 0 {
-			continue
-		}
-		anyNonLeaf = true
-		for _, dt := range rf.Demand {
-			term := rankSet{{constPart: rf.Overhead}}
-			for fieldName, coeff := range dt.Fields {
-				fr := rs
-				if fm != nil {
-					if exact, has := fm[fieldName]; has {
-						fr = exact
+		seenMethods[origin] = true
+		fn := w.pv.importedContract(origin)
+		if fn != nil && fn.imported != nil && fn.imported.Rank.Known {
+			rf := fn.imported.Rank
+			if rf.Unbounded {
+				return unboundedRankSet(rf.Reason), true
+			}
+			if fromPtr && rf.ValRecvOnly {
+				return unboundedRankSet(fmt.Sprintf("converting pointer %s to an interface invokes value-receiver method %s on mutable memory", from, origin.Name())), true
+			}
+			if len(rf.Demand) == 0 {
+				return nil, false
+			}
+			anyNonLeaf = true
+			for _, dt := range rf.Demand {
+				term := rankSet{{constPart: rf.Overhead}}
+				for fieldName, coeff := range dt.Fields {
+					fr := rs
+					if fm != nil {
+						if exact, has := fm[fieldName]; has {
+							fr = exact
+						}
+					}
+					for range coeff {
+						term = rankSetAdd(term, fr)
 					}
 				}
-				for range coeff {
-					term = rankSetAdd(term, fr)
-				}
+				out = rankSetJoin(out, term)
 			}
-			out = rankSetJoin(out, term)
+			return nil, false
+		}
+		if !required {
+			return nil, false
+		}
+		if entry := w.pv.entryFor(origin.FullName()); entry != nil {
+			dem := w.pv.trustedEntryCallDemand(entry, origin, []rankSet{rs})
+			if len(dem) == 0 {
+				return nil, false
+			}
+			if ok, why := dem.isUnbounded(); ok {
+				return unboundedRankSet(why), true
+			}
+			anyNonLeaf = true
+			out = rankSetJoin(out, rankSetAdd(rankSet{{constPart: 1}}, dem))
+			return nil, false
+		}
+		return unboundedRankSet(fmt.Sprintf("%s has no contract", origin.FullName())), true
+	}
+	for _, iface := range targetIfaces {
+		for im := range iface.Methods() {
+			obj, _, _ := types.LookupFieldOrMethod(from, true, w.pv.pass.Pkg, im.Name())
+			m, _ := obj.(*types.Func)
+			if ub, stop := foldMethod(m, true); stop {
+				return ub
+			}
+		}
+	}
+	for sel := range types.NewMethodSet(from).Methods() {
+		m, _ := sel.Obj().(*types.Func)
+		if ub, stop := foldMethod(m, false); stop {
+			return ub
 		}
 	}
 	if !anyNonLeaf {
@@ -3318,7 +3653,7 @@ func (w *rankWalker) evalFieldSelect(e *ast.SelectorExpr, sel *types.Selection, 
 			if pIdx, isParam := w.paramIndex[v]; isParam && v != w.recvVar {
 				// If p is a *S with immutable field f, preserve paramField so a static
 				// caller passing its own receiver `flush(e)` avoids a false self-loop.
-				if elem, isPtr := pointee(v.Type()); isPtr && len(sel.Index()) == 1 {
+				if elem, isPtr := ptrElem(v.Type()); isPtr && len(sel.Index()) == 1 {
 					if ok, _ := w.pv.immutableStructField(elem, sel.Index()[0]); ok {
 						return fieldRankSet(fieldKey{kind: fieldKeyParam, paramIdx: pIdx, field: e.Sel.Name})
 					}
@@ -3390,7 +3725,7 @@ func (w *rankWalker) evalReceiverFieldChain(e *ast.SelectorExpr, chain []fieldSt
 	if w.recvIsPtr {
 		// Pointer receiver: requires full Rule 3 immutability at every step,
 		// and must not cross a pointer field along the path.
-		elem, _ := pointee(w.recvType)
+		elem, _ := ptrElem(w.recvType)
 		if ok, why := w.checkPathImmutableWhy(elem, allIdx); !ok {
 			return unboundedRankSet(why)
 		}
@@ -3402,7 +3737,7 @@ func (w *rankWalker) evalReceiverFieldChain(e *ast.SelectorExpr, chain []fieldSt
 		// Behind a pointer field inside a value struct: must satisfy Rule 3 from the pointer on!
 		cur := w.recvType
 		for i := 0; i < len(allIdx)-1; i++ {
-			if el, isPtr := pointee(cur); isPtr {
+			if el, isPtr := ptrElem(cur); isPtr {
 				cur = el
 			}
 			u, ok := cur.Underlying().(*types.Struct)
@@ -3411,7 +3746,7 @@ func (w *rankWalker) evalReceiverFieldChain(e *ast.SelectorExpr, chain []fieldSt
 			}
 			cur = u.Field(allIdx[i]).Type()
 		}
-		if el, isPtr := pointee(cur); isPtr {
+		if el, isPtr := ptrElem(cur); isPtr {
 			cur = el
 		}
 		if ok, why := w.pv.immutableStructField(cur, allIdx[len(allIdx)-1]); !ok {
@@ -3434,7 +3769,7 @@ func (w *rankWalker) evalReceiverFieldChain(e *ast.SelectorExpr, chain []fieldSt
 func (w *rankWalker) checkPathImmutableWhy(base types.Type, index []int) (bool, string) {
 	cur := base
 	for _, idx := range index {
-		if _, isPtr := pointee(cur); isPtr {
+		if _, isPtr := ptrElem(cur); isPtr {
 			return false, "field is reached through a pointer field"
 		}
 		if ok, why := w.pv.immutableStructField(cur, idx); !ok {
@@ -3452,7 +3787,7 @@ func (w *rankWalker) checkPathImmutableWhy(base types.Type, index []int) (bool, 
 func crossesPointerField(base types.Type, index []int) bool {
 	cur := base
 	for i := 0; i < len(index)-1; i++ {
-		if _, isPtr := pointee(cur); isPtr {
+		if _, isPtr := ptrElem(cur); isPtr {
 			return true
 		}
 		u, ok := cur.Underlying().(*types.Struct)
@@ -3461,7 +3796,7 @@ func crossesPointerField(base types.Type, index []int) bool {
 		}
 		cur = u.Field(index[i]).Type()
 	}
-	_, isPtr := pointee(cur)
+	_, isPtr := ptrElem(cur)
 	return isPtr
 }
 
@@ -3507,7 +3842,7 @@ func (w *rankWalker) namedFuncValueRank(fn *types.Func) rankSet {
 func (w *rankWalker) methodValueRank(m *types.Func, recvType types.Type, xRank rankSet, xFields map[string]rankSet) rankSet {
 	origin := w.pv.originOf(m)
 	sig := origin.Type().(*types.Signature)
-	_, recvIsPtr := pointee(sig.Recv().Type())
+	_, recvIsPtr := ptrElem(sig.Recv().Type())
 	if origin.Pkg() == w.pv.pass.Pkg {
 		node := rankNodeForType(sig.Recv().Type())
 		shape, ok := w.r.shapes[node]
@@ -3573,40 +3908,87 @@ func (w *rankWalker) evalInPlaceLit(lit *ast.FuncLit, argRanks []rankSet, env *r
 		}
 	}
 	saved := map[*types.Var]rankSet{}
+	savedFields := map[*types.Var]map[string]rankSet{}
 	for i, p := range params {
 		if prev, ok := env.vars[p]; ok {
 			saved[p] = prev
 		}
+		if prevF, ok := env.fields[p]; ok {
+			savedFields[p] = prevF
+		}
+		delete(env.fields, p)
 		if i < len(argRanks) && holdsCode(p.Type(), map[types.Type]bool{}) {
 			env.vars[p] = argRanks[i]
 		} else {
 			env.vars[p] = zeroRankSet()
 		}
 	}
-	savedRet := w.returnRanks
-	savedDeferred := env.deferred
-	env.deferred = nil
-	var nRes int
+	var results []*types.Var
 	if lit.Type.Results != nil {
 		for _, field := range lit.Type.Results.List {
 			if len(field.Names) == 0 {
-				nRes++
+				results = append(results, nil)
 			} else {
-				nRes += len(field.Names)
+				for _, name := range field.Names {
+					v, _ := w.pv.info.Defs[name].(*types.Var)
+					results = append(results, v)
+					if v != nil {
+						if prev, ok := env.vars[v]; ok {
+							saved[v] = prev
+						}
+						if prevF, ok := env.fields[v]; ok {
+							savedFields[v] = prevF
+						}
+						delete(env.fields, v)
+						env.vars[v] = zeroRankSet()
+					}
+				}
 			}
 		}
 	}
-	w.returnRanks = make([]rankSet, nRes)
+	savedRet := w.returnRanks
+	savedResults := w.results
+	savedDeferred := env.deferred
+	savedConts := w.loopContinues
+	savedBrks := w.breakTargets
+	env.deferred = nil
+	w.loopContinues = nil
+	w.breakTargets = nil
+	w.results = results
+	w.returnRanks = make([]rankSet, len(results))
 	w.walkStmts(lit.Body.List, env)
 	w.runDeferred(env)
 	res := w.returnRanks
 	w.returnRanks = savedRet
+	w.results = savedResults
 	env.deferred = savedDeferred
+	w.loopContinues = savedConts
+	w.breakTargets = savedBrks
 	for _, p := range params {
 		if prev, ok := saved[p]; ok {
 			env.vars[p] = prev
 		} else {
 			delete(env.vars, p)
+		}
+		if prevF, ok := savedFields[p]; ok {
+			env.fields[p] = prevF
+		} else {
+			delete(env.fields, p)
+		}
+	}
+	for _, v := range results {
+		if v == nil {
+			continue
+		}
+		if prev, ok := saved[v]; ok {
+			env.vars[v] = prev
+		} else {
+			delete(env.vars, v)
+		}
+		if prevF, ok := savedFields[v]; ok {
+			env.fields[v] = prevF
+		} else {
+			delete(env.fields, v)
 		}
 	}
 	for i := range res {
@@ -3630,7 +4012,7 @@ func (w *rankWalker) evalCall(call *ast.CallExpr, env *rankEnv) []rankSet {
 			from := w.pv.info.TypeOf(call.Args[0])
 			if target != nil && from != nil && !types.IsInterface(from) {
 				if iface, ok := target.Underlying().(*types.Interface); ok && iface.NumMethods() > 0 {
-					return []rankSet{w.applyConcreteConversionRank(from, rs, fm)}
+					return []rankSet{w.applyConcreteConversionRank(from, []*types.Interface{iface}, rs, fm)}
 				}
 			}
 			return []rankSet{rs}
@@ -3714,7 +4096,7 @@ func (w *rankWalker) evalCall(call *ast.CallExpr, env *rankEnv) []rankSet {
 		// Defined function type method `(f F) M(...)` calling `f(...)` or `(*f)(...)`:
 		// invokes the underlying function value stored in the receiver, strictly below c_F.
 		if w.recvIsPtr {
-			elem, _ := pointee(w.recvType)
+			elem, _ := ptrElem(w.recvType)
 			if ok, why := w.pv.immutableDefinedFunc(elem); !ok {
 				funRank = unboundedRankSet(why)
 			} else {
@@ -3823,22 +4205,37 @@ func (w *rankWalker) evalRecClosureCall(rc *recClosure, argRanks []rankSet, env 
 	defer func() { w.pv.closureVars[rc.variable] = savedRC }()
 
 	savedRet := w.returnRanks
+	savedResults := w.results
+	savedConts := w.loopContinues
+	savedBrks := w.breakTargets
 	subEnv.deferred = nil
-	nRes := 0
+	w.loopContinues = nil
+	w.breakTargets = nil
+	var results []*types.Var
 	if rc.lit.Type.Results != nil {
 		for _, field := range rc.lit.Type.Results.List {
 			if len(field.Names) == 0 {
-				nRes++
+				results = append(results, nil)
 			} else {
-				nRes += len(field.Names)
+				for _, name := range field.Names {
+					v, _ := w.pv.info.Defs[name].(*types.Var)
+					results = append(results, v)
+					if v != nil {
+						subEnv.vars[v] = zeroRankSet()
+					}
+				}
 			}
 		}
 	}
-	w.returnRanks = make([]rankSet, nRes)
+	w.results = results
+	w.returnRanks = make([]rankSet, len(results))
 	w.walkStmts(rc.lit.Body.List, subEnv)
 	w.runDeferred(subEnv)
 	res := w.returnRanks
 	w.returnRanks = savedRet
+	w.results = savedResults
+	w.loopContinues = savedConts
+	w.breakTargets = savedBrks
 	env.joinFrom(subEnv)
 	for i := range res {
 		if len(res[i]) == 0 {
@@ -3894,10 +4291,25 @@ func (w *rankWalker) applyStaticCall(call *ast.CallExpr, callee *types.Func, arg
 	origin := w.pv.originOf(callee)
 	sig := callee.Type().(*types.Signature)
 
-	// 1. Fold formattedMethods (fmt.Fprintf / Sprintf / Errorf String()/Error() methods).
-	for _, fm := range w.pv.formattedMethods(call) {
-		// Find receiver rank conservatively (formatted args are passed in call.Args).
-		w.foldCalleeDemand(fm, nil, nil, env)
+	// 1. Fold formattedMethods (fmt.Fprintf / Sprintf / Errorf String()/Error()
+	// methods) with the actual formatted operand's rank and fields (F8).
+	argOff := 0
+	if sig.Recv() != nil {
+		argOff = 1
+	}
+	for _, fm := range w.pv.formattedMethodArgs(call) {
+		var fmRanks []rankSet
+		var fmFields []map[string]rankSet
+		idx := argOff + fm.argIdx
+		if fm.argIdx >= 0 && idx < len(argRanks) {
+			fmRanks = []rankSet{argRanks[idx]}
+			if idx < len(argFields) {
+				fmFields = []map[string]rankSet{argFields[idx]}
+			}
+		} else {
+			fmRanks = []rankSet{unboundedRankSet(fmt.Sprintf("formatted operand for %s", fm.method.Name()))}
+		}
+		w.foldCalleeDemand(fm.method, fmRanks, fmFields, env)
 	}
 
 	// 2. Fold handed callback arguments (calls / Calls, e.g. slices.SortFunc, each).
@@ -4075,6 +4487,48 @@ func (pv *pkgVerifier) rankHandedArgs(call *ast.CallExpr) []ast.Expr {
 	return handed
 }
 
+type formattedMethodArg struct {
+	method *types.Func
+	argIdx int
+}
+
+// formattedMethodArgs returns each String or Error method that call may run by
+// formatting its arguments, paired with the index of the formatted argument in
+// call.Args (matching formattedMethods in formatting.go).
+func (pv *pkgVerifier) formattedMethodArgs(call *ast.CallExpr) []formattedMethodArg {
+	callee := pv.staticCalleeAt(call)
+	if callee == nil {
+		return nil
+	}
+	var operands []ast.Expr
+	if errorConstructor(callee) && callee.Name() == "Errorf" {
+		operands = call.Args
+	} else if entry := pv.entryFor(pv.originOf(callee).FullName()); entry != nil && len(entry.formats) > 0 {
+		sig := callee.Type().(*types.Signature)
+		bound, _ := bindArgs(pv.info, call, paramsOf(sig), sig.Variadic())
+		for _, b := range bound {
+			if !isAnyParam(sig, b.param) || !slices.ContainsFunc(entry.formats, func(f trustFormula) bool { return f.text == b.param.Name() }) {
+				continue
+			}
+			operands = append(operands, b.pack...)
+			if !b.packed {
+				operands = append(operands, b.expr)
+			}
+		}
+	}
+	var out []formattedMethodArg
+	for _, e := range operands {
+		if t := pv.info.TypeOf(e); t != nil && !isError(t) {
+			if run, _ := formatMethod(t); run != nil {
+				out = append(out, formattedMethodArg{method: run.method, argIdx: slices.Index(call.Args, e)})
+			}
+		}
+	}
+	return out
+}
+
+// foldCalleeDemand folds the rank demand of a formatted String/Error method fm
+// invoked on argRanks[0] (and argFields[0]) into w.demand (F8).
 func (w *rankWalker) foldCalleeDemand(fm *types.Func, argRanks []rankSet, argFields []map[string]rankSet, env *rankEnv) {
 	origin := w.pv.originOf(fm)
 	if origin.Pkg() == w.pv.pass.Pkg && w.r.funcs[origin] != nil {
@@ -4084,9 +4538,24 @@ func (w *rankWalker) foldCalleeDemand(fm *types.Func, argRanks []rankSet, argFie
 		}
 		return
 	}
-	if w.pv.mayCallValues(origin) {
-		w.addDemand(unboundedRankSet(fmt.Sprintf("formatted method %s may call through values", origin.Name())))
+	if origin.Pkg() != w.pv.pass.Pkg && !isGeneric(origin) {
+		if imp := w.pv.importedContract(origin); imp != nil && imp.imported != nil && imp.imported.Rank.Known {
+			rf := imp.imported.Rank
+			if rf.Unbounded {
+				w.addDemand(unboundedRankSet(rf.Reason))
+			} else if len(rf.Demand) > 0 {
+				w.addDemand(w.substituteFactRankSet(rf.Demand, argRanks, argFields, origin.Type().(*types.Signature)))
+			}
+			return
+		}
 	}
+	if entry := w.pv.entryFor(origin.FullName()); entry != nil {
+		if dem := w.pv.trustedEntryCallDemand(entry, origin, argRanks); len(dem) > 0 {
+			w.addDemand(dem)
+		}
+		return
+	}
+	w.addDemand(unboundedRankSet(fmt.Sprintf("formatted method %s has no contract", origin.Name())))
 }
 
 // foldHandedCallbacks folds calls made through callback parameters (calls / Calls,
@@ -4193,21 +4662,24 @@ func (w *rankWalker) substituteLocalRankSet(rs rankSet, argRanks []rankSet, argF
 	var out rankSet
 	for _, t := range rs {
 		cur := rankSet{{constPart: t.constPart, localC: maps.Clone(t.localC)}}
-		// Substitute parameter coefficients.
+		// Substitute parameter coefficients (check variadic slot FIRST so
+		// multiple packed arguments after the first are never dropped, F5).
+		varStart := -1
+		if calleeSig != nil && calleeSig.Variadic() {
+			varStart = calleeSig.Params().Len() - 1
+			if calleeSig.Recv() != nil {
+				varStart++
+			}
+		}
 		for pIdx, coeff := range t.params {
 			var ar rankSet
-			if pIdx < len(argRanks) {
-				ar = argRanks[pIdx]
-			} else if calleeSig != nil && calleeSig.Variadic() && len(argRanks) > 0 {
-				// Variadic pack: join all packed arguments.
-				varStart := calleeSig.Params().Len() - 1
-				if calleeSig.Recv() != nil {
-					varStart++
-				}
+			if varStart >= 0 && pIdx == varStart {
 				ar = zeroRankSet()
 				for k := varStart; k < len(argRanks); k++ {
 					ar = rankSetJoin(ar, argRanks[k])
 				}
+			} else if pIdx < len(argRanks) {
+				ar = argRanks[pIdx]
 			} else {
 				ar = zeroRankSet()
 			}
@@ -4237,6 +4709,11 @@ func (w *rankWalker) substituteLocalRankSet(rs rankSet, argRanks []rankSet, argF
 			case fieldKeyParam:
 				if fk.paramIdx == 0 && recvIsOurRecv {
 					fr = fieldRankSet(fieldKey{kind: fieldKeyRecv, field: fk.field})
+				} else if varStart >= 0 && fk.paramIdx == varStart {
+					fr = zeroRankSet()
+					for k := varStart; k < len(argRanks); k++ {
+						fr = rankSetJoin(fr, argRanks[k])
+					}
 				} else if fk.paramIdx < len(argFields) && argFields[fk.paramIdx] != nil {
 					if exact, ok := argFields[fk.paramIdx][fk.field]; ok {
 						fr = exact
@@ -4267,12 +4744,24 @@ func (w *rankWalker) substituteFactRankSet(terms []RankTermFact, argRanks []rank
 	if len(terms) == 0 {
 		return nil
 	}
+	varStart := -1
+	if calleeSig != nil && calleeSig.Variadic() {
+		varStart = calleeSig.Params().Len() - 1
+		if calleeSig.Recv() != nil {
+			varStart++
+		}
+	}
 	var out rankSet
 	for _, t := range terms {
 		cur := rankSet{{constPart: t.Const}}
 		for pIdx, coeff := range t.Params {
 			var ar rankSet
-			if pIdx < len(argRanks) {
+			if varStart >= 0 && pIdx == varStart {
+				ar = zeroRankSet()
+				for k := varStart; k < len(argRanks); k++ {
+					ar = rankSetJoin(ar, argRanks[k])
+				}
+			} else if pIdx < len(argRanks) {
 				ar = argRanks[pIdx]
 			} else {
 				ar = zeroRankSet()
@@ -4580,11 +5069,11 @@ func (pv *pkgVerifier) rankRefusalForFuncOrMethod(callee *types.Func, from types
 	sig := origin.Type().(*types.Signature)
 	fromPtr := false
 	if from != nil {
-		_, fromPtr = pointee(from)
+		_, fromPtr = ptrElem(from)
 	}
 	recvIsPtr := false
 	if sig.Recv() != nil {
-		_, recvIsPtr = pointee(sig.Recv().Type())
+		_, recvIsPtr = ptrElem(sig.Recv().Type())
 	}
 
 	if origin.Pkg() == pv.pass.Pkg {

@@ -380,6 +380,43 @@ func MakeEmitFreshFail(w io.Writer) (e Emit) {
 	return &emitA{w: w} // want `postcondition may not hold: fresh\(e\)`
 }
 
+// MakeEmitFreshAB proves fresh(e1, w1) and fresh(e2, w2) for non-owned
+// stateless-interface wrappers (F7, order AB).
+//
+// @Requires w1 != nil And w2 != nil
+// @Ensures e1 != nil And e2 != nil And fresh(e1, w1) And fresh(e2, w2)
+func MakeEmitFreshAB(w1, w2 io.Writer) (e1, e2 Emit) {
+	return &emitA{w: w1}, &emitB{w: w2}
+}
+
+// MakeEmitFreshBA proves fresh(e1, w1) and fresh(e2, w2) in reverse order (F7, order BA).
+//
+// @Requires w1 != nil And w2 != nil
+// @Ensures e1 != nil And e2 != nil And fresh(e1, w1) And fresh(e2, w2)
+func MakeEmitFreshBA(w1, w2 io.Writer) (e1, e2 Emit) {
+	return &emitB{w: w1}, &emitA{w: w2}
+}
+
+// MakeValEmitFreshAB proves fresh(e1, w1) and fresh(e2, w2) for value-receiver
+// wrappers (F7).
+//
+// @Requires w1 != nil And w2 != nil
+// @Ensures e1 != nil And e2 != nil And fresh(e1, w1) And fresh(e2, w2)
+func MakeValEmitFreshAB(w1, w2 io.Writer) (e1, e2 Emit) {
+	return ValEmitA{W: w1}, ValEmitB{W: w2}
+}
+
+// UseEmitFresh calls e.Emit() on a wrapper returned with fresh(e1, w) under
+// Modifies w and proves a separate counter c is unchanged (F7 end-to-end).
+//
+// @Requires w != nil And c != nil
+// @Modifies w
+// @Ensures c'.n = c.n
+func UseEmitFresh(w io.Writer, c *countWriter) {
+	e1, _ := MakeEmitFreshAB(w, w)
+	e1.Emit()
+}
+
 type countWriter struct {
 	n int
 }

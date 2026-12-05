@@ -3,6 +3,7 @@
 package rankvalbad
 
 import (
+	"fmt"
 	"io"
 	"slices"
 )
@@ -661,5 +662,343 @@ func MakeSortFuncDup() (r SortSelfFn) {
 			}
 			return 0
 		})
+	}
+}
+
+// --- Probe 20: F1 — field write / array slice on captured local ---
+
+type captureBox struct {
+	cb  Fn
+	tag int
+}
+
+// @Requires b != nil
+// @Modifies b
+// @Ensures True
+func (b *captureBox) Set(f Fn) {
+	b.cb = f
+}
+
+// MakeFieldCaptureBoom must refuse capturing b when b.cb is written later (F1).
+//
+// @Ensures r != nil
+func MakeFieldCaptureBoom() (r Fn) {
+	var b captureBox
+	var f Fn = func() { // want `cannot verify MakeFieldCaptureBoom: the function literal used as a value may call through a function value or an interface value`
+		if b.cb != nil {
+			b.cb()
+		}
+	}
+	b.cb = f
+	return f
+}
+
+// MakePtrMethodCaptureBoom must refuse capturing b when b.Set(f) takes &b (F1).
+//
+// @Ensures r != nil
+func MakePtrMethodCaptureBoom() (r Fn) {
+	var b captureBox
+	var f Fn = func() { // want `cannot verify MakePtrMethodCaptureBoom: the function literal used as a value may call through a function value or an interface value`
+		if b.cb != nil {
+			b.cb()
+		}
+	}
+	b.Set(f)
+	return f
+}
+
+// --- Probe 21: F2 — branch partial field map, loop stale field map, local array index ---
+
+type selfPair struct {
+	f, g SelfFn
+}
+
+// @Requires x != nil
+// @Ensures True
+func holdSelfPair(x SelfFn) (p selfPair) {
+	return selfPair{f: x, g: x}
+}
+
+// MakeBranchFieldBoom must refuse branch join dropping s.f == param (F2).
+//
+// @Ensures r != nil
+func MakeBranchFieldBoom(cond bool) (r SelfFn) {
+	return func(param SelfFn) { // want `cannot verify MakeBranchFieldBoom: the function literal used as a value may call through a function value or an interface value`
+		var s selfPair
+		if cond {
+			s = selfPair{f: nil, g: nil}
+		} else {
+			s = holdSelfPair(param)
+			s.g = nil
+		}
+		if s.f != nil {
+			s.f(param)
+		}
+	}
+}
+
+// MakeLoopFieldBoom must refuse loop back-edge leaving stale s.f == 0 (F2).
+//
+// @Ensures r != nil
+func MakeLoopFieldBoom() (r SelfFn) {
+	return func(param SelfFn) { // want `cannot verify MakeLoopFieldBoom: the function literal used as a value may call through a function value or an interface value`
+		s := selfPair{f: nil, g: nil}
+		// @Invariant 0 <= i And i <= 2
+		// @Variant 2 - i
+		for i := 0; i < 2; i++ {
+			if i == 1 && s.f != nil {
+				s.f(param)
+			}
+			s = holdSelfPair(param)
+		}
+	}
+}
+
+// MakeArrayIndexDup must refuse calling through local array element after a[0] = param (F2).
+//
+// @Ensures r != nil
+func MakeArrayIndexDup() (r SelfFn) {
+	return func(param SelfFn) { // want `cannot verify MakeArrayIndexDup: the function literal used as a value may call through a function value or an interface value`
+		var a [2]SelfFn
+		a[0] = param
+		if a[0] != nil {
+			a[0](param)
+		}
+	}
+}
+
+// --- Probe 22: F3 — range over slice mutated inside loop body ---
+
+// MakeRangeMutSlice must refuse ranging over bs while writing bs[1] = MakeRangeMutSlice() (F3).
+//
+// @Ensures r != nil
+func MakeRangeMutSlice() (r SliceRunner) {
+	return func(bs []SliceRunner) { // want `cannot verify MakeRangeMutSlice: the function literal used as a value may call through a function value or an interface value`
+		// @Invariant 0 <= i And i <= |bs|
+		for i, rr := range bs {
+			if i == 0 && len(bs) >= 2 {
+				bs[1] = MakeRangeMutSlice()
+			} else if rr != nil {
+				rr(make([]SliceRunner, 2))
+			}
+		}
+	}
+}
+
+// --- Probe 23: F4 — in-place literal with named result and naked return ---
+
+// MakeInPlaceNakedReturn must track named result out on naked return (F4).
+//
+// @Ensures r != nil
+func MakeInPlaceNakedReturn() (r SelfFn) {
+	return func(param SelfFn) { // want `cannot verify MakeInPlaceNakedReturn: the function literal used as a value may call through a function value or an interface value`
+		g := func() (out SelfFn) {
+			out = param
+			return
+		}()
+		if g != nil {
+			g(param)
+		}
+	}
+}
+
+// --- Probe 24: F5 — variadic arguments after the first (same-package) ---
+
+// @Requires x != nil And |fs| >= 2
+// @Ensures True
+func callSecondSelf(x SelfFn, fs ...SelfFn) {
+	if fs[1] != nil {
+		fs[1](x) // want `this call may not end`
+	}
+}
+
+// MakeVariadicSecondLocal must refuse doubling param via 2nd variadic arg (F5).
+//
+// @Ensures r != nil
+func MakeVariadicSecondLocal() (r SelfFn) {
+	return func(param SelfFn) { // want `cannot verify MakeVariadicSecondLocal: the function literal used as a value may call through a function value or an interface value`
+		callSecondSelf(param, nil, param)
+	}
+}
+
+// --- Probe 25: F6 — &a[0] on reassigned local array & (*func())(&fn) ---
+
+type arrElemWrap struct {
+	w      io.Writer
+	arrTag int
+}
+
+// @Requires a != nil And a.w != nil
+// @Modifies a.w
+// @Ensures True
+func (a *arrElemWrap) Put(p []byte) { _, _ = a.w.Write(p) }
+
+func reassignArrElemAddr(w io.Writer) *arrElemWrap {
+	var a [2]arrElemWrap
+	a = [2]arrElemWrap{{w: w}, {}}
+	p := &a[0]
+	a = [2]arrElemWrap{{w: nil}, {}}
+	return p
+}
+
+// MakeArrElemAddrWrap must refuse *arrElemWrap because &a[0] is taken on reassigned array a (F6).
+//
+// @Requires w != nil
+// @Ensures out != nil
+func MakeArrElemAddrWrap(w io.Writer) (out Writer) {
+	return &arrElemWrap{w: w} // want `cannot verify MakeArrElemAddrWrap: Put may call through a function value or an interface value`
+}
+
+// @Requires x >= 0
+// @Ensures True
+type convFunc func(x int)
+
+// @Requires f != nil
+// @Ensures True
+func (f *convFunc) Run() {
+	if *f != nil {
+		(*f)(1)
+	}
+}
+
+func overwriteConvFunc(fn convFunc) {
+	p := (*func(int))(&fn)
+	*p = nil
+}
+
+// MakeFuncPtrConvWrap must refuse *convFunc because (*func(int))(&fn) overwrites it (F6).
+//
+// @Ensures r != nil
+func MakeFuncPtrConvWrap() (r Runner) {
+	var fn convFunc = func(x int) {}
+	return &fn // want `cannot verify MakeFuncPtrConvWrap: Run may call through a function value or an interface value`
+}
+
+// --- Probe 26: F8 — formatted String() method calling through a value ---
+
+type fmtGlobal int
+
+func (m fmtGlobal) String() string {
+	if globalFn != nil {
+		globalFn()
+	}
+	return ""
+}
+
+// MakeFmtUncontracted must refuse fmt.Sprintf("%v", fmtGlobal(1)) inside a
+// function value because fmtGlobal.String has no contract / calls globalFn (F8).
+//
+// @Ensures r != nil
+func MakeFmtUncontracted() (r Fn) {
+	return func() { // want `cannot verify MakeFmtUncontracted: the function literal used as a value may call through a function value or an interface value`
+		_ = fmt.Sprintf("%v", fmtGlobal(1))
+	}
+}
+
+// --- Probe 27: F7 — stateless wrapper whose method may modify states ---
+
+// StateFlag has a state and no footprint.
+//
+// @State marked
+type StateFlag interface {
+	// @Receiver f
+	// @Requires ~marked(f)
+	// @Modifies f
+	// @Ensures marked(f')
+	Mark()
+}
+
+// StateEmit is a stateless interface whose RunState modifies its receiver's
+// footprint and marks f.
+type StateEmit interface {
+	// @Receiver e
+	// @Requires f != nil And ~marked(f)
+	// @Modifies e, f
+	// @Ensures True
+	RunState(f StateFlag)
+}
+
+type opStateEmit struct {
+	w        io.Writer
+	stateTag int
+}
+
+// @Requires e != nil And e.w != nil And f != nil And ~marked(f)
+// @Modifies e.w, f
+// @Ensures True
+func (e *opStateEmit) RunState(f StateFlag) {
+	f.Mark()
+	_, _ = e.w.Write([]byte("x"))
+}
+
+// MakeOpStateEmit must refuse converting *opStateEmit to stateless StateEmit
+// because RunState modifies states (f.Mark), so mayWriteStates is true and
+// the besideFootprint state target for e.w is not dropped (F7 soundness guard).
+//
+// @Requires w != nil
+// @Ensures e != nil
+func MakeOpStateEmit(w io.Writer) (e StateEmit) {
+	return &opStateEmit{w: w} // want `RunState may modify the states of what it calls e.w, which StateEmit.RunState may not modify`
+}
+
+// --- Probe 28: defer modifying named result, continue/break before overwrite, switch fallthrough ---
+
+// @Requires x != nil
+// @Ensures True
+func deferSetResult(x SelfFn) (out SelfFn) {
+	defer func() {
+		out = x
+	}()
+	return nil
+}
+
+// MakeDeferNamedReturn must refuse defer overwriting named result out = param.
+//
+// @Ensures r != nil
+func MakeDeferNamedReturn() (r SelfFn) {
+	return func(param SelfFn) { // want `cannot verify MakeDeferNamedReturn: the function literal used as a value may call through a function value or an interface value`
+		g := deferSetResult(param)
+		if g != nil {
+			g(param)
+		}
+	}
+}
+
+// MakeContinueDrop must refuse continue skipping s = nil after s = param.
+//
+// @Ensures r != nil
+func MakeContinueDrop(cond bool) (r SelfFn) {
+	return func(param SelfFn) { // want `cannot verify MakeContinueDrop: the function literal used as a value may call through a function value or an interface value`
+		var s SelfFn
+		// @Invariant 0 <= i And i <= 2
+		// @Variant 2 - i
+		for i := 0; i < 2; i++ {
+			if i == 1 && s != nil {
+				s(param)
+			}
+			s = param
+			if cond {
+				continue
+			}
+			s = nil
+		}
+	}
+}
+
+// MakeFallthroughDrop must refuse switch fallthrough carrying f = param into next case.
+//
+// @Ensures r != nil
+func MakeFallthroughDrop(x int) (r SelfFn) {
+	return func(param SelfFn) { // want `cannot verify MakeFallthroughDrop: the function literal used as a value may call through a function value or an interface value`
+		var f SelfFn
+		switch x {
+		case 1:
+			f = param
+			fallthrough
+		case 2:
+			if f != nil {
+				f(param)
+			}
+		}
 	}
 }

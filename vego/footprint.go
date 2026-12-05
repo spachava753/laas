@@ -1607,10 +1607,24 @@ func (v *fnVerifier) structuralFootprint(sink *state, mem memory, val value, t t
 	}
 }
 
+// immutableIfaceFieldFootprintAt states that a cell lies in the footprint (and
+// states, when ft has declared states) of an immutable or frozen interface
+// field fval of type ft (D5, F7). Stateless interfaces such as io.Writer omit
+// skey(fval) so fresh(r, w) holds; methods that actually write states are
+// caught because keepUnassigned only drops besideFootprint state targets when
+// mayWriteStates is false.
+func (v *fnVerifier) immutableIfaceFieldFootprintAt(mem memory, fval value, ft types.Type, alloc *logic.Term, pos spans.Byte) (*logic.Term, []*logic.Term) {
+	inRow, facts := v.rowAt(mem.region(footprintRegion, footprintSort), home(fval[0]), alloc, pos)
+	if v.hasStates(ft) {
+		inRow = logic.Or(inRow, logic.Eq(alloc, skey(fval[0])))
+	}
+	return logic.And(logic.Not(isNilRef(fval)), inRow), facts
+}
+
 // immutableIfaceFootprintAt states that a cell lies in the footprint or states
 // of a Rule-3-immutable interface field of the struct ptr points to (D5).
-// Each interface field is guarded by fieldVal != nil via valueFootprintAt;
-// the caller guards with ptr != nil.
+// Each interface field is guarded by fieldVal != nil; the caller guards with
+// ptr != nil.
 func (v *fnVerifier) immutableIfaceFootprintAt(sink *state, mem memory, ptr value, t types.Type, alloc *logic.Term, pos spans.Byte, seen map[types.Type]bool) (*logic.Term, []*logic.Term) {
 	object, isPointer := pointee(t)
 	if !isPointer || seen[object] {
@@ -1635,7 +1649,7 @@ func (v *fnVerifier) immutableIfaceFootprintAt(sink *state, mem memory, ptr valu
 		if !ok {
 			continue
 		}
-		in, more := v.valueFootprintAt(sink, mem, fval, ft, alloc, pos, seen)
+		in, more := v.immutableIfaceFieldFootprintAt(mem, fval, ft, alloc, pos)
 		cases, facts = append(cases, in), append(facts, more...)
 	}
 	return logic.Or(cases...), facts
@@ -1657,7 +1671,7 @@ func (v *fnVerifier) structValueIfaceFootprintAt(sink *state, mem memory, val va
 		}
 		fval := val[lo:hi]
 		if isIface(ft) {
-			in, more := v.valueFootprintAt(sink, mem, fval, ft, alloc, pos, map[types.Type]bool{})
+			in, more := v.immutableIfaceFieldFootprintAt(mem, fval, ft, alloc, pos)
 			cases, facts = append(cases, in), append(facts, more...)
 		} else if _, isStruct := ft.Underlying().(*types.Struct); isStruct && structValueHasIfaceFields(ft) {
 			in, more := v.structValueIfaceFootprintAt(sink, mem, fval, ft, alloc, pos)
