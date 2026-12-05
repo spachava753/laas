@@ -574,7 +574,7 @@ func TestCensus(t *testing.T) {
 	// review).
 	for name, detail := range map[string]string{
 		"census/stops.(*Rec).Visit": "reflect.ValueOf", "census/stops.Show": "cb",
-		"census/stops.(*List).Size": "(census/stops.Sizer).Size", "census/stops.(*Tree).String": "fmt.Sprintf",
+		"census/stops.(*List).Size": "(census/stops.Sizer).Size", "census/stops.(*Tree).String": "census/stops.errorf",
 	} {
 		found := false
 		for _, e := range lines[name].Events {

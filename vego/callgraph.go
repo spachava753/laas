@@ -886,11 +886,11 @@ func activeForVerbs(t types.Type, ov operandVerbs, wrapErrs bool) (fmtActive, bo
 }
 
 // analyzeConcreteFormatArg computes the call-graph effect of formatting a
-// non-error-interface type t under ov (and wrapErrs). fromErrorIface is true
-// when t came from eo.concrete of an error-interface operand (for which
-// formattedMethods emits no resolved edge, so its own Error() must stay in
-// targets).
-func (pv *pkgVerifier) analyzeConcreteFormatArg(t types.Type, ov operandVerbs, wrapErrs, verifiedNode, fromErrorIface bool) fmtGraphOutcome {
+// non-error-interface type t under ov (and wrapErrs). includeOwn is true when
+// formattedMethods emits no resolved edge for this operand (eo.concrete of an
+// error interface, or a call to a variadic formatting forwarder W), so its own
+// same-package String()/Error() must stay in targets.
+func (pv *pkgVerifier) analyzeConcreteFormatArg(t types.Type, ov operandVerbs, wrapErrs, verifiedNode, includeOwn bool) fmtGraphOutcome {
 	plan := classifyFormatArg(t, ov, wrapErrs)
 	switch plan.kind {
 	case opStar, opType, opPtrAddr:
@@ -928,7 +928,7 @@ func (pv *pkgVerifier) analyzeConcreteFormatArg(t types.Type, ov operandVerbs, w
 		if m.Pkg() == pv.pass.Pkg {
 			if to := pv.graph.byObj[m.Origin()]; to != nil {
 				var targets []*callNode
-				if fromErrorIface {
+				if includeOwn {
 					targets = []*callNode{to}
 				}
 				if !verifiedNode {
@@ -937,8 +937,8 @@ func (pv *pkgVerifier) analyzeConcreteFormatArg(t types.Type, ov operandVerbs, w
 					targets = append(targets, catchPanicTargets()...)
 					return fmtGraphOutcome{targets: targets, handsCode: true, setsOutFormat: true}
 				}
-				// When !fromErrorIface and verifiedNode, walkBody already
-				// emitted the resolved edge to m (S2-2).
+				// When !includeOwn and verifiedNode, walkBody already emitted
+				// the resolved edge to m (S2-2).
 				return fmtGraphOutcome{targets: targets}
 			}
 			return fmtGraphOutcome{targets: catchPanicTargets(), handsCode: true, setsOutFormat: true}
@@ -957,7 +957,7 @@ func (pv *pkgVerifier) analyzeConcreteFormatArg(t types.Type, ov operandVerbs, w
 	res := pv.formatTargetsFor(t, 0, false, false, safePtrVerbs, active, map[formatVisitKey]bool{})
 	nodes := res.nodes
 	// Only strip THIS operand's own resolved method (never another operand's, S2-2).
-	if !fromErrorIface && plan.call != nil && plan.call.method.Pkg() == pv.pass.Pkg {
+	if !includeOwn && plan.call != nil && plan.call.method.Pkg() == pv.pass.Pkg {
 		if own := pv.graph.byObj[plan.call.method.Origin()]; own != nil {
 			nodes = slices.DeleteFunc(slices.Clone(nodes), func(n *callNode) bool { return n == own })
 		}
@@ -985,10 +985,10 @@ func (pv *pkgVerifier) analyzeConcreteFormatArg(t types.Type, ov operandVerbs, w
 }
 
 // analyzeFormatOperand computes the call-graph effect of one formatted operand
-// in handedCode, combining verb awareness, error-origin precision (gated on
-// verifiedNode per D6), cross-package implsOf closure (S2-3), and D1/D6
-// formatTargetsFor rules.
-func (pv *pkgVerifier) analyzeFormatOperand(arg ast.Expr, ov operandVerbs, wrapErrs, spread, verifiedNode bool, eo errOriginResult) fmtGraphOutcome {
+// in handedCode or at a fmtForwarder call site, combining verb awareness,
+// error-origin precision (gated on verifiedNode per D6), cross-package implsOf
+// closure (S2-3), and D1/D6 formatTargetsFor rules.
+func (pv *pkgVerifier) analyzeFormatOperand(arg ast.Expr, ov operandVerbs, wrapErrs, spread, verifiedNode, includeOwn bool, eo errOriginResult) fmtGraphOutcome {
 	allActive := fmtActive{formatter: true, goStringer: true, stringable: true}
 	if spread {
 		impOut, impTargets := pv.fmtImportedTargets(allActive, false)
@@ -1067,7 +1067,7 @@ func (pv *pkgVerifier) analyzeFormatOperand(arg ast.Expr, ov operandVerbs, wrapE
 			extraOut:      impOut,
 		}
 	}
-	return pv.analyzeConcreteFormatArg(t, ov, wrapErrs, verifiedNode, false)
+	return pv.analyzeConcreteFormatArg(t, ov, wrapErrs, verifiedNode, includeOwn)
 }
 
 // walkBody adds the edges of a body to its node. A literal used as a value
@@ -1258,6 +1258,41 @@ func (pv *pkgVerifier) walkBody(node *callNode, body *ast.BlockStmt) {
 						}
 						for param := range cb.sig.Params().Variables() {
 							unresolved(n, text, why, pv.codeTargets(param.Type(), map[types.Type]bool{}), rankUnranked)
+						}
+					}
+				}
+				if callee.Pkg() == pv.pass.Pkg {
+					var callerFn *types.Func
+					if node.fn != nil {
+						callerFn = node.fn.obj
+					}
+					if _, fOps, fOvs, fWrapErrs, fSpread, ok := pv.forwardedCallOperands(n, callerFn); ok {
+						anyHandsCode := false
+						for i, fArg := range fOps {
+							eo := pv.errorOriginAtCall(fArg, verifiedNode)
+							fo := pv.analyzeFormatOperand(fArg, fOvs[i], fWrapErrs, fSpread, verifiedNode, true, eo)
+							anyHandsCode = anyHandsCode || fo.handsCode
+							if verifiedNode && len(fo.relyKeys) > 0 {
+								pv.rely(fo.relyKeys)
+							}
+							if fo.setsOutFormat {
+								out.format = true
+							}
+							if fo.setsOutTop {
+								out.top = true
+							}
+							if fo.extraOut != nil {
+								out.join(fo.extraOut)
+							}
+							if len(fo.targets) > 0 {
+								unresolved(n, "formats with "+text, fmt.Sprintf("formatting %s runs the methods String, Error, Format, and GoString of what it holds, "+
+									"through exported fields and, for an interface value, of any type of the package", types.ExprString(fArg)),
+									fo.targets, rankUnranked)
+							}
+						}
+						if anyHandsCode {
+							node.out = true
+							pv.ambientAt(n, text, unresolved)
 						}
 					}
 				}
@@ -1538,6 +1573,11 @@ func (pv *pkgVerifier) handedCode(call *ast.CallExpr, sig *types.Signature, entr
 	// verified caller by way of another package. A verified function of
 	// this package calls only functions with contracts, verified or trusted,
 	// so the callee is one of those, and none of these routes is open.
+	var callerFn *types.Func
+	if node != nil && node.fn != nil {
+		callerFn = node.fn.obj
+	}
+	suppressSpread := fOK && fSpread && pv.isForwardedSpreadCall(callerFn, call)
 	errOrigs := make([]errOriginResult, len(operands))
 	fmtOps := make([]fmtGraphOutcome, len(operands))
 	isFmtOp := make([]bool, len(operands))
@@ -1551,8 +1591,10 @@ func (pv *pkgVerifier) handedCode(call *ast.CallExpr, sig *types.Signature, entr
 			}
 			if fIdx, ok := fmtArgIdx[arg]; ok {
 				isFmtOp[i] = true
-				fmtOps[i] = pv.analyzeFormatOperand(arg, fOvs[fIdx], fWrapErrs, fSpread, verifiedNode, eo)
-				handsCode = handsCode || fmtOps[i].handsCode
+				if !suppressSpread {
+					fmtOps[i] = pv.analyzeFormatOperand(arg, fOvs[fIdx], fWrapErrs, fSpread, verifiedNode, false, eo)
+					handsCode = handsCode || fmtOps[i].handsCode
+				}
 				continue
 			}
 		}

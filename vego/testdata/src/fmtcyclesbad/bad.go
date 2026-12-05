@@ -207,3 +207,114 @@ type ExtWrapLoop struct {
 func (l *ExtWrapLoop) String() (s string) {
 	return fmt.Sprintf("%v", l.W) // want `vego:\ cannot\ verify\ String:.*holds.*list w under runs`
 }
+
+// A10 (Step 3 / D8): Forwarder call passing a concrete Stringer emits an
+// unresolved formatting edge at the call site, catching the recursion cycle.
+type RunnerFwdTok interface {
+	// @Ensures True
+	RunFwdTok()
+}
+
+func fwdErr(format string, args ...any) string {
+	return fmt.Sprintf(format, args...)
+}
+
+type UnvFwdTok struct{ L *LoopFwdTok }
+
+func (u UnvFwdTok) RunFwdTok() {
+	_ = fwdErr("tok %v", u.L)
+}
+
+type LoopFwdTok struct{ R RunnerFwdTok }
+
+// @Requires l != nil And l.R != nil
+// @Ensures True
+func (l *LoopFwdTok) String() (s string) {
+	l.R.RunFwdTok() // want `vego:\ this\ call\ may\ not\ end:.*UnvFwdTok\.RunFwdTok formats with fwdErr\("tok %v", u\.L\).*which may run \(\*LoopFwdTok\)\.String`
+	return "fwdtok"
+}
+
+// A11 (Step 3 / D8): An unexported method matching an interface in the package
+// MUST be disqualified from being a forwarder, so its body keeps full spread
+// edges even when a caller passes plain ints.
+type RunnerIfaceFwd interface {
+	// @Ensures True
+	RunIfaceFwd()
+}
+
+type privFwdSink interface {
+	sinkErr(string, ...any) string
+}
+
+type UnvIfaceFwd struct{}
+
+func (u UnvIfaceFwd) sinkErr(format string, args ...any) string {
+	return fmt.Sprintf(format, args...)
+}
+
+func (u UnvIfaceFwd) RunIfaceFwd() {
+	var s privFwdSink = u
+	_ = s.sinkErr("%d", 1)
+}
+
+type LoopIfaceFwd struct{ R RunnerIfaceFwd }
+
+// @Requires l != nil And l.R != nil
+// @Ensures True
+func (l *LoopIfaceFwd) String() (s string) {
+	l.R.RunIfaceFwd() // want `vego:\ this\ call\ may\ not\ end:.*sinkErr.*LoopIfaceFwd`
+	return "ifacefwd"
+}
+
+// A12 (Step 3 / D8): Non-forwarded spread into a qualified forwarder
+// (fwdSpreadErr("%v", u.Args...)) gets full spread effect at the call site.
+type RunnerFwdSpread interface {
+	// @Ensures True
+	RunFwdSpread()
+}
+
+func fwdSpreadErr(format string, args ...any) string {
+	return fmt.Sprintf(format, args...)
+}
+
+type UnvFwdSpread struct{ Args []any }
+
+func (u UnvFwdSpread) RunFwdSpread() {
+	_ = fwdSpreadErr("%v", u.Args...)
+}
+
+type LoopFwdSpread struct{ R RunnerFwdSpread }
+
+// @Requires l != nil And l.R != nil
+// @Ensures True
+func (l *LoopFwdSpread) String() (s string) {
+	l.R.RunFwdSpread() // want `vego:\ this\ call\ may\ not\ end:.*UnvFwdSpread\.RunFwdSpread formats with fwdSpreadErr\("%v", u\.Args\.\.\.\).*which may run \(\*LoopFwdSpread\)\.String`
+	return "fwdspread"
+}
+
+// A13 (Step 3 / D8): Forwarder that mutates format has formatClean=false, so
+// %T on any is NOT trusted at the call site.
+type RunnerMutFmt interface {
+	// @Ensures True
+	RunMutFmt()
+}
+
+func mutFmtFwd(format string, args ...any) string {
+	format = "%v " + format
+	return fmt.Sprintf(format, args...)
+}
+
+type UnvMutFmt struct{ A any }
+
+func (u UnvMutFmt) RunMutFmt() {
+	_ = mutFmtFwd("%T", u.A)
+}
+
+type LoopMutFmt struct{ R RunnerMutFmt }
+
+// @Requires l != nil And l.R != nil
+// @Ensures True
+func (l *LoopMutFmt) String() (s string) {
+	l.R.RunMutFmt() // want `vego:\ this\ call\ may\ not\ end:.*UnvMutFmt\.RunMutFmt formats with mutFmtFwd\("%T", u\.A\).*which may run \(\*LoopMutFmt\)\.String`
+	return "mutfmt"
+}

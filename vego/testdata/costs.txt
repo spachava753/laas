@@ -1913,6 +1913,7 @@ exportedp2	exportedp2.the initialiser of total	0	0	0
 exportedp2	exportedp2.tick	1	46	0
 fmtcycles	(*bytes.Buffer).String	1	3496	0
 fmtcycles	(*bytes.Buffer).Write	4	17003	0
+fmtcycles	(*fmtcycles.LexTok).String	6	5815	0
 fmtcycles	(*fmtcycles.MyErr).Error	5	27038	0
 fmtcycles	(*fmtcycles.Tok).FormatSafeValues	12	277018	4
 fmtcycles	(*fmtcycles.Tok).FormatTypeAndPtr	9	146982	2
@@ -1924,12 +1925,18 @@ fmtcycles	(fmtcycles.TokVal).String	1	111	0
 fmtcycles	(time.Duration).String	1	1192	0
 fmtcycles	fmt.Fprintf	1	4589	0
 fmtcycles	fmt.Sprintf	1	4468	0
+fmtcycles	fmt.Sprintln	1	3498	0
 fmtcycles	fmtcycles.FormatIntoBuffers	44	2428912	20
+fmtcycles	fmtcycles.LexRunner.Step	3	471	0
 fmtcycles	io.Writer.Write	3	7630	0
 fmtcyclesbad	(*fmtcyclesbad.ExtWrapLoop).String	1	241	0
 fmtcyclesbad	(*fmtcyclesbad.LoopBadVerb).String	5	4940	0
 fmtcyclesbad	(*fmtcyclesbad.LoopBox).String	5	4940	0
 fmtcyclesbad	(*fmtcyclesbad.LoopEmb).String	5	4940	0
+fmtcyclesbad	(*fmtcyclesbad.LoopFwdSpread).String	5	4940	0
+fmtcyclesbad	(*fmtcyclesbad.LoopFwdTok).String	5	4940	0
+fmtcyclesbad	(*fmtcyclesbad.LoopIfaceFwd).String	5	4940	0
+fmtcyclesbad	(*fmtcyclesbad.LoopMutFmt).String	5	4940	0
 fmtcyclesbad	(*fmtcyclesbad.LoopPromIface).String	5	4940	0
 fmtcyclesbad	(*fmtcyclesbad.WriterLoop).Write	19	60540	0
 fmtcyclesbad	(*fmtcycleslib.Wrapper).String	1	2317	0
@@ -1941,6 +1948,10 @@ fmtcyclesbad	fmtcyclesbad.RunnerBadVerb.RunBadVerb	3	255	0
 fmtcyclesbad	fmtcyclesbad.RunnerBox.RunBox	3	255	0
 fmtcyclesbad	fmtcyclesbad.RunnerEmb.RunEmb	3	255	0
 fmtcyclesbad	fmtcyclesbad.RunnerFmt.RunFmt	3	255	0
+fmtcyclesbad	fmtcyclesbad.RunnerFwdSpread.RunFwdSpread	3	255	0
+fmtcyclesbad	fmtcyclesbad.RunnerFwdTok.RunFwdTok	3	255	0
+fmtcyclesbad	fmtcyclesbad.RunnerIfaceFwd.RunIfaceFwd	3	255	0
+fmtcyclesbad	fmtcyclesbad.RunnerMutFmt.RunMutFmt	3	255	0
 fmtcyclesbad	fmtcyclesbad.RunnerPanic.RunPanic	3	255	0
 fmtcyclesbad	fmtcyclesbad.RunnerProm.RunProm	3	255	0
 fmtcyclesbad	io.Writer.Write	3	7630	0

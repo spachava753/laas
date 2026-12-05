@@ -1103,6 +1103,7 @@ func (w *Wrapper) String() string {
 		Files:             []*ast.File{file},
 		Pkg:               pkg,
 		TypesInfo:         info,
+		TypesSizes:        types.SizesFor("gc", "amd64"),
 		ReadFile:          func(string) ([]byte, error) { return []byte(src), nil },
 		Report:            func(analysis.Diagnostic) {},
 		AllPackageFacts:   func() []analysis.PackageFact { return nil },
@@ -1152,7 +1153,7 @@ func (w *Wrapper) String() string {
 	nodeOf := func(name string) *callNode {
 		t.Helper()
 		for obj, n := range cg.byObj {
-			if obj.Name() == name || funcTitle(obj) == name {
+			if funcTitle(obj) == name {
 				return n
 			}
 		}
@@ -1294,12 +1295,577 @@ func (w *Wrapper) String() string {
 					return []analysis.PackageFact{{Package: otherPkg, Fact: idxFact}}
 				},
 			},
+			info:  info,
 			order: pv.order,
 			graph: cg,
 		}
 		impOut, impTargets := pv2.fmtImportedTargets(fmtActive{formatter: true}, true)
 		if impOut == nil || !impOut.format || !slices.Contains(impTargets, tokStr) {
 			t.Errorf("fmtImportedTargets must propagate imported Error() format summary to (*Tok).String (S2-3), got out=%+v targets=%d", impOut, len(impTargets))
+		}
+		// Exercise analyzeFormatOperand on the opError branch directly so dropping
+		// the fmtImportedTargets call in analyzeFormatOperand is caught too.
+		var errArg ast.Expr
+		ast.Inspect(nodeOf("VerifiedErrFmt").fn.decl.Body, func(n ast.Node) bool {
+			if call, ok := n.(*ast.CallExpr); ok && len(call.Args) == 2 {
+				errArg = call.Args[1]
+				return false
+			}
+			return true
+		})
+		if errArg == nil {
+			t.Fatal("err argument in VerifiedErrFmt not found")
+		}
+		fo := pv2.analyzeFormatOperand(errArg, operandVerbs{known: true, uses: []verbUse{{verb: 'v'}}}, false, false, true, false, errOriginResult{})
+		if fo.extraOut == nil || !fo.extraOut.format || !slices.Contains(fo.targets, tokStr) {
+			t.Errorf("analyzeFormatOperand(opError) must join imported Error() targets to (*Tok).String (S2-3), got extraOut=%+v targets=%d", fo.extraOut, len(fo.targets))
+		}
+	})
+}
+
+// TestForwarderFormatting checks Step 3 (D8): unexported non-escaping variadic
+// formatting forwarder discovery, disqualification rules, call-graph precision,
+// rank demand folding, and findValueCallers synchronization.
+func TestForwarderFormatting(t *testing.T) {
+	parallel(t)
+
+	const extSrc = `package fmtcycleslib
+
+import "fmt"
+
+type Wrapper struct {
+	Inner fmt.Stringer
+}
+
+func (w *Wrapper) String() string {
+	if w == nil || w.Inner == nil {
+		return ""
+	}
+	return w.Inner.String()
+}
+`
+	const src = `package f47step3
+
+import (
+	"fmt"
+	"fmtcycleslib"
+	"io"
+	"time"
+)
+
+type Tok struct{ N int }
+
+// @Ensures True
+func (t *Tok) String() (s string) { return "tok" }
+
+type MyErr struct{}
+
+// @Ensures True
+func (e *MyErr) Error() (s string) { return "err" }
+
+type MyWriter struct{}
+
+func (w *MyWriter) Write(p []byte) (int, error) { return len(p), nil }
+
+type lexer struct{ err error }
+
+// Qualified forwarders.
+func errorf(format string, args ...any) string {
+	return fmt.Sprintf(format, args...)
+}
+
+func (l *lexer) errorf(format string, args ...any) {
+	l.err = fmt.Errorf(format, args...)
+}
+
+func warnf(format string, args ...any) string {
+	return errorf(format, args...)
+}
+
+func debugln(args ...any) string {
+	return fmt.Sprintln(args...)
+}
+
+func logIf(format string, args ...any) string {
+	if len(args) == 0 {
+		return format
+	}
+	return fmt.Sprintf(format, args...)
+}
+
+func multiWrap(format string, args ...any) error {
+	_ = fmt.Sprintf(format, args...)
+	return fmt.Errorf(format, args...)
+}
+
+func multiMixed(format string, args ...any) string {
+	_ = fmt.Sprintln(args...)
+	return fmt.Sprintf(format, args...)
+}
+
+func mutatedFmt(format string, args ...any) string {
+	format = "%v " + format
+	return fmt.Sprintf(format, args...)
+}
+
+func prefixedFmt(format string, args ...any) string {
+	return fmt.Sprintf("pre: "+format, args...)
+}
+
+func writef(w io.Writer, format string, args ...any) {
+	_, _ = fmt.Fprintf(w, format, args...)
+}
+
+// Disqualified candidates (D8).
+func ExportedErrorf(format string, args ...any) string {
+	return fmt.Sprintf(format, args...)
+}
+
+func escFunc(format string, args ...any) string {
+	return fmt.Sprintf(format, args...)
+}
+
+var keepEscFunc = escFunc
+
+func (l *lexer) escMethodExpr(format string, args ...any) string {
+	return fmt.Sprintf(format, args...)
+}
+
+var keepEscMethodExpr = (*lexer).escMethodExpr
+
+func (l *lexer) escMethodVal(format string, args ...any) string {
+	return fmt.Sprintf(format, args...)
+}
+
+func takeMethodVal(l *lexer) func(string, ...any) string {
+	return l.escMethodVal
+}
+
+type errSink interface {
+	ifaceErr(string, ...any) string
+}
+
+func (l *lexer) ifaceErr(format string, args ...any) string {
+	return fmt.Sprintf(format, args...)
+}
+
+type constraintSink interface {
+	~*lexer
+	unionErr(string, ...any) string
+}
+
+func useConstraint[T constraintSink](x T) string {
+	return x.unionErr("%d", 1)
+}
+
+func (l *lexer) unionErr(format string, args ...any) string {
+	return fmt.Sprintf(format, args...)
+}
+
+func litCap(format string, args ...any) func() string {
+	return func() string { return fmt.Sprintf(format, args...) }
+}
+
+func mutArgs(format string, args ...any) string {
+	args = append(args, 1)
+	return fmt.Sprintf(format, args...)
+}
+
+func idxArgs(format string, args ...any) any {
+	_ = fmt.Sprintf(format, args...)
+	return args[0]
+}
+
+func cycA(format string, args ...any) string {
+	return cycB(format, args...)
+}
+
+func cycB(format string, args ...any) string {
+	return cycA(format, args...)
+}
+
+//go:linkname linkErr
+func linkErr(format string, args ...any) string {
+	return fmt.Sprintf(format, args...)
+}
+
+func dupTarget(x any, format string, args ...any) string {
+	_ = x
+	return fmt.Sprintf(format, args...)
+}
+
+func dupArgs(format string, args ...any) string {
+	return dupTarget(args, format, args...)
+}
+
+func chainDisq(format string, args ...any) string {
+	return ExportedErrorf(format, args...)
+}
+
+// Callers exercising forwarder call-site analysis.
+func CallPlain(l *lexer, n int, s string, a any, tok *Tok, dur time.Duration) string {
+	l.errorf("t=%T p=%p dur=%d", a, tok, dur)
+	return errorf("n=%d s=%s", n, s) + warnf("%d", n) + debugln(n, s) + logIf("%d", n)
+}
+
+func CallWithTok(tok *Tok) string {
+	return errorf("tok=%v", tok)
+}
+
+func CallNonFwdSpread(xs []any) string {
+	return errorf("xs=%v", xs...)
+}
+
+func CallMutatedFmtWithType(a any) string {
+	return mutatedFmt("%T", a)
+}
+
+func CallMutatedFmtWithInt(n int) string {
+	return mutatedFmt("%d", n)
+}
+
+func CallPrefixedFmtWithType(a any) string {
+	return prefixedFmt("%T", a)
+}
+
+func CallMixedWithType(a any) string {
+	return multiMixed("%T", a)
+}
+
+func CallMultiWrapErr(err error) error {
+	return multiWrap("%w", err)
+}
+
+func CallWritefPlain(w io.Writer, n int) {
+	writef(w, "%d", n)
+}
+
+func CallExtWrap(w *fmtcycleslib.Wrapper) string {
+	return errorf("%v", w)
+}
+
+func CallDisqExported(n int) string {
+	return ExportedErrorf("%d", n)
+}
+`
+	fset := token.NewFileSet()
+	extFile, err := parser.ParseFile(fset, "fmtcycleslib.go", extSrc, parser.ParseComments)
+	if err != nil {
+		t.Fatal(err)
+	}
+	extPkg, err := (&types.Config{Importer: importer.Default()}).Check("fmtcycleslib", fset, []*ast.File{extFile}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := parser.ParseFile(fset, "f47step3.go", src, parser.ParseComments)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := &types.Info{
+		Defs:       map[*ast.Ident]types.Object{},
+		Uses:       map[*ast.Ident]types.Object{},
+		Types:      map[ast.Expr]types.TypeAndValue{},
+		Selections: map[*ast.SelectorExpr]*types.Selection{},
+		Implicits:  map[ast.Node]types.Object{},
+		Instances:  map[*ast.Ident]types.Instance{},
+	}
+	imp := importerFunc(func(path string) (*types.Package, error) {
+		if path == "fmtcycleslib" {
+			return extPkg, nil
+		}
+		return importer.Default().Import(path)
+	})
+	pkg, err := (&types.Config{Importer: imp}).Check("f47step3", fset, []*ast.File{file}, info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pass := &analysis.Pass{
+		Fset:              fset,
+		Files:             []*ast.File{file},
+		Pkg:               pkg,
+		TypesInfo:         info,
+		TypesSizes:        types.SizesFor("gc", "amd64"),
+		ReadFile:          func(string) ([]byte, error) { return []byte(src), nil },
+		Report:            func(analysis.Diagnostic) {},
+		AllPackageFacts:   func() []analysis.PackageFact { return nil },
+		AllObjectFacts:    func() []analysis.ObjectFact { return nil },
+		ExportObjectFact:  func(types.Object, analysis.Fact) {},
+		ExportPackageFact: func(analysis.Fact) {},
+		ImportObjectFact:  func(types.Object, analysis.Fact) bool { return false },
+		ImportPackageFact: func(*types.Package, analysis.Fact) bool { return false },
+	}
+	pv := &pkgVerifier{
+		pass:            pass,
+		info:            info,
+		res:             logic.NewResolver(),
+		funcs:           map[*types.Func]*funcInfo{},
+		reported:        map[string]bool{},
+		outcomes:        map[*funcInfo]*outcome{},
+		trusted:         map[*types.Func]*funcInfo{},
+		origins:         map[*ast.BlockStmt]*origins{},
+		knownReturns:    map[*funcInfo]bool{},
+		isParameter:     map[*types.Var]bool{},
+		invariants:      map[*types.TypeName]*invariantSet{},
+		funcTypes:       map[*types.TypeName]*funcInfo{},
+		importedTypes:   map[*types.TypeName]*funcInfo{},
+		ifaceMethods:    map[*types.Func]*funcInfo{},
+		importedMethods: map[*types.Func]*funcInfo{},
+		pendingMethods:  map[*types.Func]bool{},
+		typeEntries:     map[string]*funcInfo{},
+		unentered:       map[string]bool{},
+		ownStates:       map[*types.TypeName][]ifaceState{},
+		foreignBroken:   map[*types.Package]bool{},
+		imported:        map[*types.Func]*funcInfo{},
+		foreign:         map[*types.Package]*logic.Resolver{},
+		plain:           logic.NewResolver(),
+		trustSources:    map[*trustFile]*token.File{},
+	}
+	pv.loadTrust(filepath.Join("testdata", "trusted.yaml"))
+	pv.collect()
+	pv.findSentinels()
+	pv.findFixed()
+	fwds := pv.fmtForwarders()
+	cg := pv.callGraph()
+	ranks := pv.solveRanks()
+
+	nodeOf := func(name string) *callNode {
+		t.Helper()
+		for obj, n := range cg.byObj {
+			if funcTitle(obj) == name {
+				return n
+			}
+		}
+		t.Fatalf("node %q not found", name)
+		return nil
+	}
+	hasTarget := func(from, to *callNode) bool {
+		for _, e := range from.edges {
+			if e.to == to {
+				return true
+			}
+		}
+		return false
+	}
+	isBounded := func(name string) bool {
+		t.Helper()
+		n := nodeOf(name)
+		res := ranks.nodes[rankNode{kind: rankNodeFunc, fn: n.fn.obj}]
+		return res != nil && res.bounded
+	}
+
+	tokStr := nodeOf("(*Tok).String")
+	myErr := nodeOf("(*MyErr).Error")
+	myWriter := nodeOf("(*MyWriter).Write")
+
+	t.Run("discovery_and_properties", func(t *testing.T) {
+		qualified := []struct {
+			name        string
+			hasFormat   bool
+			formatClean bool
+			wrapErrs    bool
+		}{
+			{"errorf", true, true, false},
+			{"(*lexer).errorf", true, true, true},
+			{"warnf", true, true, false},
+			{"debugln", false, true, false},
+			{"logIf", true, true, false},
+			{"multiWrap", true, true, true},
+			{"multiMixed", true, false, false},
+			{"mutatedFmt", true, false, false},
+			{"prefixedFmt", true, false, false},
+			{"writef", true, true, false},
+		}
+		for _, want := range qualified {
+			n := nodeOf(want.name)
+			fwd := fwds[n.fn.obj]
+			if fwd == nil {
+				t.Errorf("%s should qualify as a fmtForwarder", want.name)
+				continue
+			}
+			if fwd.hasFormat != want.hasFormat || fwd.formatClean != want.formatClean || fwd.wrapErrs != want.wrapErrs {
+				t.Errorf("%s summary mismatch: got hasFormat=%v formatClean=%v wrapErrs=%v, want %v %v %v",
+					want.name, fwd.hasFormat, fwd.formatClean, fwd.wrapErrs, want.hasFormat, want.formatClean, want.wrapErrs)
+			}
+		}
+		disqualified := []string{
+			"ExportedErrorf", "escFunc", "(*lexer).escMethodExpr", "(*lexer).escMethodVal",
+			"(*lexer).ifaceErr", "(*lexer).unionErr", "litCap", "mutArgs", "idxArgs",
+			"cycA", "cycB", "linkErr", "dupArgs", "chainDisq",
+		}
+		for _, name := range disqualified {
+			n := nodeOf(name)
+			if fwds[n.fn.obj] != nil {
+				t.Errorf("%s must NOT qualify as a fmtForwarder (D8)", name)
+			}
+		}
+	})
+
+	t.Run("call_site_precision_and_soundness", func(t *testing.T) {
+		// Clean callers: zero edges to Tok.String/MyErr.Error, clean out, rank-bounded, mayCallValues=false.
+		for _, name := range []string{"CallPlain", "CallMutatedFmtWithInt"} {
+			n := nodeOf(name)
+			if hasTarget(n, tokStr) || hasTarget(n, myErr) {
+				t.Errorf("%s must not have formatting edges to Tok.String or MyErr.Error", name)
+			}
+			if out := cg.outOf(n); out.format || out.top {
+				t.Errorf("%s must not set out.format/top, got %+v", name, out)
+			}
+			if !isBounded(name) {
+				t.Errorf("%s must be rank-bounded", name)
+			}
+			if pv.mayCallValues(n.fn.obj) {
+				t.Errorf("%s must have mayCallValues=false", name)
+			}
+		}
+		// Inside forwarders themselves, args... edges are suppressed!
+		if hasTarget(nodeOf("errorf"), tokStr) {
+			t.Error("errorf body must suppress forwarded args... edge to (*Tok).String")
+		}
+		// Non-args operand inside writef (w io.Writer) MUST remain intact!
+		wf := nodeOf("writef")
+		if hasTarget(wf, tokStr) {
+			t.Error("writef body must suppress args... edge to (*Tok).String")
+		}
+		if !hasTarget(wf, myWriter) {
+			t.Error("writef body must KEEP non-args io.Writer edge to (*MyWriter).Write (D8)")
+		}
+		// CallWithTok: unresolved rankUnranked edge to (*Tok).String.
+		cTok := nodeOf("CallWithTok")
+		foundUnres := false
+		for _, e := range cTok.edges {
+			if e.to == tokStr && !e.resolved && e.rank == rankUnranked {
+				foundUnres = true
+			}
+		}
+		if !foundUnres {
+			t.Error("CallWithTok must emit unresolved rankUnranked edge to (*Tok).String")
+		}
+		if !pv.mayCallValues(cTok.fn.obj) {
+			t.Error("CallWithTok must set mayCallValues=true")
+		}
+		// Unbounded / unsafe forwarder call sites: non-forwarded spread, unclean format + %T, wrapErrs, ext wrapper.
+		for _, name := range []string{
+			"CallNonFwdSpread", "CallMutatedFmtWithType", "CallPrefixedFmtWithType",
+			"CallMixedWithType", "CallMultiWrapErr", "CallExtWrap",
+		} {
+			n := nodeOf(name)
+			if !hasTarget(n, tokStr) {
+				t.Errorf("%s must have edge to (*Tok).String", name)
+			}
+			if isBounded(name) {
+				t.Errorf("%s must be rank-unbounded", name)
+			}
+			if !pv.mayCallValues(n.fn.obj) {
+				t.Errorf("%s must have mayCallValues=true", name)
+			}
+		}
+		// Disqualified ExportedErrorf retains full spread edges in its body.
+		if !hasTarget(nodeOf("ExportedErrorf"), tokStr) {
+			t.Error("disqualified ExportedErrorf must keep spread edge to (*Tok).String")
+		}
+		if isBounded("CallDisqExported") {
+			t.Error("CallDisqExported must be rank-unbounded through disqualified ExportedErrorf")
+		}
+	})
+
+	// In a package with NO local String/Error/Format/GoString methods,
+	// callGraph().sites[call] is empty, so findValueCallers MUST itself mark
+	// unsafe forwarder call sites (any, spread, external code-holding receiver)
+	// as mayCallValues=true while keeping plain forwarder calls false.
+	t.Run("no_local_stringers_mayCallValues", func(t *testing.T) {
+		const minSrc = `package f47step3min
+
+import (
+	"fmt"
+	"fmtcycleslib"
+)
+
+func errorf(format string, args ...any) string {
+	return fmt.Sprintf(format, args...)
+}
+
+func PlainFwd(n int) string                  { return errorf("%d", n) }
+func AnyFwd(a any) string                    { return errorf("%v", a) }
+func SpreadFwd(xs []any) string              { return errorf("%v", xs...) }
+func ExtWrapFwd(w *fmtcycleslib.Wrapper) string { return errorf("%v", w) }
+`
+		fset2 := token.NewFileSet()
+		file2, err := parser.ParseFile(fset2, "f47step3min.go", minSrc, parser.ParseComments)
+		if err != nil {
+			t.Fatal(err)
+		}
+		info2 := &types.Info{
+			Defs:       map[*ast.Ident]types.Object{},
+			Uses:       map[*ast.Ident]types.Object{},
+			Types:      map[ast.Expr]types.TypeAndValue{},
+			Selections: map[*ast.SelectorExpr]*types.Selection{},
+			Implicits:  map[ast.Node]types.Object{},
+			Instances:  map[*ast.Ident]types.Instance{},
+		}
+		pkg2, err := (&types.Config{Importer: imp}).Check("f47step3min", fset2, []*ast.File{file2}, info2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pass2 := &analysis.Pass{
+			Fset:              fset2,
+			Files:             []*ast.File{file2},
+			Pkg:               pkg2,
+			TypesInfo:         info2,
+			TypesSizes:        types.SizesFor("gc", "amd64"),
+			ReadFile:          func(string) ([]byte, error) { return []byte(minSrc), nil },
+			Report:            func(analysis.Diagnostic) {},
+			AllPackageFacts:   func() []analysis.PackageFact { return nil },
+			AllObjectFacts:    func() []analysis.ObjectFact { return nil },
+			ExportObjectFact:  func(types.Object, analysis.Fact) {},
+			ExportPackageFact: func(analysis.Fact) {},
+			ImportObjectFact:  func(types.Object, analysis.Fact) bool { return false },
+			ImportPackageFact: func(*types.Package, analysis.Fact) bool { return false },
+		}
+		pv2 := &pkgVerifier{
+			pass:            pass2,
+			info:            info2,
+			res:             logic.NewResolver(),
+			funcs:           map[*types.Func]*funcInfo{},
+			reported:        map[string]bool{},
+			outcomes:        map[*funcInfo]*outcome{},
+			trusted:         map[*types.Func]*funcInfo{},
+			origins:         map[*ast.BlockStmt]*origins{},
+			knownReturns:    map[*funcInfo]bool{},
+			isParameter:     map[*types.Var]bool{},
+			invariants:      map[*types.TypeName]*invariantSet{},
+			funcTypes:       map[*types.TypeName]*funcInfo{},
+			importedTypes:   map[*types.TypeName]*funcInfo{},
+			ifaceMethods:    map[*types.Func]*funcInfo{},
+			importedMethods: map[*types.Func]*funcInfo{},
+			pendingMethods:  map[*types.Func]bool{},
+			typeEntries:     map[string]*funcInfo{},
+			unentered:       map[string]bool{},
+			ownStates:       map[*types.TypeName][]ifaceState{},
+			foreignBroken:   map[*types.Package]bool{},
+			imported:        map[*types.Func]*funcInfo{},
+			foreign:         map[*types.Package]*logic.Resolver{},
+			plain:           logic.NewResolver(),
+			trustSources:    map[*trustFile]*token.File{},
+		}
+		pv2.loadTrust(filepath.Join("testdata", "trusted.yaml"))
+		pv2.collect()
+		pv2.findSentinels()
+		pv2.findFixed()
+		fnObj := func(name string) *types.Func {
+			t.Helper()
+			obj := pkg2.Scope().Lookup(name)
+			if obj == nil {
+				t.Fatalf("%s not found", name)
+			}
+			return obj.(*types.Func)
+		}
+		if pv2.mayCallValues(fnObj("PlainFwd")) {
+			t.Error("PlainFwd must have mayCallValues=false")
+		}
+		for _, name := range []string{"AnyFwd", "SpreadFwd", "ExtWrapFwd"} {
+			if !pv2.mayCallValues(fnObj(name)) {
+				t.Errorf("%s must have mayCallValues=true even with zero local Stringers", name)
+			}
 		}
 	})
 }

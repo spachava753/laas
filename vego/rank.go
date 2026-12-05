@@ -4837,15 +4837,24 @@ func (pv *pkgVerifier) formattedMethodArgs(call *ast.CallExpr) []formattedMethod
 }
 
 // foldFormatDemand folds the rank demand of every formatted operand of call
-// into w.demand (F8 + F47 D7): concrete folded String/Error methods fold their
-// callee demand; plain/%T/%p/* and stdlib-only errors add 0 demand; spread
-// slices and any unfolded/unknown formatted operand (interfaces, Formatter,
-// GoStringer, reflect.Value, promoted or nested methods, non-stdlib errors)
-// emit unboundedRankSet.
+// into w.demand (F8 + F47 D7/D8): concrete folded String/Error methods fold
+// their callee demand; plain/%T/%p/* and stdlib-only errors add 0 demand;
+// spread slices and any unfolded/unknown formatted operand (interfaces,
+// Formatter, GoStringer, reflect.Value, promoted or nested methods, non-stdlib
+// errors) emit unboundedRankSet. For unexported non-escaping variadic
+// formatting forwarders W, args... demand is suppressed inside W and folded at
+// W's call sites instead.
 func (w *rankWalker) foldFormatDemand(call *ast.CallExpr, argRanks []rankSet, argFields []map[string]rankSet, argOff int, env *rankEnv) {
 	_, operands, ovs, wrapErrs, spread, ok := w.pv.callFormatOperands(call)
-	if !ok {
-		return
+	if ok {
+		if spread && w.pv.isForwardedSpreadCall(w.obj, call) {
+			return
+		}
+	} else {
+		_, operands, ovs, wrapErrs, spread, ok = w.pv.forwardedCallOperands(call, w.obj)
+		if !ok {
+			return
+		}
 	}
 	if spread {
 		w.addDemand(unboundedRankSet("formats a variadic slice spread"))

@@ -1223,7 +1223,10 @@ func (pv *pkgVerifier) mayCallValuesAtCall(callee *types.Func) bool {
 // may run none of this package.
 func (pv *pkgVerifier) heldCallWhy(call *ast.CallExpr) string {
 	callee := typeutil.StaticCallee(pv.info, call)
-	if callee == nil || callee.Pkg() == pv.pass.Pkg {
+	if callee == nil {
+		return ""
+	}
+	if callee.Pkg() == pv.pass.Pkg && pv.fmtForwarders()[callee.Origin()] == nil {
 		return ""
 	}
 	sites := pv.callGraph().sites[call]
@@ -1309,6 +1312,37 @@ func (pv *pkgVerifier) findValueCallers() {
 					// Formatting a value calls its String or Error method.
 					for _, method := range pv.formattedMethods(n) {
 						calls[fn.obj] = append(calls[fn.obj], method.Origin())
+					}
+					// Forwarded formatting calls (F47 step 3): mirror callgraph/rank
+					// at call sites of unexported non-escaping variadic forwarders.
+					if _, fOps, fOvs, fWrapErrs, fSpread, ok := pv.forwardedCallOperands(n, fn.obj); ok {
+						if fSpread {
+							because(fmt.Sprintf("formats with %s", types.ExprString(n)))
+						} else {
+							fnVerified := fn.annotated() && pv.entryFor(fn.obj.FullName()) == nil
+							for i, fArg := range fOps {
+								t := pv.info.TypeOf(fArg)
+								plan := classifyFormatArg(t, fOvs[i], fWrapErrs)
+								switch plan.kind {
+								case opStar, opType, opPtrAddr:
+								case opError:
+									eo := pv.errorOriginAtCall(fArg, fnVerified)
+									if !(eo.known && len(eo.concrete) == 0) {
+										because(fmt.Sprintf("formats %s with %s", types.ExprString(fArg), types.ExprString(n)))
+									}
+								default:
+									if plan.call != nil {
+										calls[fn.obj] = append(calls[fn.obj], plan.call.method.Origin())
+										if plan.call.method.Pkg() != pv.pass.Pkg && !pv.isPureExternalFmtMethod(plan.call.method) {
+											because(fmt.Sprintf("formats %s with %s", types.ExprString(fArg), types.ExprString(n)))
+										}
+									}
+									if plan.why != "" {
+										because(fmt.Sprintf("formats %s with %s", types.ExprString(fArg), types.ExprString(n)))
+									}
+								}
+							}
+						}
 					}
 					// What a trusted function is handed to call runs as part
 					// of this call: a literal is walked as part of the body,

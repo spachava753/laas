@@ -649,6 +649,9 @@ type pkgVerifier struct {
 	// value-rank / overhead-DAG analysis; see rank.go.
 	immut *pkgImmutability
 	ranks *pkgRanks
+	// forwarders caches Feature 47's unexported non-escaping variadic
+	// formatting forwarders; see forwarders.go.
+	forwarders map[*types.Func]*fmtForwarder
 	// sharedCopies holds the copies of structs whose states trusted
 	// methods change; see findSharedCopies.
 	sharedCopies map[*ast.FuncDecl][]ssaCopy

@@ -104,3 +104,48 @@ func (c Counter) String() (s string) {
 	}
 	return fmt.Sprintf("(%v)", c-1)
 }
+
+// Step 3 (D8): Unexported non-escaping variadic formatting forwarders eliminate
+// false recursion:through-format cycles when callers pass plain operands.
+type LexRunner interface {
+	// @Ensures True
+	Step(pos int)
+}
+
+type lex struct {
+	err error
+}
+
+func (l *lex) errorf(format string, args ...any) {
+	l.err = fmt.Errorf(format, args...)
+}
+
+func warnf(format string, args ...any) string {
+	return fmt.Sprintf(format, args...)
+}
+
+func warnf2(format string, args ...any) string {
+	return warnf(format, args...)
+}
+
+func debugln(args ...any) string {
+	return fmt.Sprintln(args...)
+}
+
+func (l *lex) Step(pos int) {
+	l.errorf("unexpected token at %d", pos)
+	_ = warnf2("pos=%d", pos)
+	_ = debugln(pos)
+}
+
+type LexTok struct {
+	R   LexRunner
+	Pos int
+}
+
+// @Requires t != nil And t.R != nil
+// @Ensures True
+func (t *LexTok) String() (s string) {
+	t.R.Step(t.Pos)
+	return "lextok"
+}
