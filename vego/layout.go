@@ -362,6 +362,9 @@ func reachesArrayPointer(t types.Type, seen map[types.Type]bool) bool {
 	case *types.Slice:
 		return reachesArrayPointer(u.Elem(), seen)
 	case *types.Array:
+		if u.Len() == 0 {
+			return false
+		}
 		return reachesArrayPointer(u.Elem(), seen)
 	case *types.Map:
 		return reachesArrayPointer(u.Key(), seen) || reachesArrayPointer(u.Elem(), seen)

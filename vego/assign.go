@@ -234,7 +234,7 @@ func (v *fnVerifier) lvalue(e ast.Expr, st *state, guard []*logic.Term) lvalue {
 		v.noteGlobal(st, lv.global)
 		lv.ref, lv.at = globalRef(lv.global), logic.IntLit(0)
 	case lv.boxGlobal != nil:
-		pointer := v.boxedPointer(st, lv.boxGlobal)
+		pointer := v.boxedPointer(st, lv.boxGlobal, lv.pos)
 		lv.ref, lv.at = pointer[0], pointer[1]
 		lv.cells = ownPlace(lv.cells)
 	case lv.kind == placeMem && lv.slice != nil && isArray(v.info.TypeOf(lv.slice)):

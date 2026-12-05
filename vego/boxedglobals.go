@@ -81,10 +81,6 @@ func (pv *pkgVerifier) boxedWhy(variable *types.Var) string {
 	if _, ok := layoutOf(t); !ok {
 		return fmt.Sprintf("%s has type %s, which is not supported%s", spelled, t, unsupportedHint(t))
 	}
-	if !pv.dataType(t, map[types.Type]bool{}) {
-		return fmt.Sprintf("%s has type %s, which can hold a function value, an interface value, an error, a channel, or an unsafe.Pointer; "+
-			"package-level variables of such types whose address is taken are not supported yet", spelled, t)
-	}
 	return ""
 }
 
@@ -117,7 +113,7 @@ func (v *fnVerifier) noteBoxed(st *state, variable *types.Var) {
 	}
 	st.noted[note] = true
 	ref := boxRef(variable)
-	st.assume(logic.And(logic.Not(logic.Eq(ref, logic.RefLit(0))), logic.Lt(ref, v.entryBrk)))
+	st.assume(logic.And(logic.Lt(logic.IntLit(0), ref), logic.Lt(ref, v.entryBrk)))
 	for _, other := range slices.Sorted(func(yield func(string) bool) {
 		for k := range v.boxedMet {
 			if !yield(k) {
@@ -132,7 +128,17 @@ func (v *fnVerifier) noteBoxed(st *state, variable *types.Var) {
 }
 
 // boxedPointer is the pointer to a kind-3 variable, noted on the path.
-func (v *fnVerifier) boxedPointer(st *state, variable *types.Var) value {
+// When pos is valid and we are not collecting frame names, it enforces
+// initialiserWhy (F7 of F45).
+func (v *fnVerifier) boxedPointer(st *state, variable *types.Var, pos token.Pos) value {
+	if v.frameNames == nil && pos.IsValid() {
+		if why := v.initialiserWhy(variable); why != "" {
+			if !v.initF1 {
+				v.unsupported(pos, rGlobalUnreliable, v.spelling(variable)+" cannot be relied on: "+why)
+			}
+			v.initSawUnreliable = true
+		}
+	}
 	v.noteBoxed(st, variable)
 	if boxable(variable.Type()) {
 		// A number, a boolean, or a string lives in a box of its own
@@ -149,6 +155,9 @@ func (v *fnVerifier) boxedPointer(st *state, variable *types.Var) value {
 // entered.
 func (e *specEnv) locateBoxed(variable *types.Var, steps []logic.Step, when logic.When) (reached, error) {
 	spelled := e.v.spelling(variable)
+	if why := e.v.initialiserWhy(variable); why != "" {
+		return reached{}, fmt.Errorf("%s cannot be relied on: %s", spelled, why)
+	}
 	hops, final, err := plan(variable.Type(), steps, e.writtenIn())
 	if err != nil {
 		return reached{}, fmt.Errorf("%s%v", spelled, err)
@@ -169,7 +178,7 @@ func (e *specEnv) locateBoxed(variable *types.Var, steps []logic.Step, when logi
 		}
 		mem = e.post
 	}
-	pointer := e.v.boxedPointer(e.sink, variable)
+	pointer := e.v.boxedPointer(e.sink, variable, token.NoPos)
 	// The fact between struct values is noted where the function reads
 	// the variable; a frame that asks after an annotation notes nothing
 	// (F20 of the review of step 4).
@@ -195,7 +204,7 @@ func (v *fnVerifier) boxedTarget(fn *funcInfo, m *modTarget, variable *types.Var
 	t := storedAs(variable.Type())
 	root := located{typ: t, cells: ownPlace(v.cellsOf(t))}
 	if mem != nil {
-		pointer := v.boxedPointer(sink, variable)
+		pointer := v.boxedPointer(sink, variable, token.NoPos)
 		root.ref, root.at = pointer[0], pointer[1]
 		root.val = v.fetchIn(sink, mem, root.cells, pointer[0], pointer[1], t)
 		v.noteTyped(sink, root.val, t)

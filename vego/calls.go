@@ -553,6 +553,9 @@ func heldCode(t types.Type, seen map[types.Type]bool) string {
 	case *types.Slice:
 		return heldCode(u.Elem(), seen)
 	case *types.Array:
+		if u.Len() == 0 {
+			return ""
+		}
 		return heldCode(u.Elem(), seen)
 	case *types.Map:
 		if what := heldCode(u.Key(), seen); what != "" {
@@ -591,6 +594,9 @@ func holdsCode(t types.Type, seen map[types.Type]bool) bool {
 	case *types.Slice:
 		return holdsCode(u.Elem(), seen)
 	case *types.Array:
+		if u.Len() == 0 {
+			return false
+		}
 		return holdsCode(u.Elem(), seen)
 	case *types.Map:
 		return holdsCode(u.Key(), seen) || holdsCode(u.Elem(), seen)
@@ -814,6 +820,24 @@ func (v *fnVerifier) apply(call *ast.CallExpr, fn *funcInfo, args map[*types.Var
 		}
 		v.stateNote = nil
 	}
+	if v.inInitialiser {
+		if v.initChecked == nil {
+			v.initChecked = map[*ast.CallExpr]bool{}
+		}
+		v.initChecked[call] = true
+		// F17: once an initialiser reads a variable whose own initialiser did
+		// not verify, passing a code-holding argument to a verified function
+		// (or contracted value/method) that may call through values or modify
+		// state cannot be relied on even when the callee has no Requires.
+		if v.initSawUnreliable && (fn.trust == nil || fn.valueOf != nil || fn.methodOf != nil) && v.calleeMayUseCode(fn.obj, fn) {
+			saved := v.capturing
+			v.capturing = nil
+			v.report(call.Pos(), rObligation, "%s is called in an initialiser after reading a variable whose initialiser does not verify, "+
+				"and takes a code-holding argument whose contract cannot be relied on", name)
+			v.capturing = saved
+			v.initFailed = true
+		}
+	}
 	v.checkRecursion(fn, pre, st, guard, call)
 	written := v.targets(fn, args, st, before)
 	// What the callee never assigns it leaves as it was (S1).
@@ -1021,7 +1045,7 @@ func (v *fnVerifier) apply(call *ast.CallExpr, fn *funcInfo, args map[*types.Var
 	// clause where it is a function outside code can enter; a trusted one
 	// restores nothing, as Lock leaves a mutex held, so what is known of
 	// the group after it is what its contract and the frame say.
-	if fn.trust == nil {
+	if fn.trust == nil && !(v.inInitialiser && v.initSawUnreliable) {
 		withLock := fn.valueOf != nil || fn.methodOf != nil || fn.obj == nil || fn.obj.Pkg() != v.pass.Pkg || v.lockBoundary(fn)
 		for _, g := range v.groupsCovered(written, v.varGroups) {
 			if g.refused == "" {
@@ -1171,58 +1195,64 @@ func (v *fnVerifier) apply(call *ast.CallExpr, fn *funcInfo, args map[*types.Var
 	// a path that is never taken, and the contract is not to blame for it.
 	// Resolving the promise notes more of what the types guarantee, so that
 	// is done before the state is looked at for the first time.
-	promised := make([]*logic.Term, len(fn.ensures))
-	kept := make([][]validFound, len(fn.ensures))
-	v.lazyRows = true
-	for i, c := range fn.ensures {
-		post.validFound = &kept[i]
-		promised[i] = v.calleeFormula(c, post)
-		post.validFound = nil
-	}
-	v.lazyRows = false
-	// The question for a contradiction takes what the claims of this
-	// promise stand for. Claims that earlier calls left stay lazy in it, so
-	// a promise that contradicts an earlier call's fresh is not found here;
-	// what those claims say is less than their promises, so nothing false
-	// follows from them either.
-	claimDefs := v.claimDefs
-	v.claimDefs = nil
-	// A contract that says its function never returns contradicts every
-	// state after the call, which is what it claims (exits.go).
-	dead := (fn.trust == nil && fn.valueOf == nil && fn.methodOf == nil) || neverReturns(fn) || v.quickly(st, involved, logic.False())
-	for i, promise := range promised {
-		st.assume(logic.Implies(logic.And(guard...), promise))
-		// Where the promise says valid(x) with no condition around it,
-		// a frame may start from it (frames.go). A clause that names a
-		// result with no value is not assumed (calleeFormula), and what
-		// its reading found is not kept either.
-		if len(guard) == 0 && promise.Op != logic.OpTrue {
-			keepValid(st, fn.ensures[i], kept[i], "the call to "+name+" at "+v.placeOf(call.Pos()))
+	// F17: once an initialiser reads a variable whose own initialiser did not
+	// verify, do not assume postconditions or post-call invariants of calls,
+	// leaving their results fresh and unconstrained so unreliable values can
+	// never prove a downstream Requires.
+	if !(v.inInitialiser && v.initSawUnreliable) {
+		promised := make([]*logic.Term, len(fn.ensures))
+		kept := make([][]validFound, len(fn.ensures))
+		v.lazyRows = true
+		for i, c := range fn.ensures {
+			post.validFound = &kept[i]
+			promised[i] = v.calleeFormula(c, post)
+			post.validFound = nil
 		}
-	}
-	if !dead && v.quickly(st, append(slices.Clip(involved), claimDefs...), logic.False()) {
-		what := "trusted contract of " + name
-		switch {
-		case fn.valueOf != nil:
-			what = "contract of " + fn.obj.Name()
-		case fn.methodOf != nil:
-			what = "contract of " + methodTitle(fn.methodOf)
-		}
-		v.report(call.Pos(), rObligation, "the %s cannot be true of this call: what it promises contradicts what is known here", what)
-	}
-	// A verified function has proved the invariants of what it hands back.
-	// A trusted one has proved nothing, so nothing is assumed of it, and
-	// neither is anything of a function value or an interface value,
-	// which may come from code that is not verified.
-	if fn.trust == nil && fn.valueOf == nil && fn.methodOf == nil {
-		for _, param := range fn.params {
-			if args[param] != nil {
-				v.assumeInvariants(st, guard, st.mem, args[param], param.Type(), "the call to "+name+" at "+v.placeOf(call.Pos()))
+		v.lazyRows = false
+		// The question for a contradiction takes what the claims of this
+		// promise stand for. Claims that earlier calls left stay lazy in it, so
+		// a promise that contradicts an earlier call's fresh is not found here;
+		// what those claims say is less than their promises, so nothing false
+		// follows from them either.
+		claimDefs := v.claimDefs
+		v.claimDefs = nil
+		// A contract that says its function never returns contradicts every
+		// state after the call, which is what it claims (exits.go).
+		dead := (fn.trust == nil && fn.valueOf == nil && fn.methodOf == nil) || neverReturns(fn) || v.quickly(st, involved, logic.False())
+		for i, promise := range promised {
+			st.assume(logic.Implies(logic.And(guard...), promise))
+			// Where the promise says valid(x) with no condition around it,
+			// a frame may start from it (frames.go). A clause that names a
+			// result with no value is not assumed (calleeFormula), and what
+			// its reading found is not kept either.
+			if len(guard) == 0 && promise.Op != logic.OpTrue {
+				keepValid(st, fn.ensures[i], kept[i], "the call to "+name+" at "+v.placeOf(call.Pos()))
 			}
 		}
-		for i, result := range results {
-			if result != nil {
-				v.assumeInvariants(st, guard, st.mem, result, sig.Results().At(i).Type(), "the call to "+name+" at "+v.placeOf(call.Pos()))
+		if !dead && v.quickly(st, append(slices.Clip(involved), claimDefs...), logic.False()) {
+			what := "trusted contract of " + name
+			switch {
+			case fn.valueOf != nil:
+				what = "contract of " + fn.obj.Name()
+			case fn.methodOf != nil:
+				what = "contract of " + methodTitle(fn.methodOf)
+			}
+			v.report(call.Pos(), rObligation, "the %s cannot be true of this call: what it promises contradicts what is known here", what)
+		}
+		// A verified function has proved the invariants of what it hands back.
+		// A trusted one has proved nothing, so nothing is assumed of it, and
+		// neither is anything of a function value or an interface value,
+		// which may come from code that is not verified.
+		if fn.trust == nil && fn.valueOf == nil && fn.methodOf == nil {
+			for _, param := range fn.params {
+				if args[param] != nil {
+					v.assumeInvariants(st, guard, st.mem, args[param], param.Type(), "the call to "+name+" at "+v.placeOf(call.Pos()))
+				}
+			}
+			for i, result := range results {
+				if result != nil {
+					v.assumeInvariants(st, guard, st.mem, result, sig.Results().At(i).Type(), "the call to "+name+" at "+v.placeOf(call.Pos()))
+				}
 			}
 		}
 	}

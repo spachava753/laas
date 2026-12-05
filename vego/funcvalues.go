@@ -1080,6 +1080,9 @@ func (pv *pkgVerifier) holdsContractedValue(t types.Type, seen map[types.Type]bo
 	case *types.Slice:
 		return pv.holdsContractedValue(u.Elem(), seen)
 	case *types.Array:
+		if u.Len() == 0 {
+			return false
+		}
 		return pv.holdsContractedValue(u.Elem(), seen)
 	case *types.Map:
 		return pv.holdsContractedValue(u.Key(), seen) || pv.holdsContractedValue(u.Elem(), seen)
@@ -1135,6 +1138,9 @@ func holdsCallable(pv *pkgVerifier, t types.Type, seen map[types.Type]bool) bool
 	case *types.Slice:
 		return holdsCallable(pv, u.Elem(), seen)
 	case *types.Array:
+		if u.Len() == 0 {
+			return false
+		}
 		return holdsCallable(pv, u.Elem(), seen)
 	case *types.Map:
 		return holdsCallable(pv, u.Key(), seen) || holdsCallable(pv, u.Elem(), seen)

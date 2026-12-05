@@ -747,6 +747,9 @@ func holdsMemory(t types.Type) bool {
 	case *types.Slice, *types.Map:
 		return true
 	case *types.Array:
+		if u.Len() == 0 {
+			return false
+		}
 		return holdsMemory(u.Elem())
 	case *types.Struct:
 		for field := range u.Fields() {
@@ -756,6 +759,35 @@ func holdsMemory(t types.Type) bool {
 		}
 	}
 	return false
+}
+
+// holdsIface reports whether a value of a type holds an interface value (other
+// than error), directly or through structs or non-zero arrays (F9 of F45).
+func holdsIface(t types.Type) bool {
+	if isIface(t) {
+		return true
+	}
+	switch u := t.Underlying().(type) {
+	case *types.Array:
+		if u.Len() == 0 {
+			return false
+		}
+		return holdsIface(u.Elem())
+	case *types.Struct:
+		for field := range u.Fields() {
+			if field.Name() != "_" && holdsIface(field.Type()) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// holdsModifiable reports whether a fixed package-level variable of type t
+// can reach modifiable memory or interface footprints/states: either
+// holdsMemory(t) or holdsIface(t) (F9 of F45).
+func holdsModifiable(t types.Type) bool {
+	return holdsMemory(t) || holdsIface(t)
 }
 
 // enterReaches assumes, for every parameter that a Modifies clause lists

@@ -220,7 +220,7 @@ func (v *fnVerifier) stateTarget(fn *funcInfo, m *modTarget, pkg *types.Package,
 				continue
 			}
 			if !v.isAssigned(variable) && !v.isBoxedGlobal(variable) {
-				if v.reassigned[variable] || !holdsMemory(variable.Type()) {
+				if v.reassigned[variable] || !holdsModifiable(variable.Type()) {
 					continue
 				}
 				if _, why := v.usableFixed(variable); why != "" {
@@ -442,7 +442,7 @@ func (pv *pkgVerifier) exportWrites() {
 							position := pv.pass.Fset.Position(n.Pos())
 							w.keys[key] = fmt.Sprintf("%s:%d", filepath.Base(position.Filename), position.Line)
 						}
-					case use.escape && holdsMemory(variable.Type()) && !isError(variable.Type()):
+					case use.escape && holdsModifiable(variable.Type()) && !isError(variable.Type()):
 						w.through[key] = true
 					}
 				}
@@ -647,14 +647,18 @@ func (v *fnVerifier) checkTrustedWrites(call *ast.CallExpr, fn *funcInfo, writte
 		default:
 			// A fixed variable whose memory the body writes through its
 			// path: a target at its reference covers it.
-			if _, why := v.usableFixed(variable); why != "" || !holdsMemory(variable.Type()) {
+			if _, why := v.usableFixed(variable); why != "" || !holdsModifiable(variable.Type()) {
 				continue
 			}
 			val, why := v.fixedValue(nil, variable)
 			if why != "" {
 				continue
 			}
-			covered = func(t target) bool { return t.ref != nil && t.ref.Op == logic.OpConst && t.ref.Name == val[0].Name }
+			covered = func(t target) bool {
+				return t.ref != nil && t.ref.Op == logic.OpConst && slices.ContainsFunc(val, func(leaf *logic.Term) bool {
+					return leaf.Op == logic.OpConst && t.ref.Name == leaf.Name
+				})
+			}
 		}
 		if slices.ContainsFunc(written, covered) {
 			continue

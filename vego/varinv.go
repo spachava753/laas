@@ -131,6 +131,9 @@ func (pv *pkgVerifier) checkVarGroups() {
 			switch {
 			case variable.Exported():
 				refuse("%s is exported, and code of another package may assign it; an invariant holds only of variables that only the package changes", variable.Name())
+			case !pv.dataType(variable.Type(), map[types.Type]bool{}):
+				refuse("%s has type %s, which can hold a function value, an interface value, an error, a channel, or an unsafe.Pointer; "+
+					"invariants on package-level variables of such types are not supported yet", variable.Name(), variable.Type())
 			case pv.isBoxedGlobal(variable) && pv.closedWhy(variable) != "":
 				refuse("%s is a struct variable whose address is taken, and %s; one can be in a group only when its address is handed only to trusted functions "+
 					"that neither keep it nor run code that could be handed it", variable.Name(), pv.closedWhy(variable))
@@ -653,7 +656,7 @@ func (pv *pkgVerifier) checkGroupsInitialised() {
 					}
 				}
 				if v.isBoxedGlobal(variable) {
-					pointer := v.boxedPointer(st, variable)
+					pointer := v.boxedPointer(st, variable, token.NoPos)
 					v.put(st, ownPlace(v.cellsOf(storedAs(variable.Type()))), pointer[0], pointer[1], val)
 					continue
 				}
@@ -934,7 +937,7 @@ func (v *fnVerifier) groupRoots(st *state) []passedValue {
 			if v.isBoxedGlobal(variable) {
 				// What a struct variable whose address is closed refers to,
 				// from its allocation; its own cells K1 keeps out of rows.
-				roots = append(roots, passedValue{val: v.boxedPointer(st, variable), t: types.NewPointer(t)})
+				roots = append(roots, passedValue{val: v.boxedPointer(st, variable, token.NoPos), t: types.NewPointer(t)})
 				continue
 			}
 			if v.isAssigned(variable) {
@@ -963,34 +966,37 @@ func (v *fnVerifier) groupRoots(st *state) []passedValue {
 // has hidden init code (V5), so its initialiser is always checked (F2 of the
 // design review of F45).
 func (pv *pkgVerifier) readable(variable *types.Var) bool {
-	if variable.Name() == "_" || !pv.valueVariable(variable.Type()) {
+	if variable == nil || variable.Name() == "_" {
 		return false
 	}
-	if pv.isAssigned(variable) {
+	t := variable.Type()
+	if isError(t) || isLoggerType(t) || pv.dataType(t, map[types.Type]bool{}) {
+		return false
+	}
+	if pv.isAssigned(variable) || pv.isBoxedGlobal(variable) {
 		return true
 	}
-	if variable.Exported() {
-		saved := pv.initRunning
-		pv.initRunning = true
-		_, why := pv.usableFixed(variable)
-		pv.initRunning = saved
-		return why == ""
-	}
+	// Check fixedness ignoring pv.hidden for both exported and unexported
+	// variables so that an exported alias to an unexported bad variable
+	// cannot bypass checkValueInitialisers (F2 + F8 of F45).
+	saved := pv.initRunning
+	pv.initRunning = true
 	_, why := pv.usableFixed(variable)
+	pv.initRunning = saved
 	return why == ""
 }
 
 // checkValueInitialisers checks the initialiser of each package-level
-// variable of the package whose type is an interface type or a named
-// function type with a contract, and that verified code can read, as
-// verified code that assigns it would be checked: a value made there is
-// checked against the contract of its type (madeAs), and a conversion by
-// the conversion check (F41 of the review of part 3). The initialiser is
-// code the verifier reads, so what it stores is not taken on trust. What
-// the check finds is not reported where the variable is declared, since
-// nothing may rely on it, but kept, and a read of the variable in verified
-// code reports it (F42): readGlobal, usableFixed, and in another package
-// initialisersFact.
+// variable of the package whose type can hold code (excluding errors, handled
+// by findSentinels, and *log.Logger, handled by runInitialiser) and that
+// verified code can read, as verified code that assigns it would be checked:
+// a value made there is checked against the contract of its type (madeAs),
+// and a conversion by the conversion check (F41 of part 3, F8 of F45). The
+// initialiser is code the verifier reads, so what it stores is not taken on
+// trust. What the check finds is not reported where the variable is declared,
+// since nothing may rely on it, but kept, and a read of the variable in
+// verified code reports it (F42): readGlobal, usableFixed, boxedPointer,
+// locateAssigned, locateBoxed, and in another package initialisersFact.
 func (pv *pkgVerifier) checkValueInitialisers() {
 	pv.initWhy, pv.inert, pv.initFacts = map[*types.Var]string{}, map[*types.Var]bool{}, map[*types.Var][]*logic.Term{}
 	pv.loggerMade, pv.loggerInert, pv.loggerUse = map[*types.Var]bool{}, map[*types.Var]bool{}, map[*types.Var]string{}
@@ -1002,24 +1008,48 @@ func (pv *pkgVerifier) checkValueInitialisers() {
 	if !slices.ContainsFunc(pv.order, func(fn *funcInfo) bool { return fn.annotated() }) && len(pv.funcTypes) == 0 && len(pv.ifaceMethods) == 0 {
 		return
 	}
-	check := func(variable *types.Var, task func(v *fnVerifier) bool) {
+	check := func(variable *types.Var, init *types.Initializer, task func(v *fnVerifier) (bool, []*logic.Term)) {
 		var captured []string
 		saved := pv.capturing
 		pv.capturing = &captured
+		savedInit := pv.initRunning
+		pv.initRunning = true
 		inert := false
+		var facts []*logic.Term
+		var checked map[*ast.CallExpr]bool
+		failed := false
 		pv.run(&funcInfo{obj: types.NewFunc(variable.Pos(), pv.pass.Pkg, "the initialiser of "+variable.Name(), types.NewSignatureType(nil, nil, nil, nil, nil, false))}, func(v *fnVerifier) {
-			inert = task(v)
+			v.inInitialiser = true
+			defer func() {
+				failed = v.initFailed
+				checked = v.initChecked
+			}()
+			inert, facts = task(v)
 		})
+		pv.initRunning = savedInit
 		pv.capturing = saved
-		if len(captured) == 0 {
-			if inert && !pv.isAssigned(variable) {
+		if len(captured) == 0 && !failed {
+			if inert && !pv.isAssigned(variable) && !pv.isBoxedGlobal(variable) {
 				pv.inert[variable] = true
+			}
+			if known, fixed := pv.fixed[variable]; fixed && !knownComplete(known) && len(facts) > 0 {
+				pv.initFacts[variable] = facts
 			}
 			return
 		}
-		at, msg, _ := strings.Cut(captured[0], "\x00")
-		msg = strings.TrimPrefix(msg, "cannot verify the initialiser of "+variable.Name()+": ")
-		pv.initWhy[variable] = fmt.Sprintf("its initialiser does not verify, at %s: %s", at, msg)
+		if init != nil {
+			// F8 & F17: a failed initialiser may contain unchecked calls inside
+			// function literals or after an early abort; scan rhs so F1/F17 are
+			// still reported where they stand.
+			pv.scanInitUnchecked(init.Rhs, checked)
+		}
+		if len(captured) > 0 {
+			at, msg, _ := strings.Cut(captured[0], "\x00")
+			msg = strings.TrimPrefix(msg, "cannot verify the initialiser of "+variable.Name()+": ")
+			pv.initWhy[variable] = fmt.Sprintf("its initialiser does not verify, at %s: %s", at, msg)
+		} else {
+			pv.initWhy[variable] = "its initialiser calls a verified function outside its Requires"
+		}
 	}
 	for _, init := range pv.info.InitOrder {
 		// Every other initialiser is run as code too, so that a call of a
@@ -1035,10 +1065,10 @@ func (pv *pkgVerifier) checkValueInitialisers() {
 		if len(init.Lhs) > 1 {
 			for _, variable := range init.Lhs {
 				if variable != nil && pv.readable(variable) {
-					check(variable, func(v *fnVerifier) bool {
-						v.unsupported(init.Rhs.Pos(), rGlobalInit, variable.Name()+" is given one result of a call with several, and a variable of an interface type or of a function type with a contract "+
+					check(variable, nil, func(v *fnVerifier) (bool, []*logic.Term) {
+						v.unsupported(init.Rhs.Pos(), rGlobalInit, variable.Name()+" is given one result of a call with several, and a variable whose type can hold code "+
 							"must be given a value of its own, which is checked where it is made")
-						return false
+						return false, nil
 					})
 				}
 			}
@@ -1048,7 +1078,7 @@ func (pv *pkgVerifier) checkValueInitialisers() {
 			continue
 		}
 		variable := init.Lhs[0]
-		check(variable, func(v *fnVerifier) bool {
+		check(variable, init, func(v *fnVerifier) (bool, []*logic.Term) {
 			// A conversion that go/ssa makes and the walk does not list is
 			// checked nowhere, as in a function (vcgen); one go/ssa gives
 			// no position may be in this initialiser.
@@ -1056,15 +1086,16 @@ func (pv *pkgVerifier) checkValueInitialisers() {
 				if !at.IsValid() || init.Rhs.Pos() <= at && at < init.Rhs.End() {
 					v.unsupported(init.Rhs.Pos(), rConvUnplaced, "Go converts a value to an interface type in the initialiser of "+variable.Name()+
 						", and which expression it converts could not be told, so the conversion cannot be checked; give the value a variable of its own type first")
-					return false
+					return false, nil
 				}
 			}
 			st := &state{vals: map[*types.Var]value{}, mem: memory{}, brk: logic.Const("brk", logic.Ref), noted: map[string]bool{}}
 			v.entryBrk = st.brk
 			st.assume(logic.Le(logic.IntLit(1), st.brk))
 			v.openUnit(st)
-			v.evalAs(init.Rhs, variable.Type(), st, nil)
+			val := v.evalAs(init.Rhs, variable.Type(), st, nil)
 			v.closeUnit(st)
+			facts := pv.initialiserFacts(init, []value{val}, st)
 			// The value is inert when the initialiser converts a value of
 			// a concrete type none of whose methods the interface takes
 			// writes behind its receiver, and the interface has no states:
@@ -1073,8 +1104,9 @@ func (pv *pkgVerifier) checkValueInitialisers() {
 			// or changes a state of it, so it stays so (O1).
 			from := v.info.TypeOf(init.Rhs)
 			want := variable.Type()
-			return isIface(want) && from != nil && !isIface(from) && !v.info.Types[init.Rhs].IsNil() &&
+			inert := isIface(want) && from != nil && !isIface(from) && !v.info.Types[init.Rhs].IsNil() &&
 				!v.hasStates(want) && v.writingImplementation(from, want) == nil
+			return inert, facts
 		})
 	}
 	// What importers read of the exported ones.

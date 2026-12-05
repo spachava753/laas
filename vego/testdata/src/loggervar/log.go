@@ -82,7 +82,7 @@ func rename() { renamed.SetPrefix("x: ") }
 //
 // @Ensures True
 func notifyRenamed() {
-	renamed.Print("x") // want `vego: cannot verify notifyRenamed: renamed is used at log.go:\d+ other than as the receiver of Printf, Print, or Println or in a comparison with nil, s`
+	renamed.Print("x") // want `^vego: precondition of Print may not hold: ready\(l\)$` `^vego: Print may modify renamed, which notifyRenamed may not modify`
 }
 
 // Exported is an exported logger.
@@ -92,7 +92,7 @@ var Exported = log.New(os.Stderr, "", 0)
 //
 // @Ensures True
 func notifyExported() {
-	Exported.Print("x") // want `vego: cannot verify notifyExported: Exported is an exported logger, which code of another package could use in other ways; a logger in a variable that`
+	Exported.Print("x") // want `^vego: precondition of Print may not hold: ready\(l\)$` `^vego: Print may modify Exported, which notifyExported may not modify`
 }
 
 var broken = log.New(nil, "", 0)

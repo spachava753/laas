@@ -460,49 +460,49 @@ boxed	(*sync.Mutex).Lock	1	1652	0
 boxed	(*sync.Mutex).Unlock	1	1611	0
 boxed	(boxed.Stamp).Zero	2	145	0
 boxed	boxed.Visit	3	255	0
-boxed	boxed.alias	4	2475	0
-boxed	boxed.aliasWrong	4	3895	0
-boxed	boxed.both	7	4832	0
-boxed	boxed.busy	13	11758	0
-boxed	boxed.hit	25	38557	0
+boxed	boxed.alias	4	2479	0
+boxed	boxed.aliasWrong	4	3816	0
+boxed	boxed.both	7	4937	0
+boxed	boxed.busy	13	11841	0
+boxed	boxed.hit	25	39443	0
 boxed	boxed.keep	8	18140	0
-boxed	boxed.keepsAcross	5	3403	0
-boxed	boxed.literal	5	3339	0
+boxed	boxed.keepsAcross	5	3498	0
+boxed	boxed.literal	5	3434	0
 boxed	boxed.load	4	2387	0
-boxed	boxed.loop	13	12582	0
-boxed	boxed.loopKeeps	15	13982	0
-boxed	boxed.lostAcross	4	4397	0
-boxed	boxed.note	11	26601	0
+boxed	boxed.loop	13	12701	0
+boxed	boxed.loopKeeps	15	14100	0
+boxed	boxed.lostAcross	4	4348	0
+boxed	boxed.note	11	27014	0
 boxed	boxed.readN	1	46	0
-boxed	boxed.readOld	7	4299	0
-boxed	boxed.run	7	4577	0
-boxed	boxed.setM	6	3824	0
-boxed	boxed.setup	6	3919	0
+boxed	boxed.readOld	7	4402	0
+boxed	boxed.run	7	4677	0
+boxed	boxed.setM	6	3923	0
+boxed	boxed.setup	6	4050	0
 boxed	boxed.startedZero	2	100	0
 boxed	boxed.the initialiser of errBusy	0	0	0
 boxed	boxed.the initialiser of started	0	0	0
-boxed	boxed.twice	13	14873	0
-boxed	boxed.unlisted	2	237	0
-boxed	boxed.walk	4	1441	0
-boxed	boxed.walkListed	8	5700	0
+boxed	boxed.twice	13	15225	0
+boxed	boxed.unlisted	2	270	0
+boxed	boxed.walk	4	1532	0
+boxed	boxed.walkListed	8	5781	0
 boxed	fmt.Fprint	5	11289	0
 boxed	io.Writer.Write	3	7630	0
 boxedclient	boxedclient.Address	1	46	0
-boxedclient	boxedclient.Kept	2	851	0
-boxedclient	boxedclient.Listed	5	11523	0
-boxedclient	boxedclient.Lost	5	15892	0
+boxedclient	boxedclient.Kept	2	855	0
+boxedclient	boxedclient.Listed	5	11294	0
+boxedclient	boxedclient.Lost	5	15702	0
 boxedclient	boxedclient.Names	0	0	0
 boxedclient	boxedclient.Reads	1	46	0
 boxedclient	boxedclient.Receiver	1	46	0
-boxedclient	boxedclient.Unlisted	2	744	0
+boxedclient	boxedclient.Unlisted	2	793	0
 boxedlib	(*strings.Builder).WriteString	4	15141	0
 boxedlib	(*sync.Mutex).Lock	1	1652	0
 boxedlib	(*sync.Mutex).Unlock	1	1611	0
 boxedlib	(boxedlib.Config).Zero	2	145	0
-boxedlib	boxedlib.Get	2	411	0
-boxedlib	boxedlib.Hit	24	36814	0
-boxedlib	boxedlib.NoteBuf	20	85491	0
-boxedlib	boxedlib.Set	6	3713	0
+boxedlib	boxedlib.Get	2	415	0
+boxedlib	boxedlib.Hit	24	37688	0
+boxedlib	boxedlib.NoteBuf	20	85059	0
+boxedlib	boxedlib.Set	6	3832	0
 boxedlib	boxedlib.set	4	2537	0
 boxedlib	fmt.Fprint	5	11289	0
 boxedlib	io.Writer.Write	3	7630	0
@@ -873,20 +873,20 @@ closed	(*strings.Builder).WriteString	4	15141	0
 closed	(*sync.Mutex).Lock	1	1652	0
 closed	(*sync.Mutex).Unlock	1	1611	0
 closed	(*sync.Once).Do	1	1788	0
-closed	closed.keepPoked	8	17425	0
-closed	closed.keepPrinted	8	17425	0
-closed	closed.keepRan	8	17425	0
-closed	closed.keepShown	8	17425	0
-closed	closed.keepTally	8	17425	0
-closed	closed.locked	21	50942	0
-closed	closed.lockedOpen	21	50527	0
-closed	closed.lockedSpawn	21	50527	0
-closed	closed.note	20	85491	0
-closed	closed.noteBuilt	20	85491	0
-closed	closed.noteBytes	20	93147	0
-closed	closed.noteFormatted	23	129508	0
-closed	closed.noteOpen	20	85443	0
-closed	closed.onced	16	45315	0
+closed	closed.keepPoked	8	17072	0
+closed	closed.keepPrinted	8	17072	0
+closed	closed.keepRan	8	17072	0
+closed	closed.keepShown	8	17072	0
+closed	closed.keepTally	8	17072	0
+closed	closed.locked	21	50713	0
+closed	closed.lockedOpen	21	49867	0
+closed	closed.lockedSpawn	21	49867	0
+closed	closed.note	20	85059	0
+closed	closed.noteBuilt	20	85059	0
+closed	closed.noteBytes	20	92630	0
+closed	closed.noteFormatted	23	129146	0
+closed	closed.noteOpen	20	85097	0
+closed	closed.onced	16	45074	0
 closed	closed.the initialiser of Lock2	0	0	0
 closed	closedq.Poke	1	667	0
 closed	closedq.Run	1	1241	0
@@ -2842,7 +2842,7 @@ globals	globals.CheckComputed	10	4037	0
 globals	globals.Compared	4	1475	0
 globals	globals.Computed	2	76	0
 globals	globals.Copied	4	1439	0
-globals	globals.Count	2	810	0
+globals	globals.Count	2	797	0
 globals	globals.Defaults	4	2061	0
 globals	globals.Deferred	4	1455	0
 globals	globals.DeferredHits	6	3378	0
@@ -2890,7 +2890,7 @@ globals	globals.Pointed	3	1013	0
 globals	globals.Pow10	5	3792	0
 globals	globals.Primed	1	46	0
 globals	globals.Probe	10	8373	0
-globals	globals.ProbeCfg	6	5509	0
+globals	globals.ProbeCfg	6	5348	0
 globals	globals.ProbeMade	9	8146	0
 globals	globals.Ranged	8	8245	0
 globals	globals.Ratio	1	46	0
@@ -2963,6 +2963,7 @@ globals	globals.the initialiser of holder	0	0	0
 globals	globals.the initialiser of inc	0	0	0
 globals	globals.the initialiser of indexed	0	0	0
 globals	globals.the initialiser of keep	6	259	0
+globals	globals.the initialiser of later	0	0	0
 globals	globals.the initialiser of levels	0	0	0
 globals	globals.the initialiser of limits	4	2271	0
 globals	globals.the initialiser of literal	0	0	0
@@ -3424,7 +3425,7 @@ guide	guide.NonNeg	3	1181	0
 guide	guide.Note	8	13232	0
 guide	guide.NoteFrom	9	8994	0
 guide	guide.Notify	6	35729	0
-guide	guide.Now	4	1049	0
+guide	guide.Now	4	1048	0
 guide	guide.Offset	6	2033	0
 guide	guide.Oldest	5	12394	0
 guide	guide.OldestAfterSort	7	47584	0
@@ -3683,15 +3684,15 @@ guide	guide.printTwice	15	43130	0
 guide	guide.raise	12	15862	0
 guide	guide.raiseLogged	13	10840	0
 guide	guide.record	1	138	0
-guide	guide.recordLine	20	93083	0
-guide	guide.recordScratch	20	93035	0
+guide	guide.recordLine	20	92645	0
+guide	guide.recordScratch	20	92683	0
 guide	guide.redirect	5	5004	0
 guide	guide.resetAll	5	2937	0
-guide	guide.setupQuota	6	3919	0
+guide	guide.setupQuota	6	4050	0
 guide	guide.shutWriter	1	711	0
 guide	guide.small	2	207	0
-guide	guide.spend	7	5584	0
-guide	guide.stamped	4	1049	0
+guide	guide.spend	7	5677	0
+guide	guide.stamped	4	1048	0
 guide	guide.teeRecorder	1	3167	0
 guide	guide.tell	1	70	0
 guide	guide.the closure count	12	4206	0
@@ -3769,13 +3770,13 @@ guide	time.Now	1	373	0
 guidehandler	guidehandler.Serve	5	2848	0
 guidelocks	(*sync.Mutex).Lock	1	1652	0
 guidelocks	(*sync.Mutex).Unlock	1	1611	0
-guidelocks	guidelocks.AddView	7	5849	0
+guidelocks	guidelocks.AddView	7	5877	0
 guidelocks	guidelocks.Hook	3	471	0
-guidelocks	guidelocks.View	19	30415	0
-guidelocks	guidelocks.ViewThen	22	34047	0
-guidelocks	guidelocks.Views	15	22923	0
-guidelocks	guidelocks.addView	10	13100	0
-guidelocks	guidelocks.init of viewsMu, pageViews	2	1927	0
+guidelocks	guidelocks.View	19	31055	0
+guidelocks	guidelocks.ViewThen	22	34670	0
+guidelocks	guidelocks.Views	15	23419	0
+guidelocks	guidelocks.addView	10	13131	0
+guidelocks	guidelocks.init of viewsMu, pageViews	2	1935	0
 guidemain	guidemain.main	4	3677	0
 guidemain	guidemain.usage	4	10815	0
 guidemain	log.Fatal	1	521	0
@@ -3815,12 +3816,15 @@ h1ok	h1ok.the initialiser of boxIntOk	0	0	0
 h1ok	h1ok.the initialiser of eofText	1	29	0
 h1ok	h1ok.the initialiser of errInvalidOID	0	0	0
 h1ok	h1ok.the initialiser of handlerA	0	0	0
+h1ok	h1ok.the initialiser of handlerB	0	0	0
 h1ok	h1ok.the initialiser of hookElemType	0	0	0
 h1ok	h1ok.the initialiser of hookImpls	0	0	0
 h1ok	h1ok.the initialiser of hookKind	0	0	0
 h1ok	h1ok.the initialiser of hookName	0	0	0
 h1ok	h1ok.the initialiser of hookTypeFor	0	0	0
 h1ok	h1ok.the initialiser of hookValType	0	0	0
+h1ok	h1ok.the initialiser of lazyNums	0	0	0
+h1ok	h1ok.the initialiser of lazyPair	0	0	0
 h1ok	h1ok.the initialiser of loopbackIP	0	0	0
 h1ok	h1ok.the initialiser of noCmpText	0	0	0
 h1ok	h1ok.the initialiser of oidGood	0	0	0
@@ -3830,6 +3834,7 @@ h1ok	h1ok.the initialiser of z4	0	0	0
 h1ok	h1ok.the initialiser of z6	0	0	0
 h1oncecall	h1oncecall.buildTable	2	66	0
 h1oncecall	h1oncecall.the initialiser of _	0	0	0
+h1oncecall	h1oncecall.the initialiser of lazy	0	0	0
 h1oncecall	h1oncecall.the initialiser of table	0	0	0
 h1oncecall	h1oncecall.third	1	46	0
 h1pair	fmt.Sprint	1	3498	0
@@ -4127,7 +4132,7 @@ initvalues	initvalues.Sets.Set	4	3683	0
 initvalues	initvalues.Setter	4	3683	0
 initvalues	initvalues.init of n	1	417	0
 initvalues	initvalues.set	6	3773	0
-initvalues	initvalues.the initialiser of _	15	5058	0
+initvalues	initvalues.the initialiser of _	12	3682	0
 initvalues	initvalues.the initialiser of sets	5	3526	0
 initvalues	initvalues.the initialiser of setter	5	3526	0
 integers	integers.Accumulate	7	60457	0
@@ -4469,8 +4474,8 @@ interiorattack	interiorattack.Swap	12	13738	0
 interiorattack	interiorattack.SwapElems	11	5424	0
 interiorattack	interiorattack.TwoFields	9	2112	0
 interiorattack	interiorattack.TwoFieldsBack	9	2112	0
-interiorattack	interiorattack.incTotal	7	3997	0
-interiorattack	interiorattack.incTotalUnlisted	4	2287	0
+interiorattack	interiorattack.incTotal	7	4124	0
+interiorattack	interiorattack.incTotalUnlisted	4	2355	0
 internal/godebug	(*sync.Mutex).Lock	1	1652	0
 internal/godebug	(*sync.Mutex).Unlock	1	1611	0
 internal/poll	(*sync.Once).Do	1	1788	0
@@ -4897,38 +4902,38 @@ lockgroup	(*sync.Mutex).Lock	1	1652	0
 lockgroup	(*sync.Mutex).Unlock	1	1611	0
 lockgroup	fmt.Fprintln	5	11289	0
 lockgroup	io.Writer.Write	3	7630	0
-lockgroup	lockgroup.Count	15	22308	0
-lockgroup	lockgroup.Hit	19	29640	0
-lockgroup	lockgroup.HitNotify	22	33150	0
-lockgroup	lockgroup.HitTick	16	22562	0
-lockgroup	lockgroup.LeaveLocked	11	16686	0
-lockgroup	lockgroup.Note	61	605298	6
-lockgroup	lockgroup.NoteUnder	25	77207	0
+lockgroup	lockgroup.Count	15	22804	0
+lockgroup	lockgroup.Hit	19	30280	0
+lockgroup	lockgroup.HitNotify	22	33836	0
+lockgroup	lockgroup.HitTick	16	23090	0
+lockgroup	lockgroup.LeaveLocked	11	17174	0
+lockgroup	lockgroup.Note	61	624221	6
+lockgroup	lockgroup.NoteUnder	25	76500	0
 lockgroup	lockgroup.Notify	3	255	0
-lockgroup	lockgroup.Unlocked	5	5616	0
-lockgroup	lockgroup.bump	10	13100	0
-lockgroup	lockgroup.init of lmu, log	2	2777	0
-lockgroup	lockgroup.init of mu, hits	2	1927	0
+lockgroup	lockgroup.Unlocked	5	5632	0
+lockgroup	lockgroup.bump	10	13131	0
+lockgroup	lockgroup.init of lmu, log	2	2793	0
+lockgroup	lockgroup.init of mu, hits	2	1935	0
 lockgroup	lockgroup.notify	1	46	0
 lockgroupbad	(*sync.Mutex).Lock	1	1652	0
 lockgroupbad	(*sync.Mutex).Unlock	1	1611	0
 lockgroupbad	(*sync.Once).Do	1	1788	0
-lockgroupbad	(lockgroupbad.helper).Run	7	5768	0
-lockgroupbad	lockgroupbad.Bump	7	5768	0
-lockgroupbad	lockgroupbad.Hit	15	21827	0
-lockgroupbad	lockgroupbad.Run	9	11643	0
-lockgroupbad	lockgroupbad.bumpValue	7	5768	0
-lockgroupbad	lockgroupbad.init of mu, hits	2	1927	0
+lockgroupbad	(lockgroupbad.helper).Run	7	5796	0
+lockgroupbad	lockgroupbad.Bump	7	5796	0
+lockgroupbad	lockgroupbad.Hit	15	22319	0
+lockgroupbad	lockgroupbad.Run	9	11954	0
+lockgroupbad	lockgroupbad.bumpValue	7	5796	0
+lockgroupbad	lockgroupbad.init of mu, hits	2	1935	0
 lockgroupbad	lockgroupbad.the initialiser of Later	0	0	0
 lockgroupbad	lockgroupbad.the initialiser of OpenLock	0	0	0
 lockgrouprw	(*sync.RWMutex).Lock	1	2843	0
 lockgrouprw	(*sync.RWMutex).RLock	1	2843	0
 lockgrouprw	(*sync.RWMutex).RUnlock	1	2783	0
 lockgrouprw	(*sync.RWMutex).Unlock	1	2783	0
-lockgrouprw	lockgrouprw.Lonely	21	44778	0
-lockgrouprw	lockgrouprw.Read	17	37535	0
-lockgrouprw	lockgrouprw.Upgrade	28	54197	0
-lockgrouprw	lockgrouprw.init of rw, reads	3	3852	0
+lockgrouprw	lockgrouprw.Lonely	21	45385	0
+lockgrouprw	lockgrouprw.Read	17	38022	0
+lockgrouprw	lockgrouprw.Upgrade	28	54723	0
+lockgrouprw	lockgrouprw.init of rw, reads	3	3864	0
 locks	(*locks.Account).AddTwice	29	46383	0
 locks	(*locks.Account).Deposit	29	45913	0
 locks	(*locks.Account).Unlocked	9	8804	0
@@ -5047,17 +5052,17 @@ loggervar	log.New	1	7874	0
 loggervar	loggervar.(*os.File).Read as a method of io.Reader	9	39213	0
 loggervar	loggervar.(*os.File).WriteString as a method of io.StringWriter	7	24313	0
 loggervar	loggervar.Notify	6	35761	0
-loggervar	loggervar.count	11	40801	0
-loggervar	loggervar.countUnlisted	6	9106	0
+loggervar	loggervar.count	11	40948	0
+loggervar	loggervar.countUnlisted	6	9167	0
 loggervar	loggervar.echo	1	46	0
 loggervar	loggervar.notifyBroken	1	46	0
-loggervar	loggervar.notifyExported	1	46	0
+loggervar	loggervar.notifyExported	6	8347	0
 loggervar	loggervar.notifyListed	7	24791	0
-loggervar	loggervar.notifyRenamed	1	46	0
+loggervar	loggervar.notifyRenamed	6	8347	0
 loggervar	loggervar.notifyTwice	11	44359	0
 loggervar	loggervar.the initialiser of Exported	11	45526	0
 loggervar	loggervar.the initialiser of broken	3	1023	0
-loggervar	loggervar.the initialiser of counted	13	45043	0
+loggervar	loggervar.the initialiser of counted	13	43188	0
 loggervar	loggervar.the initialiser of echoed	0	0	0
 loggervar	loggervar.the initialiser of logger	11	53950	0
 loggervar	loggervar.the initialiser of renamed	11	45526	0
@@ -6253,7 +6258,7 @@ ptrvalsbad	ptrvalsbad.ElementMethod	7	4958	0
 ptrvalsbad	ptrvalsbad.Escapes	3	741	0
 ptrvalsbad	ptrvalsbad.FieldAddress	4	1000	0
 ptrvalsbad	ptrvalsbad.FieldMethod	6	3354	0
-ptrvalsbad	ptrvalsbad.GlobalAddress	4	1594	0
+ptrvalsbad	ptrvalsbad.GlobalAddress	4	1702	0
 ptrvalsbad	ptrvalsbad.HandOwned	9	11152	0
 ptrvalsbad	ptrvalsbad.Inc	7	6878	0
 ptrvalsbad	ptrvalsbad.KeepsApart	5	5819	0
@@ -6559,9 +6564,9 @@ s0earlyclient	io.Writer.Write	5	18168	0
 s0earlyclient	s0earlyclient.UseBad	1	111	0
 s0earlyclient	s0earlyclient.UseBad2	1	111	0
 s0earlyclient	s0earlyclient.UseBadW	0	0	0
-s0earlyclient	s0earlyclient.UseGood	6	856	0
-s0earlyclient	s0earlyclient.UseGood2	6	856	0
-s0earlyclient	s0earlyclient.UseGoodW	4	12740	0
+s0earlyclient	s0earlyclient.UseGood	6	887	0
+s0earlyclient	s0earlyclient.UseGood2	6	887	0
+s0earlyclient	s0earlyclient.UseGoodW	4	12690	0
 s0earlylib	(s0earlylib.goodWriter).Write	7	5006	0
 s0earlylib	io.Writer.Write	3	7630	0
 s0earlylib	s0earlylib.Pos	3	1025	0
@@ -6588,7 +6593,7 @@ s0inertok	s0inertok.the initialiser of table	0	0	0
 s0inertok	s0inertok.the initialiser of unhandedLogger	0	0	0
 s0inertok	s0inertok.third	3	592	0
 s0origin	io.Writer.Write	5	18168	0
-s0origin	s0origin.AttackGlobalStruct	7	4628	0
+s0origin	s0origin.AttackGlobalStruct	7	4732	0
 s0origin	s0origin.AttackPtrArr	12	6583	0
 s0origin	s0origin.AttackPtrArrElem	10	5984	0
 s0origin	s0origin.AttackPtrField	8	5269	0
@@ -6609,6 +6614,115 @@ s1pairs	s1pairs.ThroughPlain	5	1547	0
 s1pairs	s1pairs.ThroughPlainWrong	7	5532	0
 s1pairs	s1pairs.ThroughTagged	5	1563	0
 s1pairs	s1pairs.ThroughTaggedWrong	7	5598	0
+s2f10client	s2f10client.Loop	1	111	0
+s2f10client	s2f10client.SetCfgFn	2	335	0
+s2f10client	s2f10client.SetCfgN	7	1955	0
+s2f10client	s2f10client.SetHandler	2	771	0
+s2f10lib	s2f10lib.Event	3	471	0
+s2f10lib	s2f10lib.Ping	1	46	0
+s2f10lib	s2f10lib.the initialiser of Cfg	0	0	0
+s2f10lib	s2f10lib.the initialiser of G	0	0	0
+s2f10lib	s2f10lib.the initialiser of Handlers	0	0	0
+s2f10mid	s2f10mid.FireG	6	2971	0
+s2f10mid	s2f10mid.Ping	1	46	0
+s2f17a	s2f17a.One	3	404	0
+s2f17a	s2f17a.ReadN	2	1093	0
+s2f17a	s2f17a.init of n	1	417	0
+s2f17a	s2f17a.requirePos	6	4365	0
+s2f17a	s2f17a.the initialiser of badBox	1	131	0
+s2f17a	s2f17a.the initialiser of badFn	1	131	0
+s2f17a	s2f17a.the initialiser of x	3	1203	0
+s2f17a	s2f17a.the initialiser of y	3	1203	0
+s2f17b	s2f17b.One	3	404	0
+s2f17b	s2f17b.safeCall	6	561	0
+s2f17b	s2f17b.the initialiser of BadFn	1	131	0
+s2f17b	s2f17b.the initialiser of x	0	0	0
+s2f17b	s2f17b.the initialiser of y	0	0	0
+s2f17c	s2f17c.Pos	3	1025	0
+s2f17c	s2f17c.ReadN	2	1093	0
+s2f17c	s2f17c.init of n	1	417	0
+s2f17c	s2f17c.posOne	2	61	0
+s2f17c	s2f17c.requirePos	6	4365	0
+s2f17c	s2f17c.the initialiser of h	0	0	0
+s2f17c	s2f17c.the initialiser of x	0	0	0
+s2f17c	s2f17c.the initialiser of y	0	0	0
+s2f2client	s2f2client.UseAlias	1	111	0
+s2f2client	s2f2client.UseGood	6	856	0
+s2f2client	s2f2client.UseHolder	1	111	0
+s2f2lib	s2f2lib.Pos	3	1025	0
+s2f2lib	s2f2lib.goodOne	2	61	0
+s2f2lib	s2f2lib.the initialiser of ExportedAlias	0	0	0
+s2f2lib	s2f2lib.the initialiser of ExportedGood	0	0	0
+s2f2lib	s2f2lib.the initialiser of ExportedHolder	0	0	0
+s2f2lib	s2f2lib.the initialiser of _	0	0	0
+s2f2lib	s2f2lib.the initialiser of badHolderLocal	1	139	0
+s2f2lib	s2f2lib.the initialiser of badLocal	1	139	0
+s2f2lib	s2f2lib.the initialiser of goodLocal	1	64	0
+s2f7	s2f7.AddrBox	1	111	0
+s2f7	s2f7.AddrBoxFn	1	111	0
+s2f7	s2f7.Pos	3	1025	0
+s2f7	s2f7.ReadBox	1	111	0
+s2f7	s2f7.WriteBox	2	1042	0
+s2f7	s2f7.specAssigned	0	0	0
+s2f7	s2f7.specBox	0	0	0
+s2f7	s2f7.the initialiser of badAssigned	1	139	0
+s2f7	s2f7.the initialiser of badBox	1	139	0
+s2f7	s2f7.the initialiser of badBoxFn	1	139	0
+s2f8	io.Writer.Write	3	7630	0
+s2f8	log.New	1	7874	0
+s2f8	s2f8.Pos	3	1025	0
+s2f8	s2f8.ReadBadHolder	1	46	0
+s2f8	s2f8.ReadLitLog	1	46	0
+s2f8	s2f8.ReadMultiLog	1	46	0
+s2f8	s2f8.init of n	1	417	0
+s2f8	s2f8.posOne	2	61	0
+s2f8	s2f8.set	6	3846	0
+s2f8	s2f8.the initialiser of badHolder	3	716	0
+s2f8	s2f8.the initialiser of handlers	0	0	0
+s2f8	s2f8.the initialiser of multiLog	0	0	0
+s2f8	s2f8.the initialiser of n	0	0	0
+s2f9	(*s2f9.counter).Write	15	14729	0
+s2f9	io.Writer.Write	3	7630	0
+s2f9	s2f9.BoxCallback	3	255	0
+s2f9	s2f9.Callback	3	471	0
+s2f9	s2f9.KeepAcrossBox	2	1099	0
+s2f9	s2f9.KeepAcrossSink	9	12263	0
+s2f9	s2f9.the initialiser of box	9	24995	0
+s2f9	s2f9.the initialiser of sink	9	24995	0
+s2ok	(*log.Logger).Print	1	5950	0
+s2ok	(s2ok.discard).Write	7	5006	0
+s2ok	io.Writer.Write	3	7630	0
+s2ok	log.New	1	7874	0
+s2ok	s2ok.CallDynAB	10	6619	0
+s2ok	s2ok.CallDynBA	10	6619	0
+s2ok	s2ok.CheckLoggers	1	46	0
+s2ok	s2ok.Pos	3	1025	0
+s2ok	s2ok.PrintWithReady	11	37859	0
+s2ok	s2ok.ReadTokensAB	6	3591	0
+s2ok	s2ok.ReadTokensBA	6	3605	0
+s2ok	s2ok.SetDynAB	21	38962	0
+s2ok	s2ok.SetDynBA	21	38962	0
+s2ok	s2ok.UseBoxAB	34	63041	0
+s2ok	s2ok.UseBoxBA	34	63041	0
+s2ok	s2ok.UseConfigsAB	25	20809	0
+s2ok	s2ok.UseConfigsBA	25	21377	0
+s2ok	s2ok.makeConfig	8	6599	0
+s2ok	s2ok.posOne	2	61	0
+s2ok	s2ok.posTwo	2	61	0
+s2ok	s2ok.the initialiser of ExportedLog	9	21198	0
+s2ok	s2ok.the initialiser of boxA	6	5634	0
+s2ok	s2ok.the initialiser of boxB	6	5634	0
+s2ok	s2ok.the initialiser of boxFnA	1	64	0
+s2ok	s2ok.the initialiser of boxFnB	1	64	0
+s2ok	s2ok.the initialiser of cfgA	6	5634	0
+s2ok	s2ok.the initialiser of cfgB	2	75	0
+s2ok	s2ok.the initialiser of dynA	6	5634	0
+s2ok	s2ok.the initialiser of dynB	6	5634	0
+s2ok	s2ok.the initialiser of renamedLog	9	21198	0
+s2ok	s2ok.the initialiser of tokA	0	0	0
+s2ok	s2ok.the initialiser of tokB	0	0	0
+s2ok	s2ok.the initialiser of tokTable	0	0	0
+s2varinv	s2varinv.Pos	3	1025	0
 semantics	(*bufio.Writer).WriteByte	9	54742	0
 semantics	(*bytes.Buffer).Len	1	2333	0
 semantics	(*bytes.Buffer).WriteByte	4	12115	0
@@ -6709,7 +6823,6 @@ settled	(*os.File).Read	7	2017092	2
 settled	(*os.File).Write	3	18506	0
 settled	(*os.File).WriteString	3	16320	0
 settled	bufio.NewWriter	1	9378	0
-settled	context.CancelFunc	3	255	0
 settled	io.Closer.Close	3	3885	0
 settled	io.Reader.Read	3	7449	0
 settled	io.StringWriter.WriteString	3	5354	0
@@ -6721,6 +6834,7 @@ settled	settled.the initialiser of Count	0	0	0
 settled	settled.the initialiser of ErrWrapped	1	69	0
 settled	settled.the initialiser of ErrY	0	0	0
 settled	settled.the initialiser of Joined	7	112756	4
+settled	settled.the initialiser of Later	0	0	0
 settled	settled.the initialiser of Name	0	0	0
 settled	settled.the initialiser of Names	0	0	0
 settled	settled.the initialiser of Out	11	76371	2
@@ -6729,6 +6843,7 @@ settled	settled.the initialiser of Stop	0	0	0
 settled	settled.the initialiser of Sub	0	0	0
 settled	slices.Sort	1	5294	0
 settled	strings.Join	2	38450	2
+settled	strings.ToUpper	1	2096	0
 shapes	(*shapes.Rect).Area	7	7467	0
 shapes	shapes.New	8	3582	0
 shapes	shapes.Rect	1	221	0
@@ -7577,7 +7692,7 @@ typederrors	(*typederrors.Logged).Error	7	3378	0
 typederrors	(*typederrors.PE).Error	1	182	0
 typederrors	(*typederrors.Positive).Error	1	841	0
 typederrors	(*typederrors.ReqErr).Error	2	474	0
-typederrors	(typederrors.CallsHook).Error	4	2603	0
+typederrors	(typederrors.CallsHook).Error	4	2692	0
 typederrors	(typederrors.CountErr).Error	1	182	0
 typederrors	(typederrors.CountsHits).Error	1	181	0
 typederrors	(typederrors.Error).Error	1	111	0
@@ -7802,7 +7917,7 @@ typedowns	typedowns.located	7	7688	0
 typedowns	typedowns.wrapChild	9	15863	0
 typedowns	typedowns.write	11	11426	0
 typeonlyclient	typeonlyclient.Positive	1	111	0
-typeonlyclient	typeonlyclient.PositiveGood	6	856	0
+typeonlyclient	typeonlyclient.PositiveGood	6	887	0
 typeonlylib	typeonlylib.Clock	3	1025	0
 typeonlylib	typeonlylib.the initialiser of Good	1	33	0
 typeonlylib	typeonlylib.the initialiser of Now	1	139	0
@@ -7994,9 +8109,9 @@ varcode	varcode.Clock	3	1763	0
 varcode	varcode.Hook	4	2540	0
 varcode	varcode.Positive	3	1025	0
 varcode	varcode.Ticks	3	961	0
-varcode	varcode.count	7	12390	0
+varcode	varcode.count	7	12396	0
 varcode	varcode.countFire	7	4616	0
-varcode	varcode.countUnlisted	5	10765	0
+varcode	varcode.countUnlisted	5	10643	0
 varcode	varcode.fires	12	10553	0
 varcode	varcode.firesUnlisted	6	2631	0
 varcode	varcode.keep	5	4747	0
@@ -8014,8 +8129,8 @@ varcode	varcode.readLibRoot	1	46	0
 varcode	varcode.readLibStarted	1	46	0
 varcode	varcode.readMore	1	46	0
 varcode	varcode.readPb	1	46	0
-varcode	varcode.readTicks	6	813	0
-varcode	varcode.readTicksExact	6	1082	0
+varcode	varcode.readTicks	6	842	0
+varcode	varcode.readTicksExact	6	1118	0
 varcode	varcode.redirectThenKeep	19	51124	0
 varcode	varcode.setGets	10	2039	0
 varcode	varcode.setMore	13	15017	0
@@ -8026,10 +8141,10 @@ varcode	varcode.setUsage	1	46	0
 varcode	varcode.setWs	8	11153	0
 varcode	varcode.setsOther	2	283	0
 varcode	varcode.shut	10	10266	0
-varcode	varcode.shutDoor	5	3888	0
+varcode	varcode.shutDoor	5	4416	0
 varcode	varcode.shutUnlisted	6	5963	0
 varcode	varcode.shutter.Shut	3	3861	0
-varcode	varcode.stamp	4	1049	0
+varcode	varcode.stamp	4	1048	0
 varcode	varcode.the initialiser of background	0	0	0
 varcode	varcode.the initialiser of closer	11	56928	0
 varcode	varcode.the initialiser of door	1	702	0
@@ -8053,7 +8168,7 @@ varcode	varcode.warn	8	20097	0
 varcode	varcode.warnJSON	8	22032	0
 varcode	varcode.warnLib	5	10561	0
 varcode	varcode.warnListed	6	11222	0
-varcode	varcode.writeBad	2	1392	0
+varcode	varcode.writeBad	0	0	0
 varcode	varcode.writeGood	7	15251	0
 varcode	varcode.writesOther	10	8663	0
 varcodelib	(*os.File).Close	1	1691	0

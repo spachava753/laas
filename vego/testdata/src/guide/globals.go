@@ -105,7 +105,7 @@ func Warn(msg string) {
 //
 // @Ensures True
 func Client() (r bool) {
-	return http.DefaultClient != nil // want `vego: cannot verify Client: http.DefaultClient has type \*net/http.Client, which can hold a function value, an interface value, an error, a channel, or an unsafe.Pointer; package-level variables of such types are not supported yet`
+	return http.DefaultClient != nil
 }
 
 // SetServed sets the count.

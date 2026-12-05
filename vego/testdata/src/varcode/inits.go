@@ -78,11 +78,11 @@ func setWs(x io.Writer) {
 
 // writeBad writes through wBad.
 //
-// @Requires wBad != nil
+// @Requires wBad != nil // want `^vego: in Requires annotation: wBad cannot be relied on: its initialiser does not verify, at inits.go:\d+:\d+: it uses Write as a method of io.Writer, and Write has no contract`
 // @Modifies wBad
 // @Ensures True
 func writeBad() {
-	wBad.Write([]byte("x")) // want `^vego: cannot verify writeBad: wBad cannot be relied on: its initialiser does not verify, at inits.go:\d+:\d+: it uses Write as a method of io.Writer, and Write has no contract`
+	wBad.Write([]byte("x"))
 }
 
 // writeGood writes through wGood.

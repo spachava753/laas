@@ -946,7 +946,7 @@ func (v *fnVerifier) targetsHold(fn *funcInfo, unstored bool) bool {
 		switch {
 		case form.fp || form.row:
 		case form.mapType != nil:
-			if _, elem := mapParts(form.mapType); holdsMemory(elem) || isIface(elem) {
+			if _, elem := mapParts(form.mapType); holdsModifiable(elem) {
 				return true
 			}
 		default:

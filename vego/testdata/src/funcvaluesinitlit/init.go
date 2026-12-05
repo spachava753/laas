@@ -17,7 +17,7 @@ func Run(s Step) (y int) {
 	return s(1)
 }
 
-var ran = Run(func(x int) int { return x })
+var ran = Run(func(x int) int { return x }) // want `^vego: Run is called in an initialiser whose verification stopped before this call, so its Requires is not checked$`
 
 var ErrX = errors.New("x")
 

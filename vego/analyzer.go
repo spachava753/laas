@@ -816,8 +816,12 @@ type pkgVerifier struct {
 	initFactsOf map[*types.Var][]*logic.Term
 	// initRunning is set while an initialiser runs as code, which reads
 	// only variables Go initialised before it, whatever hidden init code
-	// may run.
-	initRunning bool
+	// may run. initF1 is set during runInitialiser (not checkValueInitialisers)
+	// so F1/F22 Requires checks still run through variables whose own
+	// initialiser failed, setting initSawUnreliable so no initFacts are kept.
+	initRunning       bool
+	initF1            bool
+	initSawUnreliable bool
 	// loggerMade, loggerInert, and loggerUse hold, for each logger in a
 	// variable, that its initialiser is a call of log.New that verified,
 	// whether the writer it gives is inert, and why it cannot be read; see

@@ -21,7 +21,7 @@ func Finish(c Close) (n int) {
 
 func closer() {}
 
-var finished = Finish(closer)
+var finished = Finish(closer) // want `^vego: Finish is called in an initialiser whose verification stopped before this call, so its Requires is not checked$`
 
 var ErrX = errors.New("x")
 

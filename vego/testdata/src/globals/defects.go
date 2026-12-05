@@ -90,7 +90,7 @@ var hook func()
 //
 // @Ensures True
 func Hooked() (r bool) {
-	return hook == nil // want `vego: cannot verify Hooked: hook has type func\(\), which can hold a function value, an interface value, an error, a channel, or an unsafe.Pointer; package-level variables of such types are not supported yet`
+	return hook == nil
 }
 
 // sink holds an interface value behind a pointer.
@@ -100,7 +100,7 @@ var sink = &struct{ W io.Writer }{}
 //
 // @Ensures True
 func Sink() (r bool) {
-	return sink != nil // want `vego: cannot verify Sink: sink has type \*struct\{W io.Writer\}, which can hold a function value`
+	return sink != nil
 }
 
 // buf is an array that nothing writes, so it holds its zero value.

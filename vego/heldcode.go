@@ -45,19 +45,35 @@ func (pv *pkgVerifier) holdsSetCode(v *types.Var) bool {
 		return false
 	}
 	if v.Pkg() == pv.pass.Pkg {
+		if pv.sentinels[v] {
+			return false
+		}
+		if _, changed := pv.writtenInBuild()[errorKey(v)]; changed {
+			return true
+		}
 		_, fixed := pv.fixed[v]
-		return !pv.sentinels[v] && !(fixed && pv.readOnly[v])
+		return !(fixed && pv.readOnlyHere(v))
 	}
 	if isError(v.Type()) {
 		_, stable := pv.foreignSentinel(v)
-		return !stable
+		if !stable {
+			return true
+		}
+		_, changed := pv.writtenInBuild()[errorKey(v)]
+		return changed
+	}
+	if pv.reassigned[v] {
+		return true
+	}
+	if _, changed := pv.writtenInBuild()[errorKey(v)]; changed {
+		return true
 	}
 	fact := pv.publishedFixed(v)
 	if fact == nil {
 		return true
 	}
 	_, fixed := fact.Vars[v.Name()]
-	return !(fixed && fact.ReadOnly[v.Name()])
+	return !(fixed && pv.readOnlyHere(v))
 }
 
 func mapKeysOf(m map[string]bool) func(func(string) bool) {

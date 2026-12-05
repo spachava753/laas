@@ -30,22 +30,46 @@ import (
 // fixed variables already holds there; hidden init code stays refused, as
 // part 1 refuses it.
 
-// runInitialiser runs an initialiser as code, reporting a call of a
-// verified function outside its Requires, and records what it shows of the
-// fixed variables it initialises.
-func (pv *pkgVerifier) runInitialiser(init *types.Initializer) {
-	// A function literal in an initialiser is not run here; it shows
-	// nothing, and a call in it of a verified function that requires
-	// something is reported, since nothing checks that call (F1).
-	var literal *ast.FuncLit
-	ast.Inspect(init.Rhs, func(n ast.Node) bool {
-		if lit, ok := n.(*ast.FuncLit); ok && literal == nil {
-			literal = lit
+// calleeMayUseCode reports whether a verified function or contracted
+// value/method takes a code-holding parameter and may either call through a
+// value/interface or modify state (so handing it an unchecked code-holding
+// argument in an initialiser could panic or corrupt state, F17 of F45).
+func (pv *pkgVerifier) calleeMayUseCode(callee *types.Func, contract *funcInfo) bool {
+	if contract == nil {
+		return false
+	}
+	if !slices.ContainsFunc(contract.params, func(p *types.Var) bool { return !pv.dataType(p.Type(), map[types.Type]bool{}) }) {
+		return false
+	}
+	return len(contract.modifies) > 0 || callee == nil || contract.valueOf != nil || contract.methodOf != nil || pv.mayCallValues(callee)
+}
+
+// hasInitFuncLit reports whether rhs contains at least one function literal.
+func hasInitFuncLit(rhs ast.Expr) bool {
+	found := false
+	ast.Inspect(rhs, func(n ast.Node) bool {
+		if _, ok := n.(*ast.FuncLit); ok {
+			found = true
+			return false
 		}
-		return literal == nil
+		return !found
 	})
-	if literal != nil {
-		ast.Inspect(literal, func(n ast.Node) bool {
+	return found
+}
+
+// scanInitUnchecked scans rhs (both inside function literals and, for calls
+// not already checked before an early abort, outside them) for calls of
+// verified functions or contracted values/methods whose Requires or
+// code-holding arguments were not checked, or initialiserOnly calls inside
+// function literals (F1 of F32, F8 & F17 of F45).
+func (pv *pkgVerifier) scanInitUnchecked(rhs ast.Expr, checked map[*ast.CallExpr]bool) {
+	var walk func(root ast.Node, inLit bool)
+	walk = func(root ast.Node, inLit bool) {
+		ast.Inspect(root, func(n ast.Node) bool {
+			if lit, ok := n.(*ast.FuncLit); ok {
+				walk(lit.Body, true)
+				return false
+			}
 			call, ok := n.(*ast.CallExpr)
 			if !ok {
 				return true
@@ -68,33 +92,74 @@ func (pv *pkgVerifier) runInitialiser(init *types.Initializer) {
 					contract, name = fn, callee.Name()
 				}
 			}
-			if contract != nil && len(contract.requires) > 0 {
-				pv.report(call.Pos(), rObligation, "%s is called in a function literal in the initialiser of a package-level variable, where its Requires is not checked; "+
-					"call it from a function with a contract of its own", name)
-			}
-			if callee == nil || isGeneric(callee) {
-				return true
-			}
-			if entry := pv.entryFor(pv.originOf(callee).FullName()); entry != nil && entry.initialiserOnly {
-				pv.report(call.Pos(), rCallInitOnly, "%s", initialiserOnlyWhy(callee))
+			if inLit {
+				switch {
+				case contract != nil && len(contract.requires) > 0:
+					pv.report(call.Pos(), rObligation, "%s is called in a function literal in the initialiser of a package-level variable, where its Requires is not checked; "+
+						"call it from a function with a contract of its own", name)
+				case pv.calleeMayUseCode(callee, contract):
+					pv.report(call.Pos(), rObligation, "%s is called in a function literal in the initialiser of a package-level variable, where a code-holding argument is not checked against its contract; "+
+						"call it from a function with a contract of its own", name)
+				}
+				if callee != nil && !isGeneric(callee) {
+					if entry := pv.entryFor(pv.originOf(callee).FullName()); entry != nil && entry.initialiserOnly {
+						pv.report(call.Pos(), rCallInitOnly, "%s", initialiserOnlyWhy(callee))
+					}
+				}
+			} else if !checked[call] {
+				switch {
+				case contract != nil && len(contract.requires) > 0:
+					pv.report(call.Pos(), rObligation, "%s is called in an initialiser whose verification stopped before this call, so its Requires is not checked", name)
+				case pv.calleeMayUseCode(callee, contract):
+					pv.report(call.Pos(), rObligation, "%s is called in an initialiser whose verification stopped before this call, so a code-holding argument is not checked against its contract", name)
+				}
 			}
 			return true
 		})
+	}
+	walk(rhs, false)
+}
+
+// runInitialiser runs an initialiser as code, reporting a call of a
+// verified function outside its Requires, and records what it shows of the
+// fixed variables it initialises.
+func (pv *pkgVerifier) runInitialiser(init *types.Initializer) {
+	// A function literal in an initialiser is not run here; it shows
+	// nothing, and any unchecked call inside the literal or around it is
+	// reported, since nothing checks those calls (F1, F17).
+	if hasInitFuncLit(init.Rhs) {
+		pv.scanInitUnchecked(init.Rhs, nil)
+		for _, variable := range init.Lhs {
+			if variable != nil && isLoggerType(variable.Type()) {
+				pv.initWhy[variable] = "its initialiser contains a function literal, which is not verified"
+			}
+		}
 		return
 	}
 	var captured []string
 	saved := pv.capturing
 	pv.capturing = &captured
 	var facts []*logic.Term
+	var checked map[*ast.CallExpr]bool
 	failed, made, inert := false, false, false
 	name := "_"
 	if len(init.Lhs) > 0 && init.Lhs[0] != nil {
 		name = init.Lhs[0].Name()
 	}
 	pv.initRunning = true
-	defer func() { pv.initRunning = false }()
+	pv.initF1 = true
+	pv.initSawUnreliable = false
+	defer func() {
+		pv.initRunning = false
+		pv.initF1 = false
+		pv.initSawUnreliable = false
+	}()
 	pv.run(&funcInfo{obj: types.NewFunc(init.Rhs.Pos(), pv.pass.Pkg, "the initialiser of "+name, types.NewSignatureType(nil, nil, nil, nil, nil, false))}, func(v *fnVerifier) {
 		v.inInitialiser = true
+		defer func() {
+			failed = v.initFailed
+			checked = v.initChecked
+		}()
 		st := &state{vals: map[*types.Var]value{}, mem: memory{}, brk: logic.Const("brk", logic.Ref), noted: map[string]bool{}}
 		v.entryBrk = st.brk
 		st.assume(logic.Le(logic.IntLit(1), st.brk))
@@ -113,21 +178,29 @@ func (pv *pkgVerifier) runInitialiser(init *types.Initializer) {
 		}
 		v.closeUnit(st)
 		facts = pv.initialiserFacts(init, vals, st)
-		failed = v.initFailed
 		made, inert = v.loggerInitialiser(init)
 	})
 	pv.capturing = saved
-	// A run that did not verify shows nothing; a logger in a variable
-	// whose initialiser did not verify cannot be read, and its reads say
-	// why, as those of a variable that holds code do (F42).
-	if len(captured) > 0 || failed {
-		if len(init.Lhs) == 1 && init.Lhs[0] != nil && isLoggerType(init.Lhs[0].Type()) {
-			why := "its initialiser calls a verified function outside its Requires"
-			if len(captured) > 0 {
-				at, msg, _ := strings.Cut(captured[0], "\x00")
-				why = fmt.Sprintf("its initialiser does not verify, at %s: %s", at, strings.TrimPrefix(msg, "cannot verify the initialiser of "+name+": "))
+	// A run that did not verify shows nothing; if it aborted early (captured),
+	// scan rhs for any unchecked calls of verified functions or contracted
+	// values/methods so F1/F17 are not dropped. A logger in a variable whose
+	// initialiser did not verify cannot be read, and its reads say why (F42).
+	if len(captured) > 0 {
+		pv.scanInitUnchecked(init.Rhs, checked)
+	}
+	if len(captured) > 0 || failed || pv.initSawUnreliable {
+		why := "its initialiser calls a verified function outside its Requires"
+		if pv.initSawUnreliable && len(captured) == 0 && !failed {
+			why = "its initialiser reads a variable whose initialiser does not verify"
+		}
+		if len(captured) > 0 {
+			at, msg, _ := strings.Cut(captured[0], "\x00")
+			why = fmt.Sprintf("its initialiser does not verify, at %s: %s", at, strings.TrimPrefix(msg, "cannot verify the initialiser of "+name+": "))
+		}
+		for _, variable := range init.Lhs {
+			if variable != nil && isLoggerType(variable.Type()) {
+				pv.initWhy[variable] = why
 			}
-			pv.initWhy[init.Lhs[0]] = why
 		}
 		return
 	}

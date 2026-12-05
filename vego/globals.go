@@ -334,6 +334,9 @@ func flat(t types.Type, seen map[types.Type]bool) bool {
 	case *types.Basic:
 		return u.Kind() != types.UnsafePointer && u.Kind() != types.UntypedNil
 	case *types.Array:
+		if u.Len() == 0 {
+			return true
+		}
 		return flat(u.Elem(), seen)
 	case *types.Struct:
 		for field := range u.Fields() {
@@ -835,14 +838,6 @@ func (pv *pkgVerifier) usableFixed(variable *types.Var) (knownValue, string) {
 	if _, ok := layoutOf(t); !ok {
 		return knownValue{}, fmt.Sprintf("%s has type %s, which is not supported%s", spelled, t, unsupportedHint(t))
 	}
-	if isLoggerType(t) {
-		if why := pv.loggerWhy(variable); why != "" {
-			return knownValue{}, why
-		}
-	} else if !pv.dataType(t, map[types.Type]bool{}) && !pv.valueVariable(t) {
-		return knownValue{}, fmt.Sprintf("%s has type %s, which can hold a function value, an interface value, an error, a channel, or an unsafe.Pointer; "+
-			"package-level variables of such types are not supported yet", spelled, t)
-	}
 	var known knownValue
 	switch {
 	case variable.Pkg() != pv.pass.Pkg && pv.isBoxedGlobal(variable):
@@ -876,9 +871,14 @@ func (pv *pkgVerifier) usableFixed(variable *types.Var) (knownValue, string) {
 		return knownValue{}, fmt.Sprintf("%s is changed at %s in package %s, which this package is built with; %s", spelled, write.At, write.Package, changedNotYet)
 	}
 	// What the initialiser gives is checked when the variable can hold
-	// code, and a read relies on it (F42).
+	// code, and a read relies on it (F42). During runInitialiser (initF1),
+	// keep running so F1/F22 Requires checks on calls through the variable
+	// still report, while recording initSawUnreliable so no facts are kept.
 	if why := pv.initialiserWhy(variable); why != "" {
-		return knownValue{}, spelled + " cannot be relied on: " + why
+		if !pv.initF1 {
+			return knownValue{}, spelled + " cannot be relied on: " + why
+		}
+		pv.initSawUnreliable = true
 	}
 	return known, ""
 }
@@ -905,6 +905,9 @@ func (pv *pkgVerifier) dataType(t types.Type, seen map[types.Type]bool) bool {
 	case *types.Slice:
 		return pv.dataType(u.Elem(), seen)
 	case *types.Array:
+		if u.Len() == 0 {
+			return true
+		}
 		return pv.dataType(u.Elem(), seen)
 	case *types.Map:
 		return pv.dataType(u.Key(), seen) && pv.dataType(u.Elem(), seen)
@@ -1438,6 +1441,9 @@ func (v *fnVerifier) refuseWriteThrough(e ast.Expr) {
 // refuseWriteThroughAs is refuseWriteThrough for a write that text spells.
 func (v *fnVerifier) refuseWriteThroughAs(e ast.Expr, text string) {
 	switch root, inMemory := v.packageRoot(e); {
+	case root != nil && root.Pkg() != v.pass.Pkg && !v.dataType(v.info.TypeOf(e), map[types.Type]bool{}):
+		v.unsupported(e.Pos(), rGlobalType, fmt.Sprintf("%s writes code into the variable %s of package %s, and code of this package stored there would be run by that package "+
+			"at times no contract describes; keeping code to run later is not supported yet", text, v.spelling(root), root.Pkg().Path()))
 	case root != nil && (v.isAssigned(root) || root.Pkg() == v.pass.Pkg && v.isBoxedGlobal(root) || inMemory && !v.reassigned[root]):
 		// Its storage and what it refers to are memory that the frame
 		// covers like any other, as is what a fixed variable of the

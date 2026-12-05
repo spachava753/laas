@@ -357,8 +357,10 @@ type fnVerifier struct {
 	epochBy   string
 	stateNote func(st *state, guard []*logic.Term, conjunct *logic.Term) string
 	// initFailed is set when such a run reported a call outside its
-	// Requires.
-	initFailed bool
+	// Requires; initChecked records calls whose initialiser checks already
+	// ran before any early abort (F17 of F45).
+	initFailed  bool
+	initChecked map[*ast.CallExpr]bool
 	// skipConjunct, when set, leaves a conjunct out of the clauses that
 	// checkClauseFramed proves: a lock clause where it is not proved.
 	skipConjunct func(*logic.Node) bool

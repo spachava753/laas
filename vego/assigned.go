@@ -85,10 +85,6 @@ func (pv *pkgVerifier) assignedWhy(variable *types.Var) string {
 	if _, ok := layoutOf(t); !ok {
 		return fmt.Sprintf("%s has type %s, which is not supported%s", spelled, t, unsupportedHint(t))
 	}
-	if !pv.dataType(t, map[types.Type]bool{}) && !pv.valueVariable(t) {
-		return fmt.Sprintf("%s has type %s, which can hold a function value, an interface value, an error, a channel, or an unsafe.Pointer; "+
-			"package-level variables of such types that are changed are not supported yet, but for an interface type and a named function type with a contract", spelled, t)
-	}
 	return ""
 }
 
@@ -184,7 +180,10 @@ func (v *fnVerifier) readGlobal(variable *types.Var, pos token.Pos, st *state, g
 	// A read relies on the value the initialiser gave, unless something
 	// assigned it since, which a read cannot tell (F42).
 	if why := v.initialiserWhy(variable); why != "" {
-		v.unsupported(pos, rGlobalUnreliable, v.spelling(variable)+" cannot be relied on: "+why)
+		if !v.initF1 {
+			v.unsupported(pos, rGlobalUnreliable, v.spelling(variable)+" cannot be relied on: "+why)
+		}
+		v.initSawUnreliable = true
 	}
 	v.noteGlobal(st, variable)
 	cells, ref := v.globalCells(variable), globalRef(variable)
@@ -236,9 +235,10 @@ func (v *fnVerifier) variableTargetAny(fn *funcInfo, m *modTarget, variable *typ
 		if v.reassigned[variable] || variable.Pkg() == v.pass.Pkg && v.changeKinds[variable] != 0 {
 			return shape{}, target{}, errors.New(v.assignedWhy(variable))
 		}
-		// An interface value has a footprint and states, which the entry
-		// covers, as for an assigned variable (O1 of the orchestrator).
-		if !holdsMemory(t) && !isIface(t) || isError(t) {
+		// An interface value (or a struct/array holding one) has a footprint
+		// and states, which the entry covers, as for an assigned variable
+		// (O1 of the orchestrator, F9 of F45).
+		if !holdsModifiable(t) || isError(t) {
 			return shape{}, target{}, fmt.Errorf("%s is a package-level variable that nothing changes, and what it holds refers to no memory, so there is nothing to modify", spelled)
 		}
 		if _, why := v.usableFixed(variable); why != "" {
@@ -292,6 +292,9 @@ func (v *fnVerifier) variableTargetAny(fn *funcInfo, m *modTarget, variable *typ
 // old its value when the function was entered.
 func (e *specEnv) locateAssigned(variable *types.Var, steps []logic.Step, when logic.When) (reached, error) {
 	spelled := e.v.spelling(variable)
+	if why := e.v.initialiserWhy(variable); why != "" {
+		return reached{}, fmt.Errorf("%s cannot be relied on: %s", spelled, why)
+	}
 	hops, final, err := plan(variable.Type(), steps, e.writtenIn())
 	if err != nil {
 		return reached{}, fmt.Errorf("%s%v", spelled, err)
@@ -596,7 +599,7 @@ func (v *fnVerifier) nodeWrites(node *callNode) []*types.Var {
 			if !ok || variable.Pkg() != v.pass.Pkg || variable.Parent() != v.pass.Pkg.Scope() || slices.Contains(found, variable) {
 				return true
 			}
-			if use := v.useOf(stack); use.change != "" || use.escape && holdsMemory(variable.Type()) {
+			if use := v.useOf(stack); use.change != "" || use.escape && holdsModifiable(variable.Type()) {
 				found = append(found, variable)
 			}
 			return true
@@ -625,7 +628,7 @@ func (v *fnVerifier) reachedTargets(call *ast.CallExpr, fn *funcInfo, sink *stat
 	vars, pkgs := v.reachedWrites(call, fn)
 	for _, variable := range vars {
 		kept := v.isAssigned(variable) || v.isBoxedGlobal(variable)
-		if !kept && (v.reassigned[variable] || !holdsMemory(variable.Type()) || isError(variable.Type())) {
+		if !kept && (v.reassigned[variable] || !holdsModifiable(variable.Type()) || isError(variable.Type())) {
 			continue
 		}
 		if _, why := v.usableFixed(variable); !kept && why != "" {

@@ -33,7 +33,7 @@ func (v *fnVerifier) variable(id *ast.Ident, st *state, guard []*logic.Term) val
 		}
 		if variable.Pkg() == v.pass.Pkg && v.isBoxedGlobal(variable) {
 			// A struct variable whose address is taken, at its allocation.
-			pointer := v.boxedPointer(st, variable)
+			pointer := v.boxedPointer(st, variable, id.Pos())
 			return v.readAt(st, guard, v.unit.start(), id.Name, id.Pos(), func(sink *state, mem memory) value {
 				return v.pointedIn(sink, mem, storedAs(variable.Type()), pointer)
 			})
@@ -372,7 +372,7 @@ func (v *fnVerifier) addressOf(e ast.Expr, st *state, guard []*logic.Term) value
 	case single && named && lv.boxGlobal != nil:
 		// A package-level variable whose address is taken lives in a box
 		// of its own (kind 3, F42).
-		return v.boxedPointer(st, lv.boxGlobal)
+		return v.boxedPointer(st, lv.boxGlobal, e.Pos())
 	case single && named && lv.box == nil:
 		v.unsupported(e.Pos(), v.addressClass(e), interiorRefusal("taking the address of "+types.ExprString(e), v.info.TypeOf(e)))
 	case single && lv.kind == placeMem && !named && lv.global == nil && lv.boxGlobal == nil:
