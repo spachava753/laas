@@ -135,7 +135,7 @@ func CallsBound() (f Mapper) {
 // @Ensures f != nil
 func Decorates(g Mapper) (f Mapper) {
 	return func(x int) int {
-		return g(x) // want `vego: cannot verify Decorates: the function literal used as a value calls through the function value g, and code that a function value runs cannot do that yet`
+		return g(x)
 	}
 }
 
@@ -144,7 +144,7 @@ func Decorates(g Mapper) (f Mapper) {
 // @Ensures f != nil
 func HandsOn() (f Mapper) {
 	return func(x int) int {
-		Apply(nil, double) // want `vego: cannot verify HandsOn: the function literal used as a value calls Apply, which may call through a function value`
+		Apply(nil, double)
 		return 0
 	}
 }
@@ -154,8 +154,8 @@ func HandsOn() (f Mapper) {
 //
 // @Ensures f != nil
 func CallsFire() (f Plainly) {
-	return func(x int) int {
-		fire() // want `vego: cannot verify CallsFire: the function literal used as a value calls fire, which may call through a function value`
+	return func(x int) int { // want `vego: cannot verify CallsFire: the function literal used as a value may call through a function value or an interface value, and cannot be proved to terminate: package-level variable hook holds a callable value`
+		fire()
 		return 0
 	}
 }

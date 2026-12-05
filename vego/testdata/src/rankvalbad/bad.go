@@ -1,0 +1,665 @@
+// Package rankvalbad holds adversarial attack probes for Feature 44 Step 1.
+// Every conversion in this package MUST be refused.
+package rankvalbad
+
+import (
+	"io"
+	"slices"
+)
+
+// --- Shared callback & interface types ---
+
+// @Ensures True
+type Fn func()
+
+// @Requires f != nil
+// @Ensures True
+type SelfFn func(f SelfFn)
+
+// @Requires |bs| > 0
+// @Modifies bs
+// @Ensures True
+type SliceRunner func(bs []SliceRunner)
+
+// @Requires b != nil
+// @Modifies b
+// @Ensures True
+type BoxRunner func(b *Box)
+
+// Box is a mutable callable container.
+type Box struct {
+	R Fn
+}
+
+// @Ensures True
+type Maker func() (r Fn)
+
+type Runner interface {
+	// @Ensures True
+	Run()
+}
+
+type Writer interface {
+	// @Receiver w
+	// @Modifies w
+	// @Ensures True
+	Put(p []byte)
+}
+
+type Pair interface {
+	// @Ensures True
+	M1()
+	// @Ensures True
+	M2()
+}
+
+// --- Probe 1: storebomb (mutable *Box invalidated by call Modifies) ---
+
+type storeBombSeq struct {
+	f BoxRunner
+}
+
+// @Requires s != nil And s.f != nil And b != nil
+// @Modifies b
+// @Ensures True
+func (s *storeBombSeq) Run(b *Box) {
+	s.f(b) // want `this call may not end`
+	if b.R != nil {
+		b.R()
+	}
+}
+
+// MakeStoreBomb must refuse *storeBombSeq.Run as BoxRunner because s.f(b)
+// invalidates mutable container b before b.R().
+//
+// @Requires f != nil
+// @Ensures r != nil
+func MakeStoreBomb(f BoxRunner) (r BoxRunner) {
+	s := &storeBombSeq{f: f}
+	return s.Run // want `cannot verify MakeStoreBomb: Run may call through a function value or an interface value`
+}
+
+// --- Probe 2: storebomb2 (mutable []SliceRunner invalidated by s.f(bs)) ---
+
+type storeBomb2Seq struct {
+	f SliceRunner
+	g SliceRunner
+}
+
+// @Requires s != nil And |bs| > 0
+// @Modifies bs
+// @Ensures True
+func (s *storeBomb2Seq) Run(bs []SliceRunner) {
+	if s.f != nil {
+		s.f(bs) // want `this call may not end`
+	}
+	if s.g != nil {
+		s.g(bs) // want `this call may not end`
+	}
+}
+
+// MakeStoreBomb2 must refuse *storeBomb2Seq.Run as SliceRunner.
+//
+// @Requires f != nil And g != nil
+// @Ensures r != nil
+func MakeStoreBomb2(f, g SliceRunner) (r SliceRunner) {
+	s := &storeBomb2Seq{f: f, g: g}
+	return s.Run // want `cannot verify MakeStoreBomb2: Run may call through a function value or an interface value`
+}
+
+// --- Probe 3: deferred storebomb2 ---
+
+type deferBomb struct {
+	f SliceRunner
+	g SliceRunner
+}
+
+// @Requires d != nil And |bs| > 0
+// @Modifies bs
+// @Ensures True
+func (d *deferBomb) Run(bs []SliceRunner) {
+	if d.g != nil {
+		defer d.g(bs) // want `this call may not end`
+	}
+	if d.f != nil {
+		d.f(bs) // want `this call may not end`
+	}
+}
+
+// MakeDeferBomb must refuse deferred call using invalidated bs.
+//
+// @Requires f != nil And g != nil
+// @Ensures r != nil
+func MakeDeferBomb(f, g SliceRunner) (r SliceRunner) {
+	d := &deferBomb{f: f, g: g}
+	return d.Run // want `cannot verify MakeDeferBomb: Run may call through a function value or an interface value`
+}
+
+// --- Probe 4: returnbomb2 (calling return value of indirect call) ---
+
+// MakeReturnBomb2 must refuse calling the Fn returned by m().
+//
+// @Requires m != nil
+// @Ensures f != nil
+func MakeReturnBomb2(m Maker) (f Fn) {
+	return func() { // want `cannot verify MakeReturnBomb2: the function literal used as a value may call through a function value or an interface value`
+		r := m()
+		if r != nil {
+			r()
+		}
+	}
+}
+
+// --- Probe 5: argwrap2 (self-loop via argument wrapping) ---
+
+type argWrap struct {
+	f Fn
+}
+
+// @Requires t != nil And x != nil
+// @Ensures True
+func (t *argWrap) Call(x SelfFn) {
+	w := &argWrap{f: t.f}
+	x(w.Call) // want `cannot verify Call: Call may call through a function value or an interface value.*conversion overhead cycle argWrap -> argWrap`
+}
+
+// MakeArgWrap2 must refuse argWrap.Call because passing w.Call creates cycle argWrap -> argWrap.
+//
+// @Requires f != nil
+// @Ensures r != nil
+func MakeArgWrap2(f Fn) (r SelfFn) {
+	t := &argWrap{f: f}
+	return t.Call // want `cannot verify MakeArgWrap2: Call may call through a function value or an interface value`
+}
+
+// --- Probe 6: BranchDup (branch-joined duplication yielding 2*r_p) ---
+
+// @Requires f != nil And g != nil
+// @Ensures True
+type TwoSelfFn func(cond bool, f, g SelfFn)
+
+// MakeBranchDup must refuse branch-joined parameter duplication:
+// a gets {r_f, r_g}, b gets {r_f, r_g}, so a(b) produces 2*r_f and 2*r_g.
+//
+// @Ensures r != nil
+func MakeBranchDup() (r TwoSelfFn) {
+	return func(cond bool, f, g SelfFn) { // want `cannot verify MakeBranchDup: the function literal used as a value may call through a function value or an interface value`
+		var a, b SelfFn
+		if cond {
+			a = f
+			b = g
+		} else {
+			a = g
+			b = f
+		}
+		a(b)
+	}
+}
+
+// --- Probe 7: 2-method mutual wrap (unified c_T catches cycle across M1 and M2) ---
+
+type twoMethA struct {
+	f Fn
+}
+
+// @Requires a != nil
+// @Ensures True
+func (a *twoMethA) M1() {
+	var p Pair = &twoMethB{f: a.f} // want `cannot verify M1: M1 may call through a function value or an interface value.*conversion overhead cycle`
+	p.M2()
+}
+
+// @Requires a != nil
+// @Ensures True
+func (a *twoMethA) M2() {
+	if a.f != nil {
+		a.f() // want `this call may not end`
+	}
+}
+
+type twoMethB struct {
+	f Fn
+}
+
+// @Requires b != nil
+// @Ensures True
+func (b *twoMethB) M1() {
+	if b.f != nil {
+		b.f() // want `this call may not end`
+	}
+}
+
+// @Requires b != nil
+// @Ensures True
+func (b *twoMethB) M2() {
+	var p Pair = &twoMethA{f: b.f} // want `cannot verify M2: M1 may call through a function value or an interface value.*conversion overhead cycle`
+	p.M1()
+}
+
+// MakeTwoMethCycle must refuse twoMethA because M1/M2 form cycle twoMethA -> twoMethB -> twoMethA.
+//
+// @Requires f != nil
+// @Ensures p != nil
+func MakeTwoMethCycle(f Fn) (p Pair) {
+	return &twoMethA{f: f} // want `cannot verify MakeTwoMethCycle: M1 may call through a function value or an interface value.*conversion overhead cycle`
+}
+
+// --- Probe 8: WrapAndRun (loop-amplified wrapping) ---
+
+type stepWrap struct {
+	r Runner
+}
+
+// @Requires s != nil
+// @Ensures True
+func (s *stepWrap) Run() {
+	if s.r != nil {
+		s.r.Run() // want `this call may not end`
+	}
+}
+
+// MakeWrapAndRun must refuse loop that wraps a Runner on each iteration.
+//
+// @Requires n >= 0 And r != nil
+// @Ensures f != nil
+func MakeWrapAndRun(n int, r Runner) (f Fn) {
+	return func() { // want `cannot verify MakeWrapAndRun: the function literal used as a value may call through a function value or an interface value`
+		cur := r
+		// @Invariant 0 <= i <= n
+		// @Variant n - i
+		for i := 0; i < n; i++ {
+			cur = &stepWrap{r: cur}
+		}
+		if cur != nil {
+			cur.Run()
+		}
+	}
+}
+
+// --- Probe 9: Exported pointer-receiver wrapper (D4.1 ruling) ---
+
+// ExportedWrap is exported, so unverified code can overwrite *a = *b.
+type ExportedWrap struct {
+	w io.Writer
+}
+
+// @Requires e != nil And e.w != nil
+// @Modifies e.w
+// @Ensures True
+func (e *ExportedWrap) Put(p []byte) {
+	_, _ = e.w.Write(p)
+}
+
+// MakeExportedWrap must refuse *ExportedWrap.
+//
+// @Requires w != nil
+// @Ensures out != nil
+func MakeExportedWrap(w io.Writer) (out Writer) {
+	return &ExportedWrap{w: w} // want `cannot verify MakeExportedWrap: Put may call through a function value or an interface value`
+}
+
+// --- Probe 10: Exported struct embedding unexported wrapper ---
+
+type hiddenEmbed struct {
+	w io.Writer
+}
+
+// @Requires h != nil And h.w != nil
+// @Modifies h.w
+// @Ensures True
+func (h *hiddenEmbed) Put(p []byte) {
+	_, _ = h.w.Write(p)
+}
+
+// PubEmbed embeds unexported hiddenEmbed, exposing it outside the package.
+type PubEmbed struct {
+	hiddenEmbed
+}
+
+// MakeHiddenEmbed must refuse *hiddenEmbed because PubEmbed exposes it.
+//
+// @Requires w != nil
+// @Ensures out != nil
+func MakeHiddenEmbed(w io.Writer) (out Writer) {
+	return &hiddenEmbed{w: w} // want `cannot verify MakeHiddenEmbed: Put may call through a function value or an interface value`
+}
+
+// --- Probe 11: Exported type alias exposing unexported wrapper ---
+
+type aliasTarget struct {
+	w io.Writer
+}
+
+// @Requires a != nil And a.w != nil
+// @Modifies a.w
+// @Ensures True
+func (a *aliasTarget) Put(p []byte) {
+	_, _ = a.w.Write(p)
+}
+
+// PubAlias exposes aliasTarget outside the package.
+type PubAlias = aliasTarget
+
+// MakeAliasTarget must refuse *aliasTarget.
+//
+// @Requires w != nil
+// @Ensures out != nil
+func MakeAliasTarget(w io.Writer) (out Writer) {
+	return &aliasTarget{w: w} // want `cannot verify MakeAliasTarget: Put may call through a function value or an interface value`
+}
+
+// --- Probe 12: Exported function leaking unexported wrapper ---
+
+type leakedWrap struct {
+	w io.Writer
+}
+
+// @Requires l != nil And l.w != nil
+// @Modifies l.w
+// @Ensures True
+func (l *leakedWrap) Put(p []byte) {
+	_, _ = l.w.Write(p)
+}
+
+// LeakIt is an unverified exported function returning *leakedWrap.
+func LeakIt() *leakedWrap { return nil }
+
+// MakeLeakedWrap must refuse *leakedWrap.
+//
+// @Requires w != nil
+// @Ensures out != nil
+func MakeLeakedWrap(w io.Writer) (out Writer) {
+	return &leakedWrap{w: w} // want `cannot verify MakeLeakedWrap: Put may call through a function value or an interface value`
+}
+
+// --- Probe 13: In-package mutations (field assign, *p = *q, &e.w, slices.Reverse, copy, clear, append, addressed local) ---
+
+type fieldMut struct {
+	w io.Writer
+}
+
+func mutateField(m *fieldMut, w io.Writer) { m.w = w }
+
+// @Requires m != nil And m.w != nil
+// @Modifies m.w
+// @Ensures True
+func (m *fieldMut) Put(p []byte) { _, _ = m.w.Write(p) }
+
+// MakeFieldMut must refuse *fieldMut.
+//
+// @Requires w != nil
+// @Ensures out != nil
+func MakeFieldMut(w io.Writer) (out Writer) {
+	return &fieldMut{w: w} // want `cannot verify MakeFieldMut: Put may call through a function value or an interface value`
+}
+
+type derefMut struct {
+	w io.Writer
+}
+
+func overwriteDeref(a, b *derefMut) { *a = *b }
+
+// @Requires d != nil And d.w != nil
+// @Modifies d.w
+// @Ensures True
+func (d *derefMut) Put(p []byte) { _, _ = d.w.Write(p) }
+
+// MakeDerefMut must refuse *derefMut.
+//
+// @Requires w != nil
+// @Ensures out != nil
+func MakeDerefMut(w io.Writer) (out Writer) {
+	return &derefMut{w: w} // want `cannot verify MakeDerefMut: Put may call through a function value or an interface value`
+}
+
+type addrFieldMut struct {
+	w io.Writer
+}
+
+func takeAddrField(a *addrFieldMut) *io.Writer { return &a.w }
+
+// @Requires a != nil And a.w != nil
+// @Modifies a.w
+// @Ensures True
+func (a *addrFieldMut) Put(p []byte) { _, _ = a.w.Write(p) }
+
+// MakeAddrFieldMut must refuse *addrFieldMut.
+//
+// @Requires w != nil
+// @Ensures out != nil
+func MakeAddrFieldMut(w io.Writer) (out Writer) {
+	return &addrFieldMut{w: w} // want `cannot verify MakeAddrFieldMut: Put may call through a function value or an interface value`
+}
+
+type revWrap struct {
+	w io.Writer
+}
+
+func reverseWraps(xs []revWrap) { slices.Reverse(xs) }
+
+// @Requires r != nil And r.w != nil
+// @Modifies r.w
+// @Ensures True
+func (r *revWrap) Put(p []byte) { _, _ = r.w.Write(p) }
+
+// MakeRevWrap must refuse *revWrap because slices.Reverse mutates []revWrap.
+//
+// @Requires w != nil
+// @Ensures out != nil
+func MakeRevWrap(w io.Writer) (out Writer) {
+	return &revWrap{w: w} // want `cannot verify MakeRevWrap: Put may call through a function value or an interface value`
+}
+
+type clearWrap struct {
+	w io.Writer
+}
+
+func clearWraps(xs []clearWrap) { clear(xs) }
+
+// @Requires c != nil And c.w != nil
+// @Modifies c.w
+// @Ensures True
+func (c *clearWrap) Put(p []byte) { _, _ = c.w.Write(p) }
+
+// MakeClearWrap must refuse *clearWrap.
+//
+// @Requires w != nil
+// @Ensures out != nil
+func MakeClearWrap(w io.Writer) (out Writer) {
+	return &clearWrap{w: w} // want `cannot verify MakeClearWrap: Put may call through a function value or an interface value`
+}
+
+type addrLocalWrap struct {
+	w io.Writer
+}
+
+func reassignAddressed(w1, w2 io.Writer) *addrLocalWrap {
+	a := addrLocalWrap{w: w1}
+	p := &a
+	a = addrLocalWrap{w: w2}
+	return p
+}
+
+// @Requires a != nil And a.w != nil
+// @Modifies a.w
+// @Ensures True
+func (a *addrLocalWrap) Put(p []byte) { _, _ = a.w.Write(p) }
+
+// MakeAddrLocalWrap must refuse *addrLocalWrap.
+//
+// @Requires w != nil
+// @Ensures out != nil
+func MakeAddrLocalWrap(w io.Writer) (out Writer) {
+	return &addrLocalWrap{w: w} // want `cannot verify MakeAddrLocalWrap: Put may call through a function value or an interface value`
+}
+
+// --- Probe 14: valrecv (converting *ExportedVal by pointer) ---
+
+// ExportedVal has a value receiver Put.
+type ExportedVal struct {
+	W io.Writer
+}
+
+// @Requires v.W != nil
+// @Modifies v.W
+// @Ensures True
+func (v ExportedVal) Put(p []byte) { _, _ = v.W.Write(p) }
+
+// MakeValRecvPtr must refuse &ExportedVal{w} converted to Writer.
+//
+// @Requires w != nil
+// @Ensures out != nil
+func MakeValRecvPtr(w io.Writer) (out Writer) {
+	v := ExportedVal{W: w}
+	return &v // want `cannot verify MakeValRecvPtr: Put may call through a function value or an interface value`
+}
+
+// --- Probe 15: omega(f) = f(f), composite param p.X(p.Y), helper H(a, a) ---
+
+// MakeOmega must refuse f(f).
+//
+// @Ensures r != nil
+func MakeOmega() (r SelfFn) {
+	return func(f SelfFn) { // want `cannot verify MakeOmega: the function literal used as a value may call through a function value or an interface value`
+		f(f)
+	}
+}
+
+type pairBox struct {
+	X SelfFn
+	Y SelfFn
+}
+
+// @Requires p.X != nil And p.Y != nil
+// @Ensures True
+type PairFn func(p pairBox)
+
+// MakeCompositeDup must refuse p.X(p.Y) on composite param p (2*r_p).
+//
+// @Ensures r != nil
+func MakeCompositeDup() (r PairFn) {
+	return func(p pairBox) { // want `cannot verify MakeCompositeDup: the function literal used as a value may call through a function value or an interface value`
+		p.X(p.Y)
+	}
+}
+
+// @Requires a != nil And b != nil
+// @Ensures True
+func callHelper(a, b SelfFn) {
+	a(b) // want `this call may not end`
+}
+
+// MakeHelperDup must refuse callHelper(f, f).
+//
+// @Ensures r != nil
+func MakeHelperDup() (r SelfFn) {
+	return func(f SelfFn) { // want `cannot verify MakeHelperDup: the function literal used as a value may call through a function value or an interface value`
+		callHelper(f, f)
+	}
+}
+
+// --- Probe 16: Mutable global and mutable captured variable ---
+
+var globalFn Fn
+
+func SetGlobal(f Fn) { globalFn = f }
+
+// MakeGlobalCall must refuse calling package-level variable globalFn.
+//
+// @Ensures f != nil
+func MakeGlobalCall() (f Fn) {
+	return func() { // want `cannot verify MakeGlobalCall: the function literal used as a value may call through a function value or an interface value`
+		if globalFn != nil {
+			globalFn()
+		}
+	}
+}
+
+// MakeMutableCapture must refuse capturing a reassigned local variable f.
+//
+// @Ensures r != nil
+func MakeMutableCapture() (r Fn) {
+	var f Fn
+	f = func() { // want `cannot verify MakeMutableCapture: the function literal used as a value may call through a function value or an interface value`
+		if f != nil {
+			f()
+		}
+	}
+	return f
+}
+
+// MakeSliceCapture must refuse capturing mutable callable slice bs in an escaping closure.
+//
+// @Requires |bs| > 0
+// @Ensures r != nil
+func MakeSliceCapture(bs []Fn) (r Fn) {
+	return func() { // want `cannot verify MakeSliceCapture: the function literal used as a value may call through a function value or an interface value`
+		if bs[0] != nil {
+			bs[0]()
+		}
+	}
+}
+
+// --- Probe 17: Self.Run(other) passing receiver itself ---
+
+// @Requires r != nil
+// @Ensures True
+type RunOther func(r Runner)
+
+type selfPasser struct {
+	other RunOther
+}
+
+// @Requires s != nil And s.other != nil
+// @Ensures True
+func (s *selfPasser) Run() {
+	s.other(s) // want `cannot verify Run: Run may call through a function value or an interface value.*conversion overhead cycle selfPasser -> selfPasser`
+}
+
+// MakeSelfPasser must refuse passing receiver s to s.other(s).
+//
+// @Requires o != nil
+// @Ensures r != nil
+func MakeSelfPasser(o RunOther) (r Runner) {
+	return &selfPasser{other: o} // want `cannot verify MakeSelfPasser: Run may call through a function value or an interface value`
+}
+
+// --- Probe 18: append invalidation (Reviewer reminder #1) ---
+
+// @Requires |xs| > 0
+// @Ensures True
+type SliceFn func(xs []Fn)
+
+// MakeAppendInvalidate must refuse calling through slice after append.
+//
+// @Requires f != nil
+// @Ensures r != nil
+func MakeAppendInvalidate(f Fn) (r SliceFn) {
+	return func(xs []Fn) { // want `cannot verify MakeAppendInvalidate: the function literal used as a value may call through a function value or an interface value`
+		ys := append(xs, f)
+		if ys[0] != nil {
+			ys[0]()
+		}
+	}
+}
+
+// --- Probe 19: slices.SortFunc callback doubling slice param ---
+
+// @Requires |xs| > 0
+// @Modifies xs
+// @Ensures True
+type SortSelfFn func(xs []SelfFn)
+
+// MakeSortFuncDup must refuse slices.SortFunc(xs, func(a, b SelfFn) int { a(b); return 0 }).
+//
+// @Ensures r != nil
+func MakeSortFuncDup() (r SortSelfFn) {
+	return func(xs []SelfFn) { // want `cannot verify MakeSortFuncDup: the function literal used as a value may call through a function value or an interface value`
+		slices.SortFunc(xs, func(a, b SelfFn) int {
+			if a != nil && b != nil {
+				a(b)
+			}
+			return 0
+		})
+	}
+}

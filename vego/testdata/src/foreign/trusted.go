@@ -55,8 +55,8 @@ func passSink(s foreignlib.Sink) {}
 //
 // @Ensures j != nil
 func WithSink(s foreignlib.Sink) (j Job) {
-	return func(n int) int {
-		passSink(s) // want `cannot verify WithSink: the function literal used as a value calls passSink, which may call through a function value`
+	return func(n int) int { // want `cannot verify WithSink: the function literal used as a value may call through a function value or an interface value, and cannot be proved to terminate: is trusted and runs what s holds`
+		passSink(s)
 		return n
 	}
 }

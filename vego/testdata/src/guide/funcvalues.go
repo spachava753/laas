@@ -142,7 +142,7 @@ func Tally() (f Mapper) {
 // @Ensures g != nil
 func Logged(f Mapper) (g Mapper) {
 	return func(x int) int {
-		return f(x) // want `vego: cannot verify Logged: the function literal used as a value calls through the function value f, and code that a function value runs cannot do that yet: no contract of a function type has a variant, so nothing would prove that such calls end`
+		return f(x)
 	}
 }
 

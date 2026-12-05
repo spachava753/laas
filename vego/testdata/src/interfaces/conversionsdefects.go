@@ -127,7 +127,7 @@ func (c Caller) Price(sku string, qty int) (cents int, ok bool) {
 
 // @Ensures True
 func FromCaller(c Caller) (p Pricer) {
-	return c // want `cannot verify FromCaller: Price may call through a function value or an interface value, and code that an interface value runs cannot do that yet`
+	return c // want `precondition of Price may not hold: c.inner != nil`
 }
 
 // PriceFunc is a function type with a method, which calls the function.
@@ -144,7 +144,7 @@ func (f PriceFunc) Price(sku string, qty int) (cents int, ok bool) {
 
 // @Ensures True
 func FromFunc(f PriceFunc) (p Pricer) {
-	return f // want `cannot verify FromFunc: Price may call through a function value or an interface value`
+	return f // want `precondition of Price may not hold: f != nil`
 }
 
 // Loop converts a struct whose method calls back into it.

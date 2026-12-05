@@ -141,7 +141,7 @@ func applyAll(xs []int, f Mapper) {
 //
 // @Ensures a != nil
 func UsesApply() (a Applier) {
-	return Apply // want `vego: cannot verify UsesApply: Apply may call through a function value or an interface value, and code that a function value runs cannot do that yet: no contract of a function type or of a method of an interface has a variant, so nothing would prove that such calls end`
+	return Apply // want `vego: precondition of Apply may not hold: Forall i in \[0, \|xs\|\) : 0 <= xs\[i\] <= 1000` `vego: Apply may modify xs, which Applier may not modify`
 }
 
 // Stepper steps.
@@ -154,7 +154,7 @@ type Stepper func(s funcvalueslib.Step, x int) (y int)
 //
 // @Ensures s != nil
 func UsesRun() (s Stepper) {
-	return funcvalueslib.Run // want `vego: cannot verify UsesRun: Run may call through a function value`
+	return funcvalueslib.Run // want `vego: precondition of Run may not hold: s != nil`
 }
 
 // Converts makes a mapper from a value of another type.

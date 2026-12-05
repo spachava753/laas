@@ -112,7 +112,7 @@ func logNumber(x int) {
 //
 // @Ensures s != nil
 func MakeSink() (s Sink) {
-	return logNumber // want `cannot verify MakeSink: logNumber may call through a function value or an interface value.*logCloser, which is trusted and runs what r holds, which can be a value of io.Closer, whose methods all have contracts, so that it can hold code that verified code made`
+	return logNumber // want `cannot verify MakeSink: logNumber may call through a function value or an interface value.*is trusted and runs what r holds, which can be a value of io.Closer, whose methods all have contracts, so that it can hold code that verified code made`
 }
 
 func receiverNamed() {}

@@ -8,7 +8,7 @@ func T(f Fn) int { return f() }
 
 // @Ensures True
 func F() (n int) {
-	return T(h) // want `cannot\ verify\ F:\ h\ may\ call\ through\ a\ function\ value\ or\ an\ interface\ value,\ and\ code\ that\ a\ function\ value\ runs\ cannot\ d`
+	return T(h) // want `cannot verify F: h may call through a function value or an interface value, and code that a function value runs cannot be proved to terminate: conversion overhead cycle h -> h`
 }
 
 // @Ensures True

@@ -1417,7 +1417,7 @@ func (pv *pkgVerifier) whyValues(obj *types.Func) string {
 			switch fn := pv.contractOf(origin); {
 			case isGeneric(origin) && pv.entryFor(origin.FullName()) != nil:
 				hops = append(hops, "is trusted and runs what a parameter its runs lists without a contract under calls holds")
-			case fn == nil:
+			case fn == nil || (fn.censusMade && fn.imported == nil):
 				hops = append(hops, "has no contract")
 			case fn.imported != nil:
 				hops = append(hops, "is verified in package "+obj.Pkg().Path()+", whose contract says that it may")
@@ -1610,8 +1610,20 @@ func (v *fnVerifier) valueForm(e ast.Expr) (named, method *types.Func) {
 // value.
 func (v *fnVerifier) madeFrom(e ast.Expr, T *funcInfo, callee *types.Func, receiver value, st *state, guard []*logic.Term) {
 	site := v.site(e.Pos(), "in %s used as a value of type %s at %s", types.ExprString(e), T.obj.Name(), v.placeOf(e.Pos()))
-	v.madeAs(e, e, T, callee, "a value", "a function value", site, func(_ *fnVerifier, _ *state, carry *transport) value {
-		return carry.value(receiver)
+	var from types.Type
+	var immutSnap []immutableFieldSnapshot
+	if recv := callee.Type().(*types.Signature).Recv(); recv != nil {
+		from = recv.Type()
+		if _, isPtr := pointee(from); isPtr && receiver != nil {
+			immutSnap = v.snapshotImmutableFields(st, receiver, from)
+		}
+	}
+	v.madeAs(e, e, T, callee, from, "a value", "a function value", site, func(sv *fnVerifier, entry *state, carry *transport) value {
+		kept := carry.value(receiver)
+		if len(immutSnap) > 0 {
+			sv.assumeImmutableFields(entry, kept, from, immutSnap, carry)
+		}
+		return kept
 	}, st, guard)
 }
 
@@ -1621,10 +1633,11 @@ func (v *fnVerifier) madeFrom(e ast.Expr, T *funcInfo, callee *types.Func, recei
 // calls it, written fun: called in a state where the Requires of T hold,
 // with memory of its own, it must meet the Requires of the function, write
 // nothing T does not list, and leave the Ensures of T true. What it runs
-// must make no call through a function value or an interface value. as
-// says what it is used as, and holder what holds it, in messages; receive
+// must be rank-bounded across values (rank.go). from is the concrete type
+// being converted (or receiver type for a method value, nil for a plain func);
+// as says what it is used as, and holder what holds it, in messages; receive
 // gives the receiver of a method in the state of the check.
-func (v *fnVerifier) madeAs(e, fun ast.Expr, T *funcInfo, callee *types.Func, as, holder string, site inlineSite,
+func (v *fnVerifier) madeAs(e, fun ast.Expr, T *funcInfo, callee *types.Func, from types.Type, as, holder string, site inlineSite,
 	receive func(sv *fnVerifier, entry *state, carry *transport) value, st *state, guard []*logic.Term) {
 	sig := callee.Type().(*types.Signature)
 	if sig.TypeParams() != nil || sig.RecvTypeParams() != nil {
@@ -1670,17 +1683,11 @@ func (v *fnVerifier) madeAs(e, fun ast.Expr, T *funcInfo, callee *types.Func, as
 			}
 		}
 	}
-	// What a value made by verified code runs may make no call through a
-	// function value or an interface value. No contract of a function type
-	// or an interface method has a variant, so nothing would then prove
-	// that a chain of such calls ends: a value could be handed back to code
-	// that calls it again. With this rule a call through a value made by
-	// verified code runs code that makes no such call.
-	if v.pkgVerifier.mayCallValues(callee) {
-		v.unsupported(e.Pos(), rFuncCallsValues, fmt.Sprintf("%s may call through a function value or an interface value, and code that %s runs cannot do that yet: "+
-			"no contract of a function type or of a method of an interface has a variant, so nothing would prove that such calls end; %s %s. "+
-			"Make the value in code that is not verified, or keep that call out of what %s runs",
-			callee.Name(), holder, callee.Name(), v.pkgVerifier.whyValues(callee), callee.Name()))
+	// What a value made by verified code runs must be rank-bounded across
+	// values (rank.go) so every chain of calls through values terminates.
+	if why := v.pkgVerifier.rankRefusalForFuncOrMethod(callee, from); why != "" {
+		v.unsupported(e.Pos(), rFuncCallsValues, fmt.Sprintf("%s may call through a function value or an interface value, and code that %s runs cannot be proved to terminate: %s",
+			callee.Name(), holder, why))
 	}
 	// A contract of a type that vouches for the errors of a result is
 	// believed of every value of the type, so a value that verified code
@@ -1902,7 +1909,9 @@ func (tr *transport) value(val value) value {
 // function type with the contract T.
 func (v *fnVerifier) madeLiteral(lit *ast.FuncLit, T *funcInfo, st *state, guard []*logic.Term) {
 	captured := v.capturedBy(lit)
-	v.stratified(lit)
+	if why := v.pkgVerifier.rankRefusalForLiteral(lit); why != "" {
+		v.unsupported(lit.Pos(), rFuncCallsValues, fmt.Sprintf("the function literal used as a value may call through a function value or an interface value, and cannot be proved to terminate: %s", why))
+	}
 	sig := v.info.TypeOf(lit).(*types.Signature)
 	fn := &funcInfo{
 		obj:         types.NewFunc(lit.Pos(), v.pass.Pkg, T.obj.Name(), sig),
@@ -2089,85 +2098,4 @@ func (v *fnVerifier) findReassigned(body *ast.BlockStmt) map[*types.Var]bool {
 		return true
 	})
 	return assigned
-}
-
-// stratified refuses a literal used as a value whose body may call through
-// a function value: itself, in a literal it calls in place, or in what it
-// calls. No contract of a function type has a variant, so nothing would
-// prove that a chain of such calls ends. A literal that it makes into a
-// value is checked where it is made.
-func (v *fnVerifier) stratified(lit *ast.FuncLit) {
-	bound, _ := literalUses(v.info, lit.Body)
-	inPlace := map[*ast.FuncLit]bool{}
-	for _, inner := range bound {
-		inPlace[inner] = true
-	}
-	refuse := func(pos token.Pos, what string) {
-		v.unsupported(pos, rFuncCallsValues, fmt.Sprintf("the function literal used as a value %s, and code that a function value runs cannot do that yet: "+
-			"no contract of a function type has a variant, so nothing would prove that such calls end. "+
-			"Make the value in code that is not verified, or keep that call out of the literal", what))
-	}
-	ast.Inspect(lit.Body, func(n ast.Node) bool {
-		switch n := n.(type) {
-		case *ast.FuncLit:
-			return inPlace[n]
-		case *ast.RangeStmt:
-			if rangesByCalling(v.info.TypeOf(n.X)) {
-				refuse(n.Pos(), "ranges over a function")
-			}
-		case *ast.CallExpr:
-			tv := v.info.Types[n.Fun]
-			if tv.IsType() || tv.IsBuiltin() {
-				break
-			}
-			if callee := typeutil.StaticCallee(v.info, n); callee != nil {
-				if why := v.pkgVerifier.heldCallWhy(n); why != "" {
-					refuse(n.Pos(), why)
-				}
-				if v.pkgVerifier.mayCallValuesAtCall(callee) {
-					refuse(n.Pos(), fmt.Sprintf("calls %s, which may call through a function value or an interface value: %s %s",
-						callee.Name(), callee.Name(), v.pkgVerifier.whyValues(callee)))
-				}
-				// Formatting a value calls its String or Error method, as
-				// part of the call.
-				for _, method := range v.pkgVerifier.formattedMethods(n) {
-					if v.pkgVerifier.mayCallValues(method) {
-						refuse(n.Pos(), fmt.Sprintf("calls %s, which formats a value whose %s may call through a function value or an interface value: %s %s",
-							callee.Name(), method.FullName(), method.Name(), v.pkgVerifier.whyValues(method)))
-					}
-				}
-				// What a trusted function is handed to call runs during the
-				// call, as part of the literal.
-				for _, arg := range v.pkgVerifier.handedArgs(n) {
-					switch handed, isLit := v.pkgVerifier.handedFunc(arg); {
-					case isLit:
-						inPlace[ast.Unparen(arg).(*ast.FuncLit)] = true
-					case handed != nil:
-						if v.pkgVerifier.mayCallValues(handed) {
-							refuse(arg.Pos(), fmt.Sprintf("hands %s to %s, which calls it, and %s may call through a function value or an interface value: %s %s",
-								handed.Name(), callee.Name(), handed.Name(), handed.Name(), v.pkgVerifier.whyValues(handed)))
-						}
-					default:
-						refuse(arg.Pos(), fmt.Sprintf("hands the function value %s to %s, which calls it", types.ExprString(arg), callee.Name()))
-					}
-				}
-				break
-			}
-			switch fun := ast.Unparen(n.Fun).(type) {
-			case *ast.FuncLit:
-				inPlace[fun] = true
-				return true
-			case *ast.Ident:
-				if variable, ok := v.info.Uses[fun].(*types.Var); ok && bound[variable] != nil {
-					return true
-				}
-			}
-			if callee, _ := typeutil.Callee(v.info, n).(*types.Func); isIfaceMethod(callee) {
-				refuse(n.Pos(), "calls through the interface value "+types.ExprString(ast.Unparen(n.Fun).(*ast.SelectorExpr).X))
-				break
-			}
-			refuse(n.Pos(), "calls through the function value "+types.ExprString(n.Fun))
-		}
-		return true
-	})
 }

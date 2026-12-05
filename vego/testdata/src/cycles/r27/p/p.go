@@ -9,7 +9,7 @@ import (
 // @Variant 0
 // @Ensures True
 func F() (n int) {
-	var x any = t.Hook(h) // want `cannot\ verify\ F:\ h\ may\ call\ through\ a\ function\ value\ or\ an\ interface\ value,\ and\ code\ that\ a\ function\ value\ runs\ cannot\ do\ that\ yet:\ no\ contract\ of\ a\ f`
+	var x any = t.Hook(h) // want `cannot verify F: h may call through a function value or an interface value, and code that a function value runs cannot be proved to terminate`
 	return q.Run(x)
 }
 

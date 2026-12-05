@@ -153,7 +153,7 @@ func HandsHalfContracted(v Visitor, p Plain) {
 // @Ensures f != nil
 func Priced(p Pricer) (f Mapper) {
 	return func(x int) (y int) {
-		_, _ = p.Price("a", 1) // want `cannot verify Priced: the function literal used as a value calls through the interface value p`
+		_, _ = p.Price("a", 1)
 		return x
 	}
 }

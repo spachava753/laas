@@ -176,8 +176,8 @@ func descends(n int) (b bool) {
 // @Ensures True
 func Loop() (b bool) {
 	var p Visitor
-	var v Visitor = func(i int) {
-		each(1, p) // want `cannot verify Loop: the function literal used as a value hands the function value p to each, which calls it`
+	var v Visitor = func(i int) { // want `cannot verify Loop: the function literal used as a value may call through a function value or an interface value, and cannot be proved to terminate: captured variable p is reassigned or addressed`
+		each(1, p)
 	}
 	p = v
 	v(0)
@@ -202,8 +202,8 @@ func (b *box) relay(i int) {
 // @Requires b != nil And b.f != nil
 // @Ensures v != nil
 func Relayed(b *box) (v Visitor) {
-	return func(i int) {
-		each(1, b.relay) // want `cannot verify Relayed: the function literal used as a value hands relay to each, which calls it, and relay may call through a function value`
+	return func(i int) { // want `cannot verify Relayed: the function literal used as a value may call through a function value or an interface value, and cannot be proved to terminate: unexported type box escapes the package through Relayed`
+		each(1, b.relay)
 	}
 }
 
@@ -236,7 +236,7 @@ func spread(i int) {
 //
 // @Ensures v != nil
 func Spreads() (v Visitor) {
-	return spread // want `cannot verify Spreads: spread may call through a function value`
+	return spread
 }
 
 // TickBeside hands both a method value that writes c.m and a literal that

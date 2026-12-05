@@ -119,7 +119,7 @@ func (s *Server) serve(n int) {
 // @Modifies s.reg
 // @Ensures True
 func Loops(s *Server) {
-	s.reg.Add(func(n int) { s.serve(n) }) // want `cannot\ verify\ Loops:\ the\ function\ literal\ used\ as\ a\ value\ calls\ serve,\ which\ may\ call\ through\ a\ function\ value\ or\ an\ interface\ value:\ serve\ hands\ s\.reg\ to\ s\.reg\.Fire\(n\),\ which\ may\ run\ the\ function\ literal\ at\ defects\.go:\d+:\d+,\ and\ code\ that\ a\ function\ value\ run`
+	s.reg.Add(func(n int) { s.serve(n) }) // want `cannot verify Loops: the function literal used as a value may call through a function value or an interface value, and cannot be proved to terminate: is trusted and runs what r holds`
 	s.reg.Fire(1)
 }
 
@@ -146,7 +146,7 @@ func (a Again) Read(p []byte) (n int, err error) {
 // @Ensures True
 func Cycles() {
 	var a Again
-	a.box = keepslib.Wrap(a) // want `cannot\ verify\ Cycles:\ Read\ may\ call\ through\ a\ function\ value\ or\ an\ interface\ value,\ and\ code\ that\ an\ interface\ value\ runs\ cannot\ do\ that\ yet:\ no\ contract\ of\ a\ function\ type\ or\ of\ a\ method\ of\ an\ interface\ has\ a\ variant,\ so\ nothing\ would\ prove\ that\ such\ calls\ en`
+	a.box = keepslib.Wrap(a) // want `cannot verify Cycles: Read may call through a function value or an interface value, and code that an interface value runs cannot be proved to terminate: is trusted and runs what b holds`
 	_ = a.box.Fill(make([]byte, 1))
 }
 
@@ -168,14 +168,14 @@ func (Drained) Read(p []byte) (n int, err error) {
 
 // @Ensures True
 func drain() {
-	keepslib.Consume(keepslib.Closing(Drained{})) // want `cannot\ verify\ drain:\ Read\ may\ call\ through\ a\ function\ value\ or\ an\ interface\ value,\ and\ code\ that\ an\ interface\ value\ runs\ cannot\ do\ that\ yet:\ no\ contract\ of\ a\ function\ type\ or\ of\ a\ method\ of\ an\ interface\ has\ a\ variant,\ so\ nothing\ would\ prove\ that\ such\ calls\ end`
+	keepslib.Consume(keepslib.Closing(Drained{})) // want `cannot verify drain: Read may call through a function value or an interface value, and code that an interface value runs cannot be proved to terminate: callable result of trusted function Closing`
 }
 
 // Drains keeps a reader that drains itself in a closer, and drains it.
 //
 // @Ensures True
 func Drains() {
-	keepslib.Consume(keepslib.Closing(Drained{})) // want `cannot\ verify\ Drains:\ Read\ may\ call\ through\ a\ function\ value\ or\ an\ interface\ value,\ and\ code\ that\ an\ interface\ value\ runs\ cannot\ do\ that\ yet:\ no\ contract\ of\ a\ function\ type\ or\ of\ a\ method\ of\ an\ interface\ has\ a\ variant,\ so\ nothing\ would\ prove\ that\ such\ calls\ en`
+	keepslib.Consume(keepslib.Closing(Drained{})) // want `cannot verify Drains: Read may call through a function value or an interface value, and code that an interface value runs cannot be proved to terminate: callable result of trusted function Closing`
 }
 
 // KeepsInCountField keeps a handler in a registry, and its modifies lists only a

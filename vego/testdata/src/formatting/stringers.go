@@ -230,7 +230,7 @@ func makeShow() (r Show) {
 //
 // @Ensures True
 func MakesShow() (r Show) {
-	return func() (s string) { return fmt.Sprint(Calls{1}) } // want `vego:\ cannot\ verify\ MakesShow:\ the\ function\ literal\ used\ as\ a\ value\ calls\ Sprint,\ which\ formats\ a\ value\ whose\ \(formatting\.Calls\)\.String\ may\ call\ through\ a\ function\ value`
+	return func() (s string) { return fmt.Sprint(Calls{1}) }
 }
 
 // showCalls formats a Calls, so it may call through a value too, and that
@@ -243,5 +243,5 @@ func showCalls() (s string) {
 
 // @Ensures True
 func MakesShowNamed() (r Show) {
-	return showCalls // want `vego:\ cannot\ verify\ MakesShowNamed:\ showCalls\ may\ call\ through\ a\ function\ value.*showCalls\ calls\ String,\ which\ calls\ through`
+	return showCalls
 }

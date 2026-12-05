@@ -1571,22 +1571,100 @@ func (v *fnVerifier) structuralFootprint(sink *state, mem memory, val value, t t
 			return logic.And(logic.Not(isNilRef(val)), logic.Eq(alloc, val[0]), logic.Eq(pos.Term(), logic.IntLit(0))), nil
 		}
 	}
-	if _, isPointer := pointee(t); !isPointer {
+	object, isPointer := pointee(t)
+	if !isPointer {
+		// D5: Value-receiver struct converted by value freezes its direct and
+		// inline-struct interface fields in the interface box.
+		if structValueHasIfaceFields(t) {
+			return func(alloc *logic.Term, pos spans.Byte) (*logic.Term, []*logic.Term) {
+				return v.structValueIfaceFootprintAt(sink, mem, val, t, alloc, pos)
+			}
+		}
 		return nil
 	}
 	extent := v.extent(val, t)
-	if v.ownsMemory(t) {
-		// An owner's footprint is its struct and what it owns, as it is
-		// then (step 4 of ownership in source).
+	hasOwned := v.ownsMemory(t)
+	hasImmut := len(v.pkgVerifier.immutableIfaceFields(object)) > 0 || len(v.pkgVerifier.immutableInlineStructs(object)) > 0
+	if hasOwned || hasImmut {
 		return func(alloc *logic.Term, pos spans.Byte) (*logic.Term, []*logic.Term) {
-			owned, facts := v.ownerFootprintAt(sink, mem, val, t, alloc, pos, map[types.Type]bool{})
-			inStruct := logic.And(logic.Eq(alloc, val[0]), extent.HoldsByte(pos))
-			return logic.And(logic.Not(isNilRef(val)), logic.Or(inStruct, owned)), facts
+			parts := []*logic.Term{logic.And(logic.Eq(alloc, val[0]), extent.HoldsByte(pos))}
+			var facts []*logic.Term
+			if hasOwned {
+				owned, more := v.ownerFootprintAt(sink, mem, val, t, alloc, pos, map[types.Type]bool{})
+				parts = append(parts, owned)
+				facts = append(facts, more...)
+			}
+			if hasImmut {
+				immut, more := v.immutableIfaceFootprintAt(sink, mem, val, t, alloc, pos, map[types.Type]bool{})
+				parts = append(parts, immut)
+				facts = append(facts, more...)
+			}
+			return logic.And(logic.Not(isNilRef(val)), logic.Or(parts...)), facts
 		}
 	}
 	return func(alloc *logic.Term, pos spans.Byte) (*logic.Term, []*logic.Term) {
 		return logic.And(logic.Not(isNilRef(val)), logic.Eq(alloc, val[0]), extent.HoldsByte(pos)), nil
 	}
+}
+
+// immutableIfaceFootprintAt states that a cell lies in the footprint or states
+// of a Rule-3-immutable interface field of the struct ptr points to (D5).
+// Each interface field is guarded by fieldVal != nil via valueFootprintAt;
+// the caller guards with ptr != nil.
+func (v *fnVerifier) immutableIfaceFootprintAt(sink *state, mem memory, ptr value, t types.Type, alloc *logic.Term, pos spans.Byte, seen map[types.Type]bool) (*logic.Term, []*logic.Term) {
+	object, isPointer := pointee(t)
+	if !isPointer || seen[object] {
+		return logic.False(), nil
+	}
+	seen[object] = true
+	defer delete(seen, object)
+	var cases, facts []*logic.Term
+	for _, field := range v.pkgVerifier.immutableInlineStructs(object) {
+		inner, more := v.immutableIfaceFootprintAt(sink, mem, field.at(ptr), field.ptr, alloc, pos, seen)
+		cases, facts = append(cases, inner), append(facts, more...)
+	}
+	for _, index := range v.pkgVerifier.immutableIfaceFields(object) {
+		var fval value
+		var ft types.Type
+		var ok bool
+		if sink != nil {
+			fval, ft, ok = v.member(sink, mem, ptr, t, index)
+		} else {
+			fval, ft, ok = v.rawMember(mem, ptr, t, index)
+		}
+		if !ok {
+			continue
+		}
+		in, more := v.valueFootprintAt(sink, mem, fval, ft, alloc, pos, seen)
+		cases, facts = append(cases, in), append(facts, more...)
+	}
+	return logic.Or(cases...), facts
+}
+
+// structValueIfaceFootprintAt states that a cell lies in the footprint or states
+// of a direct or inline-struct interface field of a struct value converted by value.
+func (v *fnVerifier) structValueIfaceFootprintAt(sink *state, mem memory, val value, t types.Type, alloc *logic.Term, pos spans.Byte) (*logic.Term, []*logic.Term) {
+	u, ok := types.Unalias(t).Underlying().(*types.Struct)
+	if !ok {
+		return logic.False(), nil
+	}
+	var cases, facts []*logic.Term
+	for i := range u.NumFields() {
+		ft := u.Field(i).Type()
+		lo, hi, has := fieldLeaves(t, i)
+		if !has {
+			continue
+		}
+		fval := val[lo:hi]
+		if isIface(ft) {
+			in, more := v.valueFootprintAt(sink, mem, fval, ft, alloc, pos, map[types.Type]bool{})
+			cases, facts = append(cases, in), append(facts, more...)
+		} else if _, isStruct := ft.Underlying().(*types.Struct); isStruct && structValueHasIfaceFields(ft) {
+			in, more := v.structValueIfaceFootprintAt(sink, mem, fval, ft, alloc, pos)
+			cases, facts = append(cases, in), append(facts, more...)
+		}
+	}
+	return logic.Or(cases...), facts
 }
 
 // ownsMemory reports whether a value of the type, or what a pointer of it

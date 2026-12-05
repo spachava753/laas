@@ -645,6 +645,10 @@ type pkgVerifier struct {
 	within   map[types.Type][]structAt
 	holdsRep map[types.Type]bool
 	repeats  map[string]bool
+	// immut and ranks cache Feature 44's package-wide immutability scan and
+	// value-rank / overhead-DAG analysis; see rank.go.
+	immut *pkgImmutability
+	ranks *pkgRanks
 	// sharedCopies holds the copies of structs whose states trusted
 	// methods change; see findSharedCopies.
 	sharedCopies map[*ast.FuncDecl][]ssaCopy

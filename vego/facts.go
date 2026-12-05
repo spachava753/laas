@@ -73,6 +73,31 @@ type contractFact struct {
 	// Calls holds the Calls annotations of the function, which give its
 	// function parameters contracts; see sourcecalls.go.
 	Calls []string
+	// Rank carries Feature 44's solved rank demand, overhead, and exact
+	// ReturnRank summary across packages; see rank.go.
+	Rank RankSummaryFact
+}
+
+// RankTermFact is one linear demand or ReturnRank term as it travels in
+// contractFact: Const + sum_p Params[p]*r_p + sum_f Fields[f]*r_f.
+type RankTermFact struct {
+	Const  int
+	Params map[int]int
+	Fields map[string]int
+}
+
+// RankSummaryFact carries a function's or method's rank summary to importing
+// packages.
+type RankSummaryFact struct {
+	Known           bool
+	Unbounded       bool
+	Reason          string
+	Demand          []RankTermFact
+	Overhead        int
+	ValRecvOnly     bool
+	ReturnUnbounded []bool
+	ReturnReasons   []string
+	ReturnRanks     [][]RankTermFact
 }
 
 // OwnResultFact is ownResultFact as it travels.
@@ -140,6 +165,7 @@ func (pv *pkgVerifier) publishedContract(fn *funcInfo, excused, verified bool) *
 	fact := pv.contractFactOf(fn, fn.decl.Pos())
 	fact.Excused, fact.Verified, fact.KnownErrors = excused, verified, pv.knownReturns[fn]
 	fact.CallsValues = pv.mayCallValues(fn.obj)
+	fact.Rank = pv.exportRankSummary(fn)
 	summary := pv.memSummary(fn.obj)
 	fact.DerivedResults, fact.DerivedStores = summary.results, summary.stores
 	if own := pv.ownSummaryOf(fn); own != nil {

@@ -271,7 +271,7 @@ type Visitor func(i int)
 func HandsOnValue(p Visitor) (v Visitor) {
 	return func(i int) {
 		each(i, func(j int) {
-			p(j) // want `cannot verify HandsOnValue: the function literal used as a value calls through the function value p`
+			p(j)
 		})
 	}
 }

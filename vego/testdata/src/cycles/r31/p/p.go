@@ -8,6 +8,6 @@ import (
 
 // @Ensures True
 func F() (n int) {
-	var x any = t.Hook(func() (m int) { return F() }) // want `cannot\ verify\ F:\ the\ function\ literal\ used\ as\ a\ value\ calls\ F,\ which\ may\ call\ through\ a\ function\ value\ or\ an\ interface\ value:\ F\ hands\ x\ to\ q\.Run\(x\),\ w`
+	var x any = t.Hook(func() (m int) { return F() }) // want `cannot verify F: the function literal used as a value may call through a function value or an interface value, and cannot be proved to terminate`
 	return q.Run(x)
 }

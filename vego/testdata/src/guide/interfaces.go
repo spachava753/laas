@@ -150,7 +150,7 @@ func (l Logging) Price(sku string, qty int) (cents int, ok bool) {
 // @Requires inner != nil
 // @Ensures p != nil
 func LoggedPricer(inner Pricer) (p Pricer) {
-	return Logging{Inner: inner} // want `cannot verify LoggedPricer: Price may call through a function value or an interface value, and code that an interface value runs cannot do that yet: no contract of a function type or of a method of an interface has a variant, so nothing would prove that such calls end`
+	return Logging{Inner: inner}
 }
 
 // RatedLogging wraps a Rated, a concrete type, and so calls its method

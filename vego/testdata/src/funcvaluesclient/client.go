@@ -66,14 +66,14 @@ func viaRunB(x int) (y int) {
 //
 // @Ensures s != nil
 func BothA() (s funcvalueslib.Step) {
-	return viaRunA // want `vego: cannot verify BothA: viaRunA may call through a function value`
+	return viaRunA
 }
 
 // BothB uses viaRunB as a value.
 //
 // @Ensures s != nil
 func BothB() (s funcvalueslib.Step) {
-	return viaRunB // want `vego: cannot verify BothB: viaRunB may call through a function value`
+	return viaRunB
 }
 
 // First hands a step on to Run.

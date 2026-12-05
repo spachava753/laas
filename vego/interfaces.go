@@ -272,6 +272,8 @@ func (v *fnVerifier) interfaceValue(e ast.Expr, want types.Type, st *state, guar
 				memory = "the array that " + text + " holds, up to its capacity"
 			case isMap(from):
 				memory = "the map " + text
+			case isStructType(from):
+				memory = "the memory that the interface fields of " + text + " reach"
 			}
 			remedy := "list " + text + " in a // @Modifies clause"
 			if _, isCall := ast.Unparen(e).(*ast.CallExpr); isCall {
@@ -524,7 +526,13 @@ func (v *fnVerifier) madeMethod(e ast.Expr, held value, from, want types.Type, m
 	title := methodOf(recv, concrete, v.pass.Pkg)
 	site := v.site(e.Pos(), "in %s used as a method of %s at %s%s", title, types.TypeString(want, types.RelativeTo(v.pass.Pkg)), v.placeOf(e.Pos()), more)
 	fun := &ast.SelectorExpr{X: e, Sel: &ast.Ident{NamePos: e.End(), Name: concrete.Name()}}
-	v.madeAs(e, fun, v.methodContract(method), concrete, "a method of "+types.TypeString(want, types.RelativeTo(v.pass.Pkg)), "an interface value", site,
+	// D5: Snapshot Rule-3-immutable fields of pointer conversions in st (unfolding
+	// any memory layers into st.hyps before subVerifier copies st.hyps).
+	var immutSnap []immutableFieldSnapshot
+	if fromPointer {
+		immutSnap = v.snapshotImmutableFields(st, held, from)
+	}
+	v.madeAs(e, fun, v.methodContract(method), concrete, from, "a method of "+types.TypeString(want, types.RelativeTo(v.pass.Pkg)), "an interface value", site,
 		func(sv *fnVerifier, entry *state, carry *transport) value {
 			kept := carry.value(held)
 			sv.placeFootprint(entry, v.methodContract(method), kept, from)
@@ -533,6 +541,9 @@ func (v *fnVerifier) madeMethod(e ast.Expr, held value, from, want types.Type, m
 			if T := v.methodContract(method); T != nil && T.receiver != nil && sv.entry[T.receiver] != nil && v.hasStates(want) && v.pointerKeyed(from) {
 				sv.notePointerKey(entry, kept)
 				entry.assume(logic.Eq(skey(sv.entry[T.receiver][0]), pkey(kept)))
+			}
+			if len(immutSnap) > 0 {
+				sv.assumeImmutableFields(entry, kept, from, immutSnap, carry)
 			}
 			if !fromPointer || recvPointer {
 				return kept
@@ -958,11 +969,17 @@ func (v *fnVerifier) placeFootprint(entry *state, T *funcInfo, kept value, from 
 		_, isPointer := pointee(from)
 		switch {
 		case isPointer:
-			v.heldRemedy = fmt.Sprintf("it is not part of the footprint of %s, which is the struct %s points to", shown, name)
+			if object, _ := pointee(from); len(v.pkgVerifier.immutableIfaceFields(object)) > 0 || len(v.pkgVerifier.immutableInlineStructs(object)) > 0 {
+				v.heldRemedy = fmt.Sprintf("it is not part of the footprint of %s, which is the struct %s points to and the footprints of its immutable interface fields", shown, name)
+			} else {
+				v.heldRemedy = fmt.Sprintf("it is not part of the footprint of %s, which is the struct %s points to", shown, name)
+			}
 		case isSlice(from):
 			v.heldRemedy = fmt.Sprintf("it is not part of the footprint of %s, which is the array %s holds, up to its capacity", shown, name)
 		case isMap(from):
 			v.heldRemedy = fmt.Sprintf("it is not part of the footprint of %s, which is the map %s is", shown, name)
+		case structValueHasIfaceFields(from):
+			v.heldRemedy = fmt.Sprintf("it is not part of the footprint of %s, which is the footprints of the interface fields %s holds", shown, name)
 		default:
 			v.heldRemedy = fmt.Sprintf("it is not part of the footprint of %s, which is empty: a value held by value is copied for each call of its methods, "+
 				"and owns nothing its fields point to; keep what the method writes in a struct and convert a pointer to it, or pass what it writes as an argument", shown)
