@@ -648,7 +648,7 @@ func (pv *pkgVerifier) knownOf(e ast.Expr, t types.Type, top bool) knownValue {
 			made.Len, made.Cap, made.Sized = length, length, length > 0 && sized(u.Elem())
 			return made
 		case *types.Array:
-			if structArray(t) {
+			if unrolledArray(t) {
 				array := knownValue{Kind: knownArray, Len: u.Len()}
 				next := int64(0)
 				for _, elt := range e.Elts {
@@ -1098,7 +1098,7 @@ func (v *fnVerifier) noteContents(sink *state, variable string, ref *logic.Term,
 				val[i] = logic.Subseq(row(c.key, c.sort), c.start(start), c.end(start))
 				continue
 			}
-			val[i] = logic.Select(row(c.key, c.sort), logic.Add(start, logic.IntLit(c.off)))
+			val[i] = logic.Select(row(c.key, c.sort), c.start(start))
 		}
 		return val
 	}
@@ -1171,7 +1171,7 @@ func (v *fnVerifier) noteKnown(sink *state, val value, t types.Type, known known
 			}
 		}
 	case knownArray:
-		if structArray(t) {
+		if unrolledArray(t) {
 			u := t.Underlying().(*types.Array)
 			n := int(u.Len())
 			stride := len(val) / n

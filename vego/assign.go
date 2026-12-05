@@ -130,7 +130,7 @@ func (v *fnVerifier) place(e ast.Expr) lvalue {
 				v.unsupported(e.Pos(), rAssignTarget, fmt.Sprintf("only elements of arrays that local variables hold or that lie in a struct can be assigned, not those of %s", types.ExprString(e.X)))
 			}
 			elem := t.Underlying().(*types.Array).Elem()
-			if structArray(t) && lv.kind == placeMem {
+			if unrolledArray(t) && lv.kind == placeMem {
 				lv = lvalue{kind: placeMem, pos: e.Pos(), text: types.ExprString(e), box: lv.box, slice: e.X, index: e.Index, typ: elem, cells: v.cellsOf(elem)}
 				break
 			}
@@ -340,8 +340,13 @@ func bounds(cells []cell) (lo, hi int64) {
 		if i == 0 || c.off < lo {
 			lo = c.off
 		}
-		// The run of an array covers its bytes.
-		hi = max(hi, c.off+max(c.run*c.unit, 1))
+		// The run of an array, or a floored element of an unrolled reference
+		// array inside a struct, covers its bytes.
+		width := max(c.run*c.unit, 1)
+		if c.floored {
+			width = max(c.size, 1)
+		}
+		hi = max(hi, c.off+width)
 	}
 	return lo, hi
 }
@@ -358,7 +363,7 @@ func (v *fnVerifier) loadRecorded(lv lvalue, st *state, guard []*logic.Term, sta
 			v.unsupported(lv.pos, rAssignInPlace, "this operand cannot be read and updated in place")
 		}
 		if lv.element != nil {
-			if structArray(lv.arrayType) {
+			if unrolledArray(lv.arrayType) {
 				arrLen := len(mustLayout(lv.arrayType))
 				arrVal := whole[lv.lo : lv.lo+arrLen]
 				if _, captured := v.captured[lv.local]; captured {
@@ -433,7 +438,7 @@ func (v *fnVerifier) store(lv lvalue, val value, st *state) {
 			whole = zeroValue(lv.local.Type())
 		}
 		if lv.element != nil {
-			if structArray(lv.arrayType) {
+			if unrolledArray(lv.arrayType) {
 				arrLen := len(mustLayout(lv.arrayType))
 				arrVal := whole[lv.lo : lv.lo+arrLen]
 				updated := v.unrolledSetSlice(st, arrVal, lv.arrayType, lv.elementIndex, lv.elemLo, val)

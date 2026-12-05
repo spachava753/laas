@@ -115,6 +115,8 @@ func unsupportedHint(t types.Type) string {
 			return fmt.Sprintf("; %s holds an array of %s in %s, whose elements hold a state or own memory, which arrays of structs do not support", holder, elem, path)
 		case isStructType(elem) && holdsUnrolledArray(elem):
 			return fmt.Sprintf("; %s holds an array of %s in %s, whose elements hold another unrolled array, which is not supported", holder, elem, path)
+		case arr.Len() > maxUnrolledArray && !singleValue(elem) && boxable(elem):
+			return fmt.Sprintf("; %s holds an array of %d %s in %s, and arrays of references are supported up to %d elements", holder, arr.Len(), elem, path, maxUnrolledArray)
 		}
 		return fmt.Sprintf("; %s holds an array of %s in %s, and arrays in structs are supported only for elements that are numbers or booleans yet", holder, elem, path)
 	}
@@ -134,7 +136,7 @@ func arrayHint(t types.Type) string {
 			return fmt.Sprintf("; %s points to an array, and pointers to arrays are not supported yet; use a slice of the array, as in a[:]", t)
 		}
 	case *types.Array:
-		if _, plain := plainElem(u.Elem()); !plain && u.Len() != 0 && !structArray(t) {
+		if _, plain := plainElem(u.Elem()); !plain && u.Len() != 0 && !unrolledArray(t) {
 			instead := ""
 			switch elem := u.Elem(); {
 			case isArray(elem):
@@ -152,6 +154,8 @@ func arrayHint(t types.Type) string {
 				return fmt.Sprintf("; %s is an array of %s, whose elements hold a state or own memory, which arrays of structs do not support%s", t, elem, instead)
 			case isStructType(elem) && holdsUnrolledArray(elem):
 				return fmt.Sprintf("; %s is an array of %s, whose elements hold another unrolled array, which is not supported%s", t, elem, instead)
+			case u.Len() > maxUnrolledArray && !singleValue(elem) && boxable(elem):
+				return fmt.Sprintf("; %s is an array of %d %s, and arrays of references are supported up to %d elements%s", t, u.Len(), elem, maxUnrolledArray, instead)
 			}
 			return fmt.Sprintf("; %s is an array of %s, and only arrays of numbers and booleans are supported yet%s", t, u.Elem(), instead)
 		}

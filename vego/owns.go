@@ -992,11 +992,11 @@ func (v *fnVerifier) rawMember(mem memory, ptr value, t types.Type, index int) (
 			out = append(out, logic.Subseq(logic.Select(region, ptr[0]), c.start(ptr[1]), c.end(ptr[1])))
 			continue
 		}
-		read := logic.Select(logic.Select(region, ptr[0]), logic.Add(ptr[1], logic.IntLit(c.off)))
+		read := logic.Select(logic.Select(region, ptr[0]), c.start(ptr[1]))
 		if c.either != nil {
 			// The cell of a box through a pointer whose #arr is not known.
 			elem := mem.region(c.either.key, logic.SeqOf(logic.SeqOf(c.sort)))
-			read = logic.Ite(c.arr, logic.Select(logic.Select(elem, ptr[0]), logic.Add(ptr[1], logic.IntLit(c.off))), read)
+			read = logic.Ite(c.arr, logic.Select(logic.Select(elem, ptr[0]), c.start(ptr[1])), read)
 		}
 		out = append(out, read)
 	}

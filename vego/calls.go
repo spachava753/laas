@@ -1465,7 +1465,7 @@ func (v *fnVerifier) contentFacts(mem memory, val value, t types.Type, brk *logi
 		}
 		return logic.And(facts...)
 	case *types.Array:
-		if !structArray(t) {
+		if !unrolledArray(t) {
 			break
 		}
 		n := int(u.Len())

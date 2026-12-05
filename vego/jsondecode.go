@@ -285,6 +285,12 @@ func keptFields(t types.Type, pkg *types.Package) ([]string, string) {
 			return nil, fmt.Sprintf("its field %s is a slice that Unmarshal leaves as it was, which vego cannot yet state; decode into a type without the field, and copy from it what you need", strings.TrimPrefix(path, "."))
 		case l.part == partArray && l.sort == logic.FloatSeq:
 			return nil, fmt.Sprintf("its field %s is an array of floats that Unmarshal leaves as it was, which a formula cannot compare", strings.TrimPrefix(path, "."))
+		case isFunc(l.typ):
+			return nil, fmt.Sprintf("its field %s is a function value that Unmarshal leaves as it was, which a formula cannot compare", strings.TrimPrefix(path, "."))
+		case l.part == partPtr:
+			if object, ok := pointee(l.typ); ok && zeroSized(object) {
+				return nil, fmt.Sprintf("its field %s points to a zero-sized value that Unmarshal leaves as it was, which a formula cannot compare", strings.TrimPrefix(path, "."))
+			}
 		}
 		kept = append(kept, path)
 	}
@@ -374,7 +380,7 @@ func (v *fnVerifier) callDecode(call *ast.CallExpr, fn *funcInfo, st *state, gua
 		view.modifies = append(view.modifies, newModTargets(targets, &clause{kind: "modifies", text: text, pos: call.Pos()})...)
 	}
 	for _, path := range kept {
-		text := "p" + path + "' = p" + path
+		text := "p'" + path + " = p" + path
 		node, err := logic.ParseFormula(text)
 		if err != nil {
 			panic("vego: internal error: " + err.Error())

@@ -527,7 +527,7 @@ func (v *fnVerifier) directlyAt(val value, t types.Type, ref *logic.Term, positi
 	case *types.Map:
 		return logic.And(logic.Ne(val[0], zero), logic.Eq(ref, val[0]), logic.Eq(position.Term(), logic.IntLit(0)))
 	case *types.Array:
-		if !structArray(t) || !holdsMemory(u.Elem()) {
+		if !unrolledArray(t) || !holdsMemory(u.Elem()) {
 			return logic.False()
 		}
 		n := int(u.Len())
@@ -709,7 +709,7 @@ func (v *fnVerifier) reachedBy(rel *logic.Term, val value, t types.Type) *logic.
 	case *types.Map:
 		return logic.Implies(logic.Ne(val[0], zero), logic.Select(logic.Select(rel, val[0]), logic.IntLit(0)))
 	case *types.Array:
-		if !structArray(t) {
+		if !unrolledArray(t) {
 			return logic.True()
 		}
 		n := int(u.Len())
@@ -856,7 +856,7 @@ func (v *fnVerifier) noteReached(sink *state, cells []cell, ref, at *logic.Term,
 			entry[i] = logic.Subseq(logic.Select(region, ref), c.start(at), c.end(at))
 			continue
 		}
-		entry[i] = logic.Select(logic.Select(region, ref), logic.Add(at, logic.IntLit(c.off)))
+		entry[i] = logic.Select(logic.Select(region, ref), c.start(at))
 	}
 	// The cell that holds the value, at its byte, as the reach counts.
 	holder := spans.ByteOf(cells[0].region(), cells[0].start(at))

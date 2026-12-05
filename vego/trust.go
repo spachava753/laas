@@ -1385,7 +1385,7 @@ func (v *fnVerifier) checkPrimed(fn *funcInfo, c *clause, path *logic.Node, chan
 				owned = i == 0 && !isArrPtr
 				elements(t, owned)
 				inMemory = true
-			case isArray(t) && structArray(t):
+			case isArray(t) && unrolledArray(t):
 				t = t.Underlying().(*types.Array).Elem()
 				owned = false
 			case isString(t):

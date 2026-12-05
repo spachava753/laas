@@ -1207,7 +1207,7 @@ func (v *fnVerifier) parameterPath(st *state, guard []*logic.Term, w written) st
 			if c.key != part.key || part.lo == nil {
 				continue
 			}
-			at := logic.And(logic.Eq(w.ref, entry[0]), logic.Eq(part.lo, logic.Add(entry[1], logic.IntLit(c.off))))
+			at := logic.And(logic.Eq(w.ref, entry[0]), logic.Eq(part.lo, c.start(entry[1])))
 			if c.isRun() {
 				at = logic.And(logic.Eq(w.ref, entry[0]), logic.Le(c.start(entry[1]), part.lo), logic.Lt(part.lo, c.end(entry[1])))
 			}

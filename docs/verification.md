@@ -3730,9 +3730,9 @@ func (h *histogram) Count(b byte) {
 
 A pointer to an element, such as `&h.counts[b]`, points to that element alone, and a callee that writes through it changes no other element. A pointer to such a struct converts to an interface or an error as any other pointer to a struct does, and the struct's footprint holds its arrays.
 
-A struct (or local value) can also hold an array of 1 to 8 non-zero-sized structs whose elements hold no state, own no memory, and hold no other unrolled array (`[3]item`, `[8]event`). Indexing, slicing (`s.a[:]`), taking element addresses (`&s.a[i]`), calling pointer-receiver methods (`s.a[i].Reset()`), `range`, `Modifies s.a` / `Modifies s.a[i]`, and formulas (`s.a[i].f`, `|s.a|`, `within(&s.a[i], s)`) are supported; comparing two arrays of structs with `==` or `=` is not supported.
+A struct (or local value) can also hold an array of 1 to 8 non-zero-sized structs whose elements hold no state, own no memory, and hold no other unrolled array (`[3]item`, `[8]event`), or an array of 1 to 8 references (`[2]*Node`, `[5][]byte`, `[2]map[string]int`, `[2]io.Writer`, `[2]error`, `[2]func(...)`, excluding pointers to arrays). Indexing, slicing (`s.a[:]`), taking element addresses (`&s.a[i]`), calling pointer-receiver methods (`s.a[i].Reset()`), `range`, `Modifies s.a` / `Modifies s.a[i]`, and formulas (`s.a[i].f`, `|s.a|`, `within(s.a[:], s)`) are supported; comparing two arrays of structs or references with `==` or `=` is not supported.
 
-A struct that holds an array of strings, references, more than 8 structs, zero-sized structs, or stateful/owned structs, such as `[2]string`, is not supported yet:
+A struct that holds an array of strings, more than 8 structs or references, pointers to arrays, zero-sized structs, or stateful/owned structs, such as `[2]string`, is not supported yet:
 
 ```go
 type names struct {

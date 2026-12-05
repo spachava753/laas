@@ -2,10 +2,14 @@ package vego
 
 import (
 	"fmt"
+	"go/ast"
+	"go/importer"
+	"go/parser"
 	"go/token"
 	"go/types"
 	"math/big"
 	"math/rand"
+	"strings"
 	"testing"
 
 	"golang.org/x/tools/go/analysis"
@@ -70,7 +74,7 @@ func cellsAt(pv *pkgVerifier, t types.Type, at int64, layout elemPosition) []lay
 	var out []layoutCell
 	for _, c := range pv.cellsOf(t) {
 		if !c.isRun() {
-			out = append(out, layoutCell{c.key, c.region(), at + c.off})
+			out = append(out, layoutCell{c.key, c.region(), termInt(c.start(logic.IntLit(at)))})
 			continue
 		}
 		for k := range c.run {
@@ -133,6 +137,10 @@ func checkLayout(pv *pkgVerifier, t types.Type, count int64, layout elemPosition
 	for i := range count {
 		cells = append(cells, cellsAt(pv, t, i*size, layout)...)
 	}
+	baseKey := func(k string) string {
+		prefix, _, _ := strings.Cut(k, "#")
+		return prefix
+	}
 	at, bytes := map[layoutCell]bool{}, map[int64]layoutCell{}
 	for _, c := range cells {
 		if at[c] {
@@ -140,7 +148,7 @@ func checkLayout(pv *pkgVerifier, t types.Type, count int64, layout elemPosition
 		}
 		at[c] = true
 		b := counted(c)
-		if other, seen := bytes[b]; seen {
+		if other, seen := bytes[b]; seen && (baseKey(other.key) != baseKey(c.key) || other.pos != c.pos) {
 			problems = append(problems, fmt.Sprintf("%s: %s at %d and %s at %d are both counted at the byte %d", t, other.key, other.pos, c.key, c.pos, b))
 		}
 		bytes[b] = c
@@ -279,6 +287,130 @@ func TestCellPositions(t *testing.T) {
 				t.Fatalf("%s [4]struct{X int32; W [2]int64}: %v", goarch, problems[0])
 			}
 		}
+		// Step 3c shapes: unrolled [N]R reference arrays in structs on both
+		// amd64 and 386 (including []byte whose 386 size is 12 and align is
+		// 4, placed after a byte field so offset 4 is not a multiple of 12).
+		nodeName := types.NewTypeName(token.NoPos, pkg, "Node", nil)
+		nodeType := types.NewNamed(nodeName, nil, nil)
+		nodeType.SetUnderlying(types.NewStruct([]*types.Var{
+			types.NewField(token.NoPos, pkg, "Pad", types.Typ[types.Byte], false),
+			types.NewField(token.NoPos, pkg, "Children", types.NewArray(types.NewPointer(nodeType), 2), false),
+			types.NewField(token.NoPos, pkg, "Tail", types.Typ[types.Int16], false),
+		}, nil))
+		bufHolder := types.NewStruct([]*types.Var{
+			types.NewField(token.NoPos, pkg, "Pad", types.Typ[types.Byte], false),
+			types.NewField(token.NoPos, pkg, "Bufs", types.NewArray(types.NewSlice(types.Typ[types.Byte]), 5), false),
+			types.NewField(token.NoPos, pkg, "Tail", types.Typ[types.Int16], false),
+		}, nil)
+		anyHolder := types.NewStruct([]*types.Var{
+			types.NewField(token.NoPos, pkg, "Pad", types.Typ[types.Byte], false),
+			types.NewField(token.NoPos, pkg, "Items", types.NewArray(types.Universe.Lookup("any").Type(), 4), false),
+			types.NewField(token.NoPos, pkg, "Errs", types.NewArray(types.Universe.Lookup("error").Type(), 2), false),
+			types.NewField(token.NoPos, pkg, "Ints", types.NewArray(types.NewPointer(types.Typ[types.Int]), 2), false),
+			types.NewField(token.NoPos, pkg, "Maps", types.NewArray(types.NewMap(types.Typ[types.String], types.Typ[types.Int]), 2), false),
+			types.NewField(token.NoPos, pkg, "Tail", types.Typ[types.Int16], false),
+		}, nil)
+		for _, tc := range []struct {
+			name string
+			typ  types.Type
+		}{
+			{"[2]*Node", nodeType},
+			{"[5][]byte", bufHolder},
+			{"[4]any+[2]error+[2]*int+[2]map", anyHolder},
+		} {
+			for _, count := range []int64{1, 3} {
+				if problems := checkLayout(pv, tc.typ, count, layoutOfVerifier); len(problems) > 0 {
+					t.Fatalf("%s %s: %v", goarch, tc.name, problems[0])
+				}
+			}
+		}
+	}
+}
+
+// TestHoldsArrayCycles checks D12 cycle-safe holdsArray/pointee/boxable on
+// self-recursive, double-pointer, mutually recursive, alias-recursive,
+// struct-array back-pointer, and partially invalid recursive structs.
+func TestHoldsArrayCycles(t *testing.T) {
+	const src = `package cycles
+type Node struct {
+	Key      int
+	Children [2]*Node
+}
+type DoublePtr struct {
+	P [2]**DoublePtr
+}
+type MutA struct {
+	Bs [2]*MutB
+}
+type MutB struct {
+	As [2]*MutA
+}
+type AliasNode = NodeWithAlias
+type NodeWithAlias struct {
+	Kids [2]*AliasNode
+}
+type BadSelf struct {
+	Good [2]*BadSelf
+	Big  [20]*BadSelf
+}
+type BadMutA struct {
+	Bs [2]*BadMutB
+}
+type BadMutB struct {
+	As  [2]*BadMutA
+	Big [20]*int
+}
+type Outer struct {
+	A [2]Elem
+}
+type Elem struct {
+	Back *Outer
+}
+type Inf *Inf
+type InfHolder struct {
+	P [2]Inf
+}
+type NestRef struct {
+	A [2][2]*int
+}
+type ElemWithRefArr struct {
+	P [2]*int
+}
+type OuterNest struct {
+	E [2]ElemWithRefArr
+}
+`
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "cycles.go", src, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkg, err := (&types.Config{Importer: importer.Default()}).Check("cycles", fset, []*ast.File{file}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lookup := func(name string) types.Type { return pkg.Scope().Lookup(name).Type() }
+	for _, name := range []string{"Node", "DoublePtr", "MutA", "MutB", "NodeWithAlias", "Outer", "Elem", "ElemWithRefArr"} {
+		typ := lookup(name)
+		if holdsArray(typ) {
+			t.Errorf("holdsArray(%s) = true, want false", name)
+		}
+		if _, ok := layoutOf(typ); !ok {
+			t.Errorf("layoutOf(%s) = false, want true", name)
+		}
+	}
+	for _, name := range []string{"BadSelf", "BadMutA", "BadMutB", "InfHolder", "NestRef", "OuterNest"} {
+		typ := lookup(name)
+		if !holdsArray(typ) {
+			t.Errorf("holdsArray(%s) = false, want true", name)
+		}
+		if _, ok := layoutOf(typ); ok {
+			t.Errorf("layoutOf(%s) = true, want false", name)
+		}
+	}
+	// Query BadMutB before BadMutA as well to verify no cycle cache pollution.
+	if !holdsArray(lookup("BadMutB")) || !holdsArray(lookup("BadMutA")) {
+		t.Error("BadMutB/BadMutA must both return holdsArray=true in either order")
 	}
 }
 

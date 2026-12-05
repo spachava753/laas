@@ -574,7 +574,7 @@ func (v *fnVerifier) indexExpr(e *ast.IndexExpr, st *state, guard []*logic.Term)
 	case isArray(t):
 		arrVal, index := v.eval(e.X, st, guard), v.expr(e.Index, st, guard)
 		v.checkIndex(st, guard, logic.IntLit(arrayLen(t)), index, e.Pos())
-		if structArray(t) {
+		if unrolledArray(t) {
 			return v.unrolledAtNamed(st, arrVal, t, index)
 		}
 		element := logic.Select(arrVal[0], index)
@@ -656,13 +656,11 @@ func (v *fnVerifier) memArray(e ast.Expr) bool {
 // length as length and capacity. Nothing is read.
 func (v *fnVerifier) arrayHeader(e ast.Expr, st *state, guard []*logic.Term) value {
 	lv := v.lvalue(e, st, guard)
+	n := logic.IntLit(arrayLen(lv.typ))
 	if structArray(lv.typ) {
-		n := logic.IntLit(arrayLen(lv.typ))
 		return value{lv.ref, logic.Add(lv.at, logic.IntLit(lv.offset)), n, n}
 	}
-	run := lv.cells[0]
-	n := logic.IntLit(run.run)
-	return value{lv.ref, run.start(lv.at), n, n}
+	return value{lv.ref, lv.cells[0].start(lv.at), n, n}
 }
 
 // fields follows a path of field indices from a value. A step through a
@@ -731,7 +729,7 @@ func (v *fnVerifier) literal(e *ast.CompositeLit, t types.Type, st *state, guard
 		}
 		return val
 	case *types.Array:
-		if structArray(t) {
+		if unrolledArray(t) {
 			val := zeroValue(t)
 			stride := len(val) / int(u.Len())
 			next := int64(0)
@@ -989,7 +987,7 @@ func (v *fnVerifier) conversion(e *ast.CallExpr, st *state, guard []*logic.Term)
 		header := v.eval(e.Args[0], st, guard)
 		n := logic.IntLit(arrayLen(to))
 		v.check(st, guard, logic.Le(n, header[2]), e.Pos(), "the conversion may panic: %s may be shorter than %s", types.ExprString(e.Args[0]), types.TypeString(to, types.RelativeTo(v.pass.Pkg)))
-		if structArray(to) {
+		if unrolledArray(to) {
 			return v.readAt(st, guard, start, "the elements of "+types.ExprString(e.Args[0]), e.Pos(), func(sink *state, mem memory) value {
 				var out value
 				for k := range arrayLen(to) {

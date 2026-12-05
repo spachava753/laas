@@ -191,7 +191,7 @@ func ReadTable() (r int) {
 //
 // @Ensures True
 func Pointers() (r int) {
-	var ps [2]*int // want `cannot verify Pointers: ps has unsupported type \[2\]\*int; \[2\]\*int is an array of \*int, and only arrays of numbers and booleans are supported yet; use a slice of \*int instead$`
+	var ps [9]*int // want `cannot verify Pointers: ps has unsupported type \[9\]\*int; \[9\]\*int is an array of 9 \*int, and arrays of references are supported up to 8 elements; use a slice of \*int instead$`
 	return len(ps)
 }
 

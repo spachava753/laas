@@ -1143,7 +1143,7 @@ func (v *fnVerifier) rangeStmt(s *ast.RangeStmt, spec *loopSpec, st *state, k fu
 				v.bind(st, key, value{counter})
 			}
 			if element != nil {
-				if structArray(ranged) {
+				if unrolledArray(ranged) {
 					v.bind(st, element, v.unrolledAtNamed(st, arrayVal, ranged, counter))
 					return
 				}

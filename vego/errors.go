@@ -1216,7 +1216,11 @@ func (s *witness) storeAt(c cell, ref, written *logic.Term) {
 	if !ok {
 		region = logic.Const(name, logic.SeqOf(logic.SeqOf(c.sort)))
 	}
-	row := logic.Store(logic.Select(region, ref), logic.IntLit(c.off), written)
+	pos := logic.IntLit(c.off)
+	if c.floored {
+		pos = c.start(logic.IntLit(0))
+	}
+	row := logic.Store(logic.Select(region, ref), pos, written)
 	if c.isRun() {
 		// An array of the sample, whose struct lies at position 0.
 		start := c.start(logic.IntLit(0))
@@ -1497,7 +1501,7 @@ func (b *sampler) add(t types.Type, to binding, depth int) {
 		// An array of structs is sampled element by element; an array of
 		// plain elements has elements all alike, as those of a sample slice.
 		elem := t.Underlying().(*types.Array).Elem()
-		if structArray(t) {
+		if unrolledArray(t) {
 			n := int(arrayLen(t))
 			stride := len(mustLayout(elem))
 			for k := range n {

@@ -2051,7 +2051,7 @@ func (v *fnVerifier) follow(sink *state, mem memory, cur value, hops []hop) (val
 			// index.
 			cur, _ = v.element(reads, mem, cur, h.from, h.index)
 			ground = ground && !hasBound(h.index)
-		case isArray(h.from) && structArray(h.from):
+		case isArray(h.from) && unrolledArray(h.from):
 			ground = ground && !hasBound(h.index)
 			cur = v.unrolledAtFormula(cur, h.from, h.index)
 		default:
@@ -2332,7 +2332,7 @@ func (v *fnVerifier) walkTarget(fn *funcInfo, m *modTarget, param *types.Var, ro
 			cur.cells = v.cellsOf(elemType(h.from))
 			inStruct = elemType(h.from)
 			offset = 0
-		case isArray(h.from) && structArray(h.from):
+		case isArray(h.from) && unrolledArray(h.from):
 			elem := h.from.Underlying().(*types.Array).Elem()
 			first = false
 			if !symbolic {
@@ -2342,8 +2342,18 @@ func (v *fnVerifier) walkTarget(fn *funcInfo, m *modTarget, param *types.Var, ro
 				cur.val = v.unrolledAtFormula(cur.val, h.from, h.index)
 			}
 			if inMemory {
-				cur.cells = v.cellsOf(elem)
-				inStruct = elem
+				cells := v.cellsOf(elem)
+				if refArray(h.from) {
+					floored := slices.Clone(cells)
+					for j := range floored {
+						floored[j].floored = true
+					}
+					cells = floored
+					inStruct = nil
+				} else {
+					inStruct = elem
+				}
+				cur.cells = cells
 				offset = 0
 			}
 		case isArray(h.from):

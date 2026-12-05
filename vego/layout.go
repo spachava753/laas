@@ -182,21 +182,22 @@ func isError(t types.Type) bool {
 // which pointee returns. Pointers to anything else, and to a struct that is
 // not modelled, are not modelled.
 func pointee(t types.Type) (types.Type, bool) {
-	return pointeeAt(t, 0)
+	return pointeeAt(t, 0, nil)
 }
 
 // pointeeAt is pointee for a pointer reached through depth pointers, which
-// ends a type such as type P *P, whose chain of pointers has no end.
-func pointeeAt(t types.Type, depth int) (types.Type, bool) {
+// ends a type such as type P *P, whose chain of pointers has no end. seen
+// breaks cycles through recursive structs holding [N]*Self (D12 of F42).
+func pointeeAt(t types.Type, depth int, seen map[types.Type]bool) (types.Type, bool) {
 	pointer, ok := t.Underlying().(*types.Pointer)
 	if !ok || depth > 8 {
 		return nil, false
 	}
-	if boxableAt(pointer.Elem(), depth+1) {
+	if boxableAt(pointer.Elem(), depth+1, seen) {
 		return boxOf(pointer.Elem()), true
 	}
 	_, ok = pointer.Elem().Underlying().(*types.Struct)
-	return pointer.Elem(), ok && !holdsArray(pointer.Elem())
+	return pointer.Elem(), ok && !holdsArrayAt(pointer.Elem(), seen)
 }
 
 // boxable reports whether a pointer to a value of the type points to the
@@ -204,9 +205,9 @@ func pointeeAt(t types.Type, depth int) (types.Type, bool) {
 // a string; a slice of anything but arrays; a map, a pointer, an interface
 // value, an error, or a function value that is modelled. A struct is not:
 // a pointer to one points to the struct itself.
-func boxable(t types.Type) bool { return boxableAt(t, 0) }
+func boxable(t types.Type) bool { return boxableAt(t, 0, nil) }
 
-func boxableAt(t types.Type, depth int) bool {
+func boxableAt(t types.Type, depth int, seen map[types.Type]bool) bool {
 	if singleValue(t) {
 		return true
 	}
@@ -216,7 +217,7 @@ func boxableAt(t types.Type, depth int) bool {
 	case *types.Map:
 		return mapKeyed(t)
 	case *types.Pointer:
-		_, ok := pointeeAt(t, depth)
+		_, ok := pointeeAt(t, depth, seen)
 		return ok
 	case *types.Interface:
 		return isError(t) || isIface(t)
@@ -437,7 +438,7 @@ func layoutOf(t types.Type) ([]leaf, bool) {
 		if sort, ok := plainElem(u.Elem()); ok {
 			return []leaf{{sort: logic.SeqOf(sort), typ: t, part: partArray}}, true
 		}
-		if structArray(t) {
+		if unrolledArray(t) {
 			inner, _ := layoutOf(u.Elem())
 			leaves := make([]leaf, 0, int(u.Len())*len(inner))
 			for k := range u.Len() {
@@ -527,18 +528,19 @@ func elemLayout(t types.Type) ([]leaf, bool) {
 }
 
 // fieldLayout is layoutOf for the type of a struct field. An array there is
-// modelled when its elements are numbers or booleans (numberArray) or up to
-// 8 non-zero-sized stateless structs (structArray), and not otherwise; a
-// pointer to a number/boolean array is modelled as a slice (arrayPointer).
+// modelled when its elements are numbers or booleans (numberArray), up to 8
+// non-zero-sized stateless structs (structArray), or up to 8 modelled
+// references (refArray), and not otherwise; a pointer to a number/boolean
+// array is modelled as a slice (arrayPointer).
 func fieldLayout(t types.Type) ([]leaf, bool) {
-	if isArray(t) && !numberArray(t) && !structArray(t) {
+	if isArray(t) && !numberArray(t) && !unrolledArray(t) {
 		return nil, false
 	}
 	return layoutOf(t)
 }
 
-// maxUnrolledArray is the largest length of an array of structs (or, in step
-// 3c, references) modelled by unrolling its elements at their byte offsets.
+// maxUnrolledArray is the largest length of an array of structs or
+// references modelled by unrolling its elements at their byte offsets.
 const maxUnrolledArray = 8
 
 // structArray reports whether a type is an array of 1..maxUnrolledArray
@@ -547,6 +549,10 @@ const maxUnrolledArray = 8
 // that hold a state or own memory, and structs that themselves hold an
 // unrolled array are refused.
 func structArray(t types.Type) bool {
+	return structArrayAt(t, nil)
+}
+
+func structArrayAt(t types.Type, seen map[types.Type]bool) bool {
 	if t == nil {
 		return false
 	}
@@ -564,8 +570,34 @@ func structArray(t types.Type) bool {
 	if holdsUnrolledArray(elem) {
 		return false
 	}
-	_, modelled := layoutOf(elem)
-	return modelled
+	return !holdsArrayAt(elem, seen)
+}
+
+// refArray reports whether a type is an array of 1..maxUnrolledArray
+// modelled reference values modelled by unrolling its elements into floored
+// elem-region cells (F42, step 3c): pointers (excluding pointers to arrays),
+// slices whose elements are not arrays, maps with modelled keys, errors,
+// interfaces, and function values.
+func refArray(t types.Type) bool {
+	return refArrayAt(t, 0, nil)
+}
+
+func refArrayAt(t types.Type, depth int, seen map[types.Type]bool) bool {
+	if t == nil {
+		return false
+	}
+	u, ok := t.Underlying().(*types.Array)
+	if !ok || u.Len() <= 0 || u.Len() > maxUnrolledArray {
+		return false
+	}
+	elem := u.Elem()
+	return !singleValue(elem) && boxableAt(elem, depth, seen)
+}
+
+// unrolledArray reports whether a type is an unrolled array of structs
+// (step 3b) or of references (step 3c).
+func unrolledArray(t types.Type) bool {
+	return structArray(t) || refArray(t)
 }
 
 // holdsUnrolledArray reports whether a value of type t is or holds through
@@ -762,12 +794,28 @@ func heldReason(t types.Type) string {
 // modelled at all. An array of one-byte elements is modelled in a struct
 // (byteArray). A blank field cannot be sliced.
 func holdsArray(t types.Type) bool {
+	return holdsArrayAt(t, nil)
+}
+
+// holdsArrayAt is holdsArray with cycle tracking for recursive structs that
+// hold [N]*Self (D12 of F42). Active structs are removed from seen on return
+// so a tentative false along a back-edge is never cached across branches.
+func holdsArrayAt(t types.Type, seen map[types.Type]bool) bool {
+	t = types.Unalias(t)
 	switch u := t.Underlying().(type) {
 	case *types.Array:
-		return u.Len() != 0 && !numberArray(t) && !structArray(t)
+		return u.Len() != 0 && !numberArray(t) && !structArrayAt(t, seen) && !refArrayAt(t, 0, seen)
 	case *types.Struct:
+		if seen[t] {
+			return false
+		}
+		if seen == nil {
+			seen = map[types.Type]bool{}
+		}
+		seen[t] = true
+		defer delete(seen, t)
 		for field := range u.Fields() {
-			if field.Name() != "_" && holdsArray(field.Type()) {
+			if field.Name() != "_" && holdsArrayAt(field.Type(), seen) {
 				return true
 			}
 		}
@@ -841,8 +889,11 @@ type cell struct {
 	unit int64
 	// size is set for a cell of an elem region that is no run: the size of
 	// an element of its type, by which the region counts its positions
-	// (region).
-	size int64
+	// (region). floored is set when such a cell comes from an unrolled
+	// reference array in a struct, so its offset is in bytes and start
+	// floors (at + off) / size (F42, step 3c).
+	size    int64
+	floored bool
 	// either is set for the cell of a box: the cell it is when the pointer
 	// to the box points to an element of an array, in the elem region of
 	// its type, at the same position. arr is that pointer's #arr once the
@@ -908,24 +959,31 @@ func ownPlace(cells []cell) []cell {
 // start returns the position of a cell of a value stored at position at:
 // the cell itself, or the first element of a run.
 func (c cell) start(at *logic.Term) *logic.Term {
-	if !c.isRun() {
+	if !c.isRun() && !c.floored {
 		return logic.Add(at, logic.IntLit(c.off))
+	}
+	div := c.unit
+	if !c.isRun() {
+		div = c.size
 	}
 	// An array of its own starts at a known position.
 	if at.Op == logic.OpIntLit && at.Big == nil {
-		return logic.IntLit((at.Val + c.off) / max(c.unit, 1))
+		return logic.IntLit((at.Val + c.off) / max(div, 1))
 	}
 	pos := logic.Add(at, logic.IntLit(c.off))
-	if c.unit > 1 {
-		pos = logic.Div(pos, logic.IntLit(c.unit))
+	if div > 1 {
+		pos = logic.Div(pos, logic.IntLit(div))
 	}
 	return pos
 }
 
 // end returns the position after the last one a cell covers.
 func (c cell) end(at *logic.Term) *logic.Term {
-	if !c.isRun() {
+	if !c.isRun() && !c.floored {
 		return logic.Add(at, logic.IntLit(c.off+1))
+	}
+	if !c.isRun() {
+		return logic.Add(c.start(at), logic.IntLit(1))
 	}
 	return logic.Add(c.start(at), logic.IntLit(c.run))
 }
@@ -969,13 +1027,17 @@ func (pv *pkgVerifier) cellsOf(t types.Type) []cell {
 	u, isStruct := t.Underlying().(*types.Struct)
 	leaves, _ := layoutOf(t)
 	if array, ok := t.Underlying().(*types.Array); ok {
-		if structArray(t) {
+		if unrolledArray(t) {
 			elemCells := pv.cellsOf(array.Elem())
 			size := pv.pass.TypesSizes.Sizeof(array.Elem())
+			floored := refArray(t)
 			cells := make([]cell, 0, int(array.Len())*len(elemCells))
 			for k := range array.Len() {
 				for _, c := range elemCells {
 					c.off += k * size
+					if floored {
+						c.floored = true
+					}
 					cells = append(cells, c)
 				}
 			}
