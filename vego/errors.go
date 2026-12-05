@@ -428,7 +428,29 @@ func (pv *pkgVerifier) hiddenInitCode() string {
 			return false
 		}
 		callee := typeutil.StaticCallee(pv.info, call)
-		return callee != nil && callee.Pkg() != pv.pass.Pkg
+		if callee == nil || callee.Pkg() == pv.pass.Pkg {
+			return false
+		}
+		// A call to another package that kept an operand or type argument
+		// carrying code of this package (as log.New keeps its writer under
+		// trustedRuns) returns a value that holds that code, so it is inert
+		// only when every operand and type argument is (S0 of F45).
+		for _, arg := range call.Args {
+			if !inert(arg) {
+				return false
+			}
+		}
+		if sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr); ok && pv.info.Selections[sel] != nil {
+			if !inert(sel.X) {
+				return false
+			}
+		}
+		for _, argument := range pv.typeArguments(call) {
+			if !pv.codeless(argument, map[types.Type]bool{}) {
+				return false
+			}
+		}
+		return true
 	}
 	seen := map[*types.Func]bool{}
 	var scan func(root ast.Node) string

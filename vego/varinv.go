@@ -954,15 +954,23 @@ func (v *fnVerifier) groupRoots(st *state) []passedValue {
 
 // readable reports whether a package-level variable of the package is of an
 // interface type or of a named function type with a contract, and verified
-// code can read it: it is assigned, or fixed with a value a read can use. A
-// variable no verified code can read is relied on by none, as _ or one whose
-// value is known only after code of the package has run.
+// code can read it: it is assigned, or fixed with a value a read can use. An
+// exported fixed variable is still readable by importers when this package
+// has hidden init code (V5), so its initialiser is always checked (F2 of the
+// design review of F45).
 func (pv *pkgVerifier) readable(variable *types.Var) bool {
 	if variable.Name() == "_" || !pv.valueVariable(variable.Type()) {
 		return false
 	}
 	if pv.isAssigned(variable) {
 		return true
+	}
+	if variable.Exported() {
+		saved := pv.initRunning
+		pv.initRunning = true
+		_, why := pv.usableFixed(variable)
+		pv.initRunning = saved
+		return why == ""
 	}
 	_, why := pv.usableFixed(variable)
 	return why == ""

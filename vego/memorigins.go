@@ -394,6 +394,14 @@ func (v *fnVerifier) memOrigin(e ast.Expr, fact memFact) string {
 	if t == nil || !holdsMemory(t) {
 		return ""
 	}
+	return v.memOriginOf(e, fact)
+}
+
+// memOriginOf returns why the storage or value of e may be unknown, without
+// skipping expressions whose own type holds no memory: &p.x, p.a[:], and
+// &a[i] take memory from p or a even when p.x or a has a non-memory type
+// (F1 of the design review of F45).
+func (v *fnVerifier) memOriginOf(e ast.Expr, fact memFact) string {
 	switch x := ast.Unparen(e).(type) {
 	case *ast.Ident:
 		variable, isVar := v.info.ObjectOf(x).(*types.Var)
@@ -421,22 +429,27 @@ func (v *fnVerifier) memOrigin(e ast.Expr, fact memFact) string {
 			}
 			return ""
 		}
-		return v.memOrigin(x.X, fact)
+		return v.memOriginOf(x.X, fact)
 	case *ast.IndexExpr:
-		return v.memOrigin(x.X, fact)
+		return v.memOriginOf(x.X, fact)
 	case *ast.SliceExpr:
-		return v.memOrigin(x.X, fact)
+		if isArray(v.info.TypeOf(x.X)) {
+			if root := v.addressRoot(x.X); root != nil {
+				return fmt.Sprintf("it is a slice of the package-level variable %s, which code elsewhere may hold; take it as a parameter instead", v.spelling(root))
+			}
+		}
+		return v.memOriginOf(x.X, fact)
 	case *ast.StarExpr:
-		return v.memOrigin(x.X, fact)
+		return v.memOriginOf(x.X, fact)
 	case *ast.UnaryExpr:
 		if x.Op == token.AND {
-			// The address of a package-level variable, or of a field of
-			// one: code elsewhere may hold it (F2 of the design review of
-			// F32).
+			// The address of a package-level variable, or of a field or
+			// array element of one: code elsewhere may hold it (F2 of the
+			// design review of F32, F1 of the design review of F45).
 			if root := v.addressRoot(x.X); root != nil {
 				return fmt.Sprintf("it is the address of the package-level variable %s, which code elsewhere may hold; take it as a parameter instead", v.spelling(root))
 			}
-			return v.memOrigin(x.X, fact)
+			return v.memOriginOf(x.X, fact)
 		}
 		return ""
 	case *ast.CompositeLit:

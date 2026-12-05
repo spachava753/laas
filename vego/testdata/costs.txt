@@ -6465,6 +6465,54 @@ runsclaims	runsclaims.useNext	1	667	0
 runsclaims	runsclaims.usePing	1	667	0
 runsclaims	runsclaims.useShut	1	667	0
 runsclaims	runsclaims.useTwo	1	1506	0
+s0earlyclient	io.Writer.Write	5	18168	0
+s0earlyclient	s0earlyclient.UseBad	1	111	0
+s0earlyclient	s0earlyclient.UseBad2	1	111	0
+s0earlyclient	s0earlyclient.UseBadW	0	0	0
+s0earlyclient	s0earlyclient.UseGood	6	856	0
+s0earlyclient	s0earlyclient.UseGood2	6	856	0
+s0earlyclient	s0earlyclient.UseGoodW	4	12740	0
+s0earlylib	(s0earlylib.goodWriter).Write	7	5006	0
+s0earlylib	io.Writer.Write	3	7630	0
+s0earlylib	s0earlylib.Pos	3	1025	0
+s0earlylib	s0earlylib.one	2	69	0
+s0earlylib	s0earlylib.the initialiser of Bad	1	139	0
+s0earlylib	s0earlylib.the initialiser of Bad2	0	0	0
+s0earlylib	s0earlylib.the initialiser of BadW	0	0	0
+s0earlylib	s0earlylib.the initialiser of Good	1	33	0
+s0earlylib	s0earlylib.the initialiser of Good2	1	60	0
+s0earlylib	s0earlylib.the initialiser of GoodW	5	5570	0
+s0inert	io.Writer.Write	3	7630	0
+s0inert	log.New	1	7874	0
+s0inert	s0inert.buildTable	2	66	0
+s0inert	s0inert.the initialiser of _	0	0	0
+s0inert	s0inert.the initialiser of l	0	0	0
+s0inert	s0inert.the initialiser of table	0	0	0
+s0inert	s0inert.third	1	46	0
+s0inertok	io.Writer.Write	3	7630	0
+s0inertok	log.New	1	7874	0
+s0inertok	s0inertok.buildTable	2	66	0
+s0inertok	s0inertok.the initialiser of _	0	0	0
+s0inertok	s0inertok.the initialiser of inertLogger	4	13812	0
+s0inertok	s0inertok.the initialiser of table	0	0	0
+s0inertok	s0inertok.the initialiser of unhandedLogger	0	0	0
+s0inertok	s0inertok.third	3	592	0
+s0origin	io.Writer.Write	5	18168	0
+s0origin	s0origin.AttackGlobalStruct	7	4628	0
+s0origin	s0origin.AttackPtrArr	12	6583	0
+s0origin	s0origin.AttackPtrArrElem	10	5984	0
+s0origin	s0origin.AttackPtrField	8	5269	0
+s0origin	s0origin.KeepInt	9	22003	0
+s0origin	s0origin.KeepLocalArr	11	5579	0
+s0origin	s0origin.KeepLocalArrElem	9	5408	0
+s0origin	s0origin.KeepLocalField	7	4791	0
+s0origin	s0origin.KeepParamArr	12	7412	0
+s0origin	s0origin.KeepParamArrElem	10	6707	0
+s0origin	s0origin.KeepParamField	8	5992	0
+s0origin	s0origin.KeepPlain	9	19483	0
+s0origin	s0origin.KeepSlice	11	23650	0
+s0origin	s0origin.the initialiser of globalBox	0	0	0
+s0origin	s0origin.the initialiser of globalStruct	0	0	0
 s1pairs	s1pairs.Keep	4	2878	0
 s1pairs	s1pairs.SetVia	6	1621	0
 s1pairs	s1pairs.ThroughPlain	5	1547	0

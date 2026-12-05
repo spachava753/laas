@@ -204,7 +204,7 @@ func (v *fnVerifier) boxedTarget(fn *funcInfo, m *modTarget, variable *types.Var
 }
 
 // addressRoot returns the package-level variable whose address &e takes,
-// through struct fields, or nil.
+// through struct fields and array elements, or nil.
 func (v *fnVerifier) addressRoot(e ast.Expr) *types.Var {
 	for {
 		switch x := ast.Unparen(e).(type) {
@@ -219,6 +219,11 @@ func (v *fnVerifier) addressRoot(e ast.Expr) *types.Var {
 				return nil
 			}
 			if _, viaPointer := pointee(v.info.TypeOf(x.X)); viaPointer {
+				return nil
+			}
+			e = x.X
+		case *ast.IndexExpr:
+			if !isArray(v.info.TypeOf(x.X)) {
 				return nil
 			}
 			e = x.X
