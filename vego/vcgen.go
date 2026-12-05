@@ -98,8 +98,10 @@ type fnVerifier struct {
 	// or nil; see fetchIn. structsSeen holds the structs the function has
 	// read or written whose type holds two leaves in one region; see
 	// noteStruct.
-	readBase    *structValue
-	structsSeen []structValue
+	readBase       *structValue
+	structsSeen    []structValue
+	structsSeenSet map[string]bool
+	withinCache    map[types.Type][]structAt
 	// storeBases holds, for each write of a cell of a place region made
 	// through a struct value, that value's type and the cell's offset in
 	// it, and nextBase is the one the write under way records; skips holds
@@ -111,7 +113,11 @@ type fnVerifier struct {
 	// writeBase is the struct type the write that checkWriteOr checks is
 	// made through, or nil; see cannotCover.
 	writeBase types.Type
-	repeats   map[string]bool
+	// repeats holds messages already reported so a path split reports each once.
+	repeats map[string]bool
+	// cycleCache caches cycleThrough per (self, call, callee, wantResolved)
+	// across unmerged paths of this function.
+	cycleCache map[cycleCacheKey]*cycle
 	// convertedAt holds, by the constant of an interface value, where a
 	// value with a structural footprint was converted to it; see
 	// conversion.

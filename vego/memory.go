@@ -1867,23 +1867,30 @@ type structAt struct {
 // structsWithin returns the struct values of non-zero size that a value of
 // type t holds in itself: t, when it is a struct, at offset 0, and every
 // field of struct type at any depth at its offset.
-func (pv *pkgVerifier) structsWithin(t types.Type) []structAt {
+func (v *fnVerifier) structsWithin(t types.Type) []structAt {
+	if cached, done := v.withinCache[t]; done {
+		return cached
+	}
 	u, isStruct := t.Underlying().(*types.Struct)
 	if !isStruct {
 		return nil
 	}
 	var found []structAt
-	if size := pv.pass.TypesSizes.Sizeof(t); size > 0 {
+	if size := v.pass.TypesSizes.Sizeof(t); size > 0 {
 		found = append(found, structAt{key: typeKey(u), size: size})
 	}
 	fields := slices.Collect(u.Fields())
-	offsets := pv.pass.TypesSizes.Offsetsof(fields)
+	offsets := v.pass.TypesSizes.Offsetsof(fields)
 	for i, field := range fields {
-		for _, inner := range pv.structsWithin(field.Type()) {
+		for _, inner := range v.structsWithin(field.Type()) {
 			inner.off += offsets[i]
 			found = append(found, inner)
 		}
 	}
+	if v.withinCache == nil {
+		v.withinCache = map[types.Type][]structAt{}
+	}
+	v.withinCache[t] = found
 	return found
 }
 
@@ -1952,14 +1959,30 @@ func (v *fnVerifier) noteStruct(sink *state, s structValue) {
 	if sink = v.boundFacts(sink, bound); sink == nil {
 		return
 	}
+	if v.frameNames == nil && !bound {
+		within := v.structsWithin(s.t)
+		if len(within) == 0 {
+			return
+		}
+		key := "seenStruct|" + s.ref.String() + "|" + s.at.String() + "|" + within[0].key
+		if sink.noted[key] {
+			return
+		}
+		sink.noted[key] = true
+		for _, other := range v.structsSeen {
+			v.statePairs(sink, s, other, false)
+		}
+		if !v.structsSeenSet[key] {
+			if v.structsSeenSet == nil {
+				v.structsSeenSet = map[string]bool{}
+			}
+			v.structsSeenSet[key] = true
+			v.structsSeen = append(v.structsSeen, s)
+		}
+		return
+	}
 	for _, other := range v.structsSeen {
 		v.statePairs(sink, s, other, false)
-	}
-	// A frame is a question of its own and changes no table of the
-	// verifier; a struct it reads is paired with those seen before it,
-	// and later reads are not paired with it.
-	if v.frameNames == nil && !bound {
-		v.structsSeen = append(v.structsSeen, s)
 	}
 }
 

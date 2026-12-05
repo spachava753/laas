@@ -59,12 +59,20 @@ import (
 // call or on another goroutine, is not followed; see "What a proof
 // assumes" in the guide.
 
+// edgeKey identifies a distinct target and kind of edge leaving a callNode.
+type edgeKey struct {
+	to       *callNode
+	resolved bool
+}
+
 // callNode is a function of the package with a body, or a function literal
 // used as a value.
 type callNode struct {
-	fn    *funcInfo
-	lit   *ast.FuncLit
-	edges []callEdge
+	fn       *funcInfo
+	lit      *ast.FuncLit
+	edges    []callEdge
+	resolved []callEdge
+	hasEdge  map[edgeKey]bool
 	// out is set when the body calls a function of another package, or
 	// calls through a value or an interface value: such a call may run
 	// what F33 says a call out of the package reaches (F10 of the review
@@ -102,6 +110,10 @@ type callGraph struct {
 	// see runs.go.
 	outs      map[*callNode]*runsSet
 	summaries map[*callNode]*runsSet
+	// scc and sccResolved give each node's strongly connected component ID
+	// over all edges and over resolved edges only, built once at the end of
+	// buildGraph so cycleThrough can prune nodes outside self's component.
+	scc, sccResolved map[*callNode]int
 }
 
 // valueEscape is a function of the package used as a value of a type.
@@ -214,6 +226,66 @@ func (pv *pkgVerifier) buildGraph() {
 	for _, node := range g.lits {
 		pv.walkBody(node, node.lit.Body)
 	}
+	var nodes []*callNode
+	for _, fn := range pv.order {
+		if node := g.byObj[fn.obj]; node != nil {
+			nodes = append(nodes, node)
+		}
+	}
+	for _, node := range g.lits {
+		nodes = append(nodes, node)
+	}
+	g.scc = computeSCC(nodes, false)
+	g.sccResolved = computeSCC(nodes, true)
+}
+
+// computeSCC assigns each node the ID of its strongly connected component
+// via Tarjan's algorithm, walking either all edges or resolved edges only.
+func computeSCC(nodes []*callNode, resolvedOnly bool) map[*callNode]int {
+	comp := map[*callNode]int{}
+	index, low := map[*callNode]int{}, map[*callNode]int{}
+	onStack := map[*callNode]bool{}
+	var stack []*callNode
+	next, nextComp := 0, 1
+	var visit func(n *callNode)
+	visit = func(n *callNode) {
+		index[n], low[n] = next, next
+		next++
+		stack = append(stack, n)
+		onStack[n] = true
+		edges := n.edges
+		if resolvedOnly {
+			edges = n.resolved
+		}
+		for _, e := range edges {
+			if _, seen := index[e.to]; !seen {
+				visit(e.to)
+				low[n] = min(low[n], low[e.to])
+			} else if onStack[e.to] {
+				low[n] = min(low[n], index[e.to])
+			}
+		}
+		if low[n] != index[n] {
+			return
+		}
+		id := nextComp
+		nextComp++
+		for {
+			m := stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
+			onStack[m] = false
+			comp[m] = id
+			if m == n {
+				break
+			}
+		}
+	}
+	for _, n := range nodes {
+		if _, seen := index[n]; !seen {
+			visit(n)
+		}
+	}
+	return comp
 }
 
 // collectEscapes finds every function and method of the package used as a
@@ -362,15 +434,12 @@ func mentionsTypeParam(t types.Type, seen map[types.Type]bool) bool {
 }
 
 // signaturesMeet reports whether a value of one signature can be one of the
-// other: they are identical, or either has type parameters.
+// other, matching type parameters structurally.
 func signaturesMeet(a, b *types.Signature) bool {
 	if a == nil || b == nil {
 		return true
 	}
-	if mentionsTypeParam(a, map[types.Type]bool{}) || mentionsTypeParam(b, map[types.Type]bool{}) {
-		return true
-	}
-	return types.Identical(a, b)
+	return sigMeets(canonSig(a), canonSig(b))
 }
 
 // methodsMatching returns the methods of the package that a call of an
@@ -383,7 +452,7 @@ func (pv *pkgVerifier) methodsMatching(name string, sig *types.Signature) []*cal
 		if node == nil || msig.Recv() == nil || fn.obj.Name() != name {
 			continue
 		}
-		if msig.RecvTypeParams().Len() > 0 || signaturesMeet(withoutRecv(msig), sig) {
+		if signaturesMeet(withoutRecv(msig), sig) {
 			found = append(found, node)
 		}
 	}
@@ -615,21 +684,41 @@ func (pv *pkgVerifier) walkBody(node *callNode, body *ast.BlockStmt) {
 	if node.fn != nil {
 		bound, _ = literalUses(pv.info, node.fn.decl.Body)
 	}
+	seenEdges := map[edgeKey]bool{}
+	seenSites := map[*ast.CallExpr]map[*callNode]bool{}
 	edge := func(to *callNode, at token.Pos, text string, resolved bool) callEdge {
 		e := callEdge{to: to, at: at, text: text, resolved: resolved}
-		node.edges = append(node.edges, e)
+		k := edgeKey{to, resolved}
+		if !seenEdges[k] {
+			seenEdges[k] = true
+			node.edges = append(node.edges, e)
+			if resolved {
+				node.resolved = append(node.resolved, e)
+			}
+		}
 		return e
 	}
 	unresolved := func(call *ast.CallExpr, text, why string, targets []*callNode) {
 		class := pv.edgeClass(call, text)
+		siteSeen := seenSites[call]
+		if siteSeen == nil {
+			siteSeen = map[*callNode]bool{}
+			seenSites[call] = siteSeen
+		}
 		for _, to := range targets {
-			e := edge(to, call.Pos(), text, false)
-			e.why, e.class = why, class
-			node.edges[len(node.edges)-1].why = why
-			node.edges[len(node.edges)-1].class = class
-			g.sites[call] = append(g.sites[call], e)
+			e := callEdge{to: to, at: call.Pos(), text: text, why: why, class: class}
+			k := edgeKey{to, false}
+			if !seenEdges[k] {
+				seenEdges[k] = true
+				node.edges = append(node.edges, e)
+			}
+			if !siteSeen[to] {
+				siteSeen[to] = true
+				g.sites[call] = append(g.sites[call], e)
+			}
 		}
 	}
+	node.hasEdge = seenEdges
 	pv.walking = node
 	defer func() { pv.walking = nil }()
 	out := g.outOf(node)
@@ -957,7 +1046,9 @@ func (pv *pkgVerifier) handedCode(call *ast.CallExpr, sig *types.Signature, entr
 	}
 	// What the callee's body may run, when its package computed it.
 	var sum, reach *runsSet
-	if withReceiver && entry == nil {
+	// fmt.Errorf is read by the rule for formatting below, as every run
+	// reads it, not by the summary of its body, which a census computes.
+	if withReceiver && entry == nil && !errorf {
 		sum = pv.importedRuns(pv.staticCalleeAt(call))
 	}
 	unintersected := false
@@ -1026,6 +1117,21 @@ func (pv *pkgVerifier) handedCode(call *ast.CallExpr, sig *types.Signature, entr
 	// not: its contract includes that it does not call back into its caller
 	// by way of another package. But what it runs of what it is handed may
 	// be such code.
+	//
+	// A callee that is handed nothing that can hold code, and whose summary
+	// is not ambient, gets nothing here (F15 of the review of step 1). It can
+	// come to run code that cannot be followed only through: a value from an
+	// operand, but none can hold code; a value of its own package's types
+	// made in its body, whose methods are nodes of its graph, which its
+	// summary counts, and whose conversions in verified code are checked; a
+	// fixed variable, whose initialiser holds its package's code only; the
+	// result of a trusted function, which resultHeld makes ambient in a
+	// verified node; the result of a summarised function, whose ambient its
+	// summary joins; a settable variable, which is ambient; or a trusted
+	// function it calls, which its contract keeps from calling back into its
+	// verified caller by way of another package. A verified function of
+	// this package calls only functions with contracts, verified or trusted,
+	// so the callee is one of those, and none of these routes is open.
 	handsCode := false
 	for _, arg := range operands {
 		handsCode = handsCode || !pv.knownAtCall(arg) && holdsCode(typeOfOperand(arg), map[types.Type]bool{})
@@ -1299,11 +1405,38 @@ type cycle struct {
 	from  []*callNode
 }
 
+// cycleCacheKey keys fnVerifier.cycleCache by caller node, call expression,
+// callee contract, and whether only resolved edges are allowed.
+type cycleCacheKey struct {
+	self         *callNode
+	call         *ast.CallExpr
+	callee       *funcInfo
+	wantResolved bool
+}
+
+// cycleFor returns cycleThrough for a call, caching the result on v so
+// unmerged paths of a function do not repeat the graph search for the same
+// call site.
+func (v *fnVerifier) cycleFor(self *callNode, call *ast.CallExpr, callee *funcInfo, wantResolved bool) *cycle {
+	key := cycleCacheKey{self, call, callee, wantResolved}
+	if c, done := v.cycleCache[key]; done {
+		return c
+	}
+	if v.cycleCache == nil {
+		v.cycleCache = map[cycleCacheKey]*cycle{}
+	}
+	c := v.cycleThrough(self, v.callEdges(call, callee), wantResolved)
+	v.cycleCache[key] = c
+	return c
+}
+
 // cycleThrough looks for a way from the targets of a call back to the
 // node, and returns the shortest one, first among those that go only
 // through resolved edges when wantResolved is set, and otherwise among
 // those that go through at least one unresolved edge. first is the edge of
-// the call itself.
+// the call itself. When every edge of first is already an edge of self in
+// the graph, any cycle through it stays inside self's strongly connected
+// component, so nodes outside that component are pruned.
 func (pv *pkgVerifier) cycleThrough(self *callNode, first []callEdge, wantResolved bool) *cycle {
 	type state struct {
 		node       *callNode
@@ -1315,11 +1448,29 @@ func (pv *pkgVerifier) cycleThrough(self *callNode, first []callEdge, wantResolv
 		edge callEdge
 		from *callNode
 	}
+	g := pv.callGraph()
+	comp := g.scc
+	if wantResolved {
+		comp = g.sccResolved
+	}
+	myComp := comp[self]
+	prune := myComp != 0
+	if prune {
+		for _, e := range first {
+			if wantResolved && !e.resolved {
+				continue
+			}
+			if !self.hasEdge[edgeKey{e.to, e.resolved}] {
+				prune = false
+				break
+			}
+		}
+	}
 	seen := map[state]bool{}
 	var queue []*visit
 	for _, e := range first {
 		s := state{e.to, !e.resolved}
-		if wantResolved && s.unresolved || seen[s] {
+		if wantResolved && s.unresolved || prune && comp[e.to] != myComp || seen[s] {
 			continue
 		}
 		seen[s] = true
@@ -1339,9 +1490,13 @@ func (pv *pkgVerifier) cycleThrough(self *callNode, first []callEdge, wantResolv
 		if v.node == self {
 			continue
 		}
-		for _, e := range v.node.edges {
+		edges := v.node.edges
+		if wantResolved {
+			edges = v.node.resolved
+		}
+		for _, e := range edges {
 			s := state{e.to, v.unresolved || !e.resolved}
-			if wantResolved && s.unresolved || seen[s] {
+			if prune && comp[e.to] != myComp || seen[s] {
 				continue
 			}
 			seen[s] = true
