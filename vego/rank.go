@@ -3161,8 +3161,8 @@ func (w *rankWalker) runDeferred(env *rankEnv) {
 			w.applyStaticCall(d.call, d.staticFn, d.argRanks, nil, env)
 		default:
 			total := d.funRank
-			for j, ar := range d.argRanks {
-				if j < len(d.argTypes) && holdsCode(d.argTypes[j], map[types.Type]bool{}) {
+			for _, ar := range d.argRanks {
+				if !ar.equal(zeroRankSet()) {
 					total = rankSetAdd(total, ar)
 				}
 			}
@@ -3556,7 +3556,7 @@ func (w *rankWalker) evalRawExpr(e ast.Expr, env *rankEnv) (rankSet, map[string]
 				if fieldName != "" {
 					fm[fieldName] = er
 				}
-				if holdsCode(w.pv.info.TypeOf(valExpr), map[types.Type]bool{}) {
+				if !er.equal(zeroRankSet()) || holdsCode(w.pv.info.TypeOf(valExpr), map[types.Type]bool{}) {
 					overall = rankSetJoin(overall, er)
 				}
 			}
@@ -3575,15 +3575,15 @@ func (w *rankWalker) evalRawExpr(e ast.Expr, env *rankEnv) (rankSet, map[string]
 			if kv, ok := elt.(*ast.KeyValueExpr); ok {
 				kr := w.evalExpr(kv.Key, env)
 				vr := w.evalExpr(kv.Value, env)
-				if holdsCode(w.pv.info.TypeOf(kv.Key), map[types.Type]bool{}) {
+				if !kr.equal(zeroRankSet()) || holdsCode(w.pv.info.TypeOf(kv.Key), map[types.Type]bool{}) {
 					overall = rankSetJoin(overall, kr)
 				}
-				if holdsCode(w.pv.info.TypeOf(kv.Value), map[types.Type]bool{}) {
+				if !vr.equal(zeroRankSet()) || holdsCode(w.pv.info.TypeOf(kv.Value), map[types.Type]bool{}) {
 					overall = rankSetJoin(overall, vr)
 				}
 			} else {
 				er := w.evalExpr(elt, env)
-				if holdsCode(w.pv.info.TypeOf(elt), map[types.Type]bool{}) {
+				if !er.equal(zeroRankSet()) || holdsCode(w.pv.info.TypeOf(elt), map[types.Type]bool{}) {
 					overall = rankSetJoin(overall, er)
 				}
 			}
@@ -4183,9 +4183,9 @@ func (w *rankWalker) evalCall(call *ast.CallExpr, env *rankEnv) []rankSet {
 		funRank = w.evalExpr(call.Fun, env)
 	}
 	total := funRank
-	argRanks, _, argTypes := w.evalCallArgs(call, nil, env)
-	for i, ar := range argRanks {
-		if i < len(argTypes) && holdsCode(argTypes[i], map[types.Type]bool{}) {
+	argRanks, _, _ := w.evalCallArgs(call, nil, env)
+	for _, ar := range argRanks {
+		if !ar.equal(zeroRankSet()) {
 			total = rankSetAdd(total, ar)
 		}
 	}
@@ -4636,7 +4636,7 @@ func (w *rankWalker) foldHandedCallbacks(call *ast.CallExpr, callee *types.Func,
 		if handedSet[arg] {
 			continue
 		}
-		if holdsCode(w.pv.info.TypeOf(arg), map[types.Type]bool{}) {
+		if holdsCode(w.pv.info.TypeOf(arg), map[types.Type]bool{}) || (recvOff+i < len(argRanks) && !argRanks[recvOff+i].equal(zeroRankSet())) {
 			hasCodeArg = true
 			if recvOff+i < len(argRanks) {
 				elemRank = rankSetJoin(elemRank, argRanks[recvOff+i])
@@ -5209,6 +5209,46 @@ func (pv *pkgVerifier) rankRefusalForLiteral(lit *ast.FuncLit) string {
 		return res.reason
 	}
 	return ""
+}
+
+// callNodeRankBounded reports whether node is strictly rank-bounded for the
+// call graph (Step 2): its rankNode is bounded, it is not a trusted-with-body
+// function or recursive closure, and (D3) it does not rely on value-receiver
+// copy semantics (valRecvOnly) that a pointer wrapper *S/*F could bypass.
+func (pv *pkgVerifier) callNodeRankBounded(node *callNode) bool {
+	if node == nil {
+		return false
+	}
+	r := pv.solveRanks()
+	if node.lit != nil {
+		res := r.nodes[rankNode{kind: rankNodeLit, lit: node.lit}]
+		return res != nil && res.bounded && !res.valRecvOnly
+	}
+	if node.fn == nil || node.fn.closure != nil {
+		return false
+	}
+	if pv.entryFor(node.fn.obj.FullName()) != nil {
+		return false
+	}
+	origin := pv.originOf(node.fn.obj)
+	if isGeneric(origin) {
+		return false
+	}
+	sig := origin.Type().(*types.Signature)
+	var rn rankNode
+	if sig.Recv() != nil {
+		rn = rankNodeForType(sig.Recv().Type())
+	} else {
+		rn = rankNode{kind: rankNodeFunc, fn: origin}
+	}
+	res := r.nodes[rn]
+	if res == nil || !res.bounded || res.valRecvOnly {
+		return false
+	}
+	if sum := r.funcs[origin]; sum != nil && sum.valRecvOnly {
+		return false
+	}
+	return true
 }
 
 // exportRankSummary builds the RankSummaryFact published in contractFact for an

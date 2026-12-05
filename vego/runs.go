@@ -35,8 +35,8 @@ import (
 
 // runsSet is a summary, or the out of a node.
 type runsSet struct {
-	top, ambient, format bool
-	methods, funcs       map[string]bool
+	top, ambient, format, unranked bool
+	methods, funcs                 map[string]bool
 }
 
 func newRunsSet() *runsSet { return &runsSet{methods: map[string]bool{}, funcs: map[string]bool{}} }
@@ -55,6 +55,7 @@ func (s *runsSet) join(o *runsSet) bool {
 	set(&s.top, o.top)
 	set(&s.ambient, o.ambient)
 	set(&s.format, o.format)
+	set(&s.unranked, o.unranked)
 	for k := range o.methods {
 		if !s.methods[k] {
 			s.methods[k], changed = true, true
@@ -160,18 +161,18 @@ func (s *runsSet) describe() string {
 
 // runsData is a summary as it travels in a fact.
 type runsData struct {
-	Top, Ambient, Format bool
-	Methods, Funcs       []string
+	Top, Ambient, Format, Unranked bool
+	Methods, Funcs                 []string
 }
 
 func (s *runsSet) data() runsData {
-	return runsData{Top: s.top, Ambient: s.ambient, Format: s.format,
+	return runsData{Top: s.top, Ambient: s.ambient, Format: s.format, Unranked: s.unranked,
 		Methods: slices.Sorted(mapKeysOf(s.methods)), Funcs: slices.Sorted(mapKeysOf(s.funcs))}
 }
 
 func (d runsData) set() *runsSet {
 	s := newRunsSet()
-	s.top, s.ambient, s.format = d.Top, d.Ambient, d.Format
+	s.top, s.ambient, s.format, s.unranked = d.Top, d.Ambient, d.Format, d.Unranked
 	for _, k := range d.Methods {
 		s.methods[k] = true
 	}
@@ -195,8 +196,10 @@ func (f *runsFact) String() string { return "runs(" + f.Runs.set().describe() + 
 // and exported functions, by signature. A call through a value in a package
 // that imports it may reach any of them.
 type runsIndexFact struct {
-	Methods map[string]runsData
-	Funcs   map[string]runsData
+	Methods         map[string]runsData
+	Funcs           map[string]runsData
+	UnrankedMethods map[string]bool
+	UnrankedFuncs   map[string]bool
 	// Ambient is the join of the summaries of the functions and methods
 	// with an exported name of the package that run code no call hands
 	// them, which code that cannot be followed may call (F14 of the review
@@ -326,13 +329,21 @@ func (pv *pkgVerifier) noteReadsHeld() {
 // implementations.
 func (pv *pkgVerifier) exportRuns() {
 	g := pv.callGraph()
-	index := &runsIndexFact{Methods: map[string]runsData{}, Funcs: map[string]runsData{}}
+	index := &runsIndexFact{
+		Methods:         map[string]runsData{},
+		Funcs:           map[string]runsData{},
+		UnrankedMethods: map[string]bool{},
+		UnrankedFuncs:   map[string]bool{},
+	}
 	methods, funcs := map[string]*runsSet{}, map[string]*runsSet{}
 	joinAt := func(m map[string]*runsSet, key string, s *runsSet) {
 		if m[key] == nil {
 			m[key] = newRunsSet()
 		}
 		m[key].join(s)
+	}
+	nodeUnranked := func(node *callNode, s *runsSet) bool {
+		return !s.empty() && (!pv.callNodeRankBounded(node) || s.unranked || s.top || s.ambient || s.format)
 	}
 	for _, fn := range pv.order {
 		node := g.byObj[fn.obj]
@@ -342,15 +353,27 @@ func (pv *pkgVerifier) exportRuns() {
 		s := pv.summaryOf(node)
 		sig := fn.obj.Type().(*types.Signature)
 		if fn.obj.Exported() {
-			pv.pass.ExportObjectFact(fn.obj, &runsFact{Runs: s.data()})
+			d := s.data()
+			unranked := nodeUnranked(node, s)
+			d.Unranked = unranked
+			pv.pass.ExportObjectFact(fn.obj, &runsFact{Runs: d})
 			if sig.Recv() != nil {
-				joinAt(methods, fn.obj.Name()+"|"+canonSig(withoutRecv(sig)), s)
+				key := fn.obj.Name() + "|" + canonSig(withoutRecv(sig))
+				joinAt(methods, key, s)
+				if unranked {
+					index.UnrankedMethods[key] = true
+				}
 			}
 		}
 	}
 	for _, escape := range g.escapes {
 		if sig := signatureOf(escape.t); sig != nil {
-			joinAt(funcs, canonSig(sig), pv.summaryOf(escape.node))
+			s := pv.summaryOf(escape.node)
+			key := canonSig(sig)
+			joinAt(funcs, key, s)
+			if nodeUnranked(escape.node, s) {
+				index.UnrankedFuncs[key] = true
+			}
 		}
 	}
 	ambient := newRunsSet()
@@ -402,6 +425,7 @@ func (pv *pkgVerifier) importedRuns(fn *types.Func) *runsSet {
 func (pv *pkgVerifier) visibleIndex() (methods, funcs map[string]*runsSet) {
 	if pv.indexMethods == nil {
 		pv.indexMethods, pv.indexFuncs = map[string]*runsSet{}, map[string]*runsSet{}
+		pv.indexUnrankedMethods, pv.indexUnrankedFuncs = map[string]bool{}, map[string]bool{}
 		for _, published := range pv.pass.AllPackageFacts() {
 			fact, ok := published.Fact.(*runsIndexFact)
 			if !ok || published.Package == pv.pass.Pkg {
@@ -418,6 +442,16 @@ func (pv *pkgVerifier) visibleIndex() (methods, funcs map[string]*runsSet) {
 					pv.indexFuncs[k] = newRunsSet()
 				}
 				pv.indexFuncs[k].join(d.set())
+			}
+			for k, unranked := range fact.UnrankedMethods {
+				if unranked {
+					pv.indexUnrankedMethods[k] = true
+				}
+			}
+			for k, unranked := range fact.UnrankedFuncs {
+				if unranked {
+					pv.indexUnrankedFuncs[k] = true
+				}
 			}
 		}
 	}
@@ -447,10 +481,10 @@ func (pv *pkgVerifier) visibleAmbient() *runsSet {
 // ambientAt adds, at a call that may enter code that cannot be followed,
 // what a function of another package that runs code no call hands it may
 // run of this package, since that code may call it.
-func (pv *pkgVerifier) ambientAt(call *ast.CallExpr, text string, unresolved func(*ast.CallExpr, string, string, []*callNode)) {
+func (pv *pkgVerifier) ambientAt(call *ast.CallExpr, text string, unresolved func(*ast.CallExpr, string, string, []*callNode, rankEdgeKind)) {
 	if ak := pv.visibleAmbient(); !ak.empty() {
 		unresolved(call, text, fmt.Sprintf("code that cannot be followed may run there, and may call a function of a package this one imports "+
-			"that runs code it holds that no call hands it, and may run %s\nBreak the cycle, or keep what it may reach from calling back", ak.describe()), pv.targetsOf(ak))
+			"that runs code it holds that no call hands it, and may run %s\nBreak the cycle, or keep what it may reach from calling back", ak.describe()), pv.targetsOf(ak), rankUnranked)
 	}
 }
 
@@ -488,7 +522,7 @@ func (pv *pkgVerifier) implsOf(methodKey, funcKey string) *runsSet {
 func (pv *pkgVerifier) implsOfUncached(methodKey, funcKey string) *runsSet {
 	methods, funcs := pv.visibleIndex()
 	var found *runsSet
-	add := func(m map[string]*runsSet, key string, hasPrefix bool) {
+	add := func(m map[string]*runsSet, unranked map[string]bool, key string, hasPrefix bool) {
 		prefix, sig := "", key
 		if hasPrefix {
 			if name, rest, ok := strings.Cut(key, "|"); ok {
@@ -507,14 +541,31 @@ func (pv *pkgVerifier) implsOfUncached(methodKey, funcKey string) *runsSet {
 					found = newRunsSet()
 				}
 				found.join(s)
+				if unranked[k] {
+					found.unranked = true
+				}
+			}
+		}
+		for k := range unranked {
+			kp, ks := "", k
+			if hasPrefix {
+				if name, rest, ok := strings.Cut(k, "|"); ok {
+					kp, ks = name+"|", rest
+				}
+			}
+			if kp == prefix && sigMeets(ks, sig) {
+				if found == nil {
+					found = newRunsSet()
+				}
+				found.unranked = true
 			}
 		}
 	}
 	if methodKey != "" {
-		add(methods, methodKey, true)
+		add(methods, pv.indexUnrankedMethods, methodKey, true)
 	}
 	if funcKey != "" {
-		add(funcs, funcKey, false)
+		add(funcs, pv.indexUnrankedFuncs, funcKey, false)
 	}
 	return found
 }
@@ -539,6 +590,9 @@ func (pv *pkgVerifier) closed(s *runsSet) *runsSet {
 func (pv *pkgVerifier) closedUncached(s *runsSet) *runsSet {
 	c := newRunsSet()
 	c.join(s)
+	if c.top || c.ambient || c.format {
+		c.unranked = true
+	}
 	done := map[string]bool{}
 	for changed := true; changed; {
 		changed = false
@@ -553,6 +607,10 @@ func (pv *pkgVerifier) closedUncached(s *runsSet) *runsSet {
 				done["f"+k] = true
 				changed = c.join(pv.implsOf("", k)) || changed
 			}
+		}
+		if (c.top || c.ambient || c.format) && !c.unranked {
+			c.unranked = true
+			changed = true
 		}
 	}
 	return c
@@ -641,7 +699,7 @@ func keyOfFunc(sig *types.Signature) string {
 // a function key: their summaries join the node's out, and the call reaches
 // what they may run of this package.
 func (pv *pkgVerifier) implsAt(call *ast.CallExpr, node *callNode, out *runsSet, methodKey, funcKey, text, why string,
-	unresolved func(*ast.CallExpr, string, string, []*callNode)) {
+	callRank rankEdgeKind, unresolved func(*ast.CallExpr, string, string, []*callNode, rankEdgeKind)) {
 	if methodKey == "" && funcKey == "" {
 		return
 	}
@@ -658,9 +716,14 @@ func (pv *pkgVerifier) implsAt(call *ast.CallExpr, node *callNode, out *runsSet,
 	// implementation that is not verified, which runs what it holds under
 	// the assumption about code that is not verified.
 	reach := pv.closed(impls)
-	unresolved(call, text, fmt.Sprintf("%s, which may run %s\nBreak the cycle, or keep what it may reach from calling back", why, reach.describe()), pv.targetsOf(reach))
+	rk := callRank
+	if reach.unranked {
+		rk = rankUnranked
+		out.unranked = true
+	}
+	unresolved(call, text, fmt.Sprintf("%s, which may run %s\nBreak the cycle, or keep what it may reach from calling back", why, reach.describe()), pv.targetsOf(reach), rk)
 	if impls.top && impls.ambient {
-		unresolved(call, text, why+", which hands code it holds that the call does not hand it to code that cannot be followed\nBreak the cycle, or keep what it may reach from calling back", pv.anythingTargets())
+		unresolved(call, text, why+", which hands code it holds that the call does not hand it to code that cannot be followed\nBreak the cycle, or keep what it may reach from calling back", pv.anythingTargets(), rankUnranked)
 	}
 }
 
@@ -669,7 +732,7 @@ func (pv *pkgVerifier) implsAt(call *ast.CallExpr, node *callNode, out *runsSet,
 // it; of a method of another package's type, what a call of it with the
 // receiver would run, since the value holds the receiver. Verified code is
 // refused the second (madeAs), but a body that is not verified may take it.
-func (pv *pkgVerifier) methodValueTaken(sel *ast.SelectorExpr, out *runsSet, unresolved func(*ast.CallExpr, string, string, []*callNode)) {
+func (pv *pkgVerifier) methodValueTaken(sel *ast.SelectorExpr, out *runsSet, unresolved func(*ast.CallExpr, string, string, []*callNode, rankEdgeKind)) {
 	selection := pv.info.Selections[sel]
 	if selection == nil || selection.Kind() != types.MethodVal {
 		return
@@ -688,7 +751,7 @@ func (pv *pkgVerifier) methodValueTaken(sel *ast.SelectorExpr, out *runsSet, unr
 	origin := pv.originOf(method)
 	call := &ast.CallExpr{Fun: sel, Lparen: sel.End(), Rparen: sel.End()}
 	pv.handedCode(call, method.Type().(*types.Signature), pv.entryFor(origin.FullName()), origin.Pkg(), false, true, origin.FullName(), false,
-		"the method value "+types.ExprString(sel), unresolved)
+		"the method value "+types.ExprString(sel), rankUnranked, unresolved)
 }
 
 // outWithoutBody adds what a call of a function of the package without a

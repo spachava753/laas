@@ -219,7 +219,7 @@ func visitAny(i int) {}
 // @Ensures True
 func relayAll(i int) {
 	vs := []Visitor{visitAny}
-	vs[0](i) // want `this call may not end: relayAll calls vs\[0\]\(i\) at named.go:\d+:\d+, which may run relayAll`
+	vs[0](i) // want `this call may not end: relayAll calls vs\[0\]\(i\) at named.go:\d+:\d+, which may run \(\*box\)\.relay, \(\*box\)\.relay calls b\.f\(i\) at named.go:\d+:\d+, which may run relayAll`
 }
 
 // spread hands each a function that calls a value.
@@ -229,7 +229,7 @@ func relayAll(i int) {
 func spread(i int) {
 	// What relayAll calls through a value may be spread itself, which is
 	// made into a value below.
-	each(i, relayAll) // want `this call may not end: spread calls relayAll at named.go:\d+:\d+, relayAll calls vs\[0\]\(i\) at named.go:\d+:\d+, which may run spread`
+	each(i, relayAll) // want `this call may not end: spread calls relayAll at named.go:\d+:\d+, relayAll calls vs\[0\]\(i\) at named.go:\d+:\d+, which may run \(\*box\)\.relay, \(\*box\)\.relay calls b\.f\(i\) at named.go:\d+:\d+, which may run spread`
 }
 
 // Spreads makes spread into a value.

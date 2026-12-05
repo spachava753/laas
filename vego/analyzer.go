@@ -936,8 +936,13 @@ type pkgVerifier struct {
 	// one imports.
 	walking                  *callNode
 	indexMethods, indexFuncs map[string]*runsSet
+	indexUnrankedMethods     map[string]bool
+	indexUnrankedFuncs       map[string]bool
 	linkTargets              map[string]string
 	ambientKeys              *runsSet
+	// errOrigins caches the pure-AST/CFG error-origin analysis used by
+	// callgraph.go (D7); see errorigins.go.
+	errOrigins *pkgErrOrigins
 	// runsCache, implsCache, closedCache, and targetsCache keep what runs.go
 	// computes once for a package; a summary is never changed once made.
 	runsCache    map[*types.Func]*runsSet

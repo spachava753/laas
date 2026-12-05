@@ -389,10 +389,12 @@ func (v *fnVerifier) newError(call *ast.CallExpr, st *state, guard []*logic.Term
 	case wrapsNothing:
 		v.noteTree(st, errorTree{err: created})
 	case wrapsOperand:
-		wraps := values[wrapped][0]
+		var wraps *logic.Term
 		if t := v.concreteErrorType(wrapped, -1); t != nil {
 			// What %w wraps is the error that holds the value (F33).
 			wraps = v.typedError(wrapped, t, values[wrapped], st, guard)
+		} else {
+			wraps = values[wrapped][0]
 		}
 		v.noteTree(st, errorTree{err: created, wraps: wraps})
 	}

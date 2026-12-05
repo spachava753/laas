@@ -9,8 +9,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-
-	"golang.org/x/tools/go/types/typeutil"
 )
 
 // The call graph of a package says which of its functions a call may lead
@@ -80,12 +78,26 @@ type callNode struct {
 	out bool
 }
 
+// rankEdgeKind classifies how a call-graph edge affects the value-rank measure
+// on a cycle containing an unresolved edge (F44 Step 2).
+//   - rankUnranked (0): may amplify or break the value-rank measure.
+//   - rankPreserve: caller is strictly rank-bounded and this hop preserves rank.
+//   - rankStrict: caller is strictly rank-bounded and this hop strictly decreases rank.
+type rankEdgeKind uint8
+
+const (
+	rankUnranked rankEdgeKind = iota
+	rankPreserve
+	rankStrict
+)
+
 // callEdge is a call or a use of a function in a body.
 type callEdge struct {
 	to       *callNode
 	at       token.Pos
 	text     string
 	resolved bool
+	rank     rankEdgeKind
 	// why says, for an edge into code of another package that only the
 	// types allow, what lets that code reach the target.
 	why string
@@ -685,36 +697,50 @@ func (pv *pkgVerifier) walkBody(node *callNode, body *ast.BlockStmt) {
 		bound, _ = literalUses(pv.info, node.fn.decl.Body)
 	}
 	seenEdges := map[edgeKey]bool{}
-	seenSites := map[*ast.CallExpr]map[*callNode]bool{}
-	edge := func(to *callNode, at token.Pos, text string, resolved bool) callEdge {
-		e := callEdge{to: to, at: at, text: text, resolved: resolved}
+	edgeIdx := map[edgeKey]int{}
+	siteIdx := map[*ast.CallExpr]map[*callNode]int{}
+	nodeRanked := pv.callNodeRankBounded(node)
+	callRank := rankUnranked
+	if nodeRanked {
+		callRank = rankPreserve
+	}
+	edge := func(to *callNode, at token.Pos, text string, resolved bool, rk rankEdgeKind) callEdge {
+		e := callEdge{to: to, at: at, text: text, resolved: resolved, rank: rk}
 		k := edgeKey{to, resolved}
-		if !seenEdges[k] {
+		if idx, seen := edgeIdx[k]; !seen {
+			edgeIdx[k] = len(node.edges)
 			seenEdges[k] = true
 			node.edges = append(node.edges, e)
 			if resolved {
 				node.resolved = append(node.resolved, e)
 			}
+		} else if e.rank < node.edges[idx].rank {
+			node.edges[idx] = e
 		}
 		return e
 	}
-	unresolved := func(call *ast.CallExpr, text, why string, targets []*callNode) {
+	unresolved := func(call *ast.CallExpr, text, why string, targets []*callNode, rk rankEdgeKind) {
 		class := pv.edgeClass(call, text)
-		siteSeen := seenSites[call]
-		if siteSeen == nil {
-			siteSeen = map[*callNode]bool{}
-			seenSites[call] = siteSeen
+		sIdx := siteIdx[call]
+		if sIdx == nil {
+			sIdx = map[*callNode]int{}
+			siteIdx[call] = sIdx
 		}
 		for _, to := range targets {
-			e := callEdge{to: to, at: call.Pos(), text: text, why: why, class: class}
+			e := callEdge{to: to, at: call.Pos(), text: text, why: why, class: class, rank: rk}
 			k := edgeKey{to, false}
-			if !seenEdges[k] {
+			if idx, seen := edgeIdx[k]; !seen {
+				edgeIdx[k] = len(node.edges)
 				seenEdges[k] = true
 				node.edges = append(node.edges, e)
+			} else if e.rank < node.edges[idx].rank {
+				node.edges[idx] = e
 			}
-			if !siteSeen[to] {
-				siteSeen[to] = true
+			if idx, seen := sIdx[to]; !seen {
+				sIdx[to] = len(g.sites[call])
 				g.sites[call] = append(g.sites[call], e)
+			} else if e.rank < g.sites[call][idx].rank {
+				g.sites[call][idx] = e
 			}
 		}
 	}
@@ -744,7 +770,7 @@ func (pv *pkgVerifier) walkBody(node *callNode, body *ast.BlockStmt) {
 		case *ast.Ident:
 			if named, ok := pv.info.Uses[n].(*types.Func); ok {
 				if to := g.byObj[named.Origin()]; to != nil {
-					edge(to, n.Pos(), named.Name(), true)
+					edge(to, n.Pos(), named.Name(), true, callRank)
 				}
 			}
 		case *ast.RangeStmt:
@@ -752,17 +778,17 @@ func (pv *pkgVerifier) walkBody(node *callNode, body *ast.BlockStmt) {
 				sig := signatureOf(pv.info.TypeOf(n.X))
 				out.addFunc(sig)
 				for _, to := range pv.valuesMatching(sig) {
-					edge(to, n.Pos(), "range over "+types.ExprString(n.X), false)
+					edge(to, n.Pos(), "range over "+types.ExprString(n.X), false, rankUnranked)
 				}
 				if ak := pv.visibleAmbient(); !ak.empty() {
 					for _, to := range pv.targetsOf(ak) {
-						edge(to, n.Pos(), "range over "+types.ExprString(n.X), false)
+						edge(to, n.Pos(), "range over "+types.ExprString(n.X), false, rankUnranked)
 					}
 				}
 				if impls := pv.implsOf("", keyOfFunc(sig)); impls != nil {
 					out.join(impls)
 					for _, to := range pv.targetsOf(pv.closed(impls)) {
-						edge(to, n.Pos(), "range over "+types.ExprString(n.X), false)
+						edge(to, n.Pos(), "range over "+types.ExprString(n.X), false, rankUnranked)
 					}
 				}
 			}
@@ -770,7 +796,7 @@ func (pv *pkgVerifier) walkBody(node *callNode, body *ast.BlockStmt) {
 			text := types.ExprString(n)
 			for _, method := range pv.formattedMethods(n) {
 				if to := g.byObj[method.Origin()]; to != nil {
-					edge(to, n.Pos(), "formats with "+text, true)
+					edge(to, n.Pos(), "formats with "+text, true, callRank)
 				}
 			}
 			tv := pv.info.Types[n.Fun]
@@ -786,14 +812,14 @@ func (pv *pkgVerifier) walkBody(node *callNode, body *ast.BlockStmt) {
 			if w := pv.encoderInPlace(n); w != nil && verifiedNode {
 				node.out = true
 				encode := pv.staticCalleeAt(n)
-				pv.handedCode(n, encode.Type().(*types.Signature), pv.entryFor(encode.FullName()), encode.Pkg(), false, false, encode.FullName(), false, text, unresolved)
+				pv.handedCode(n, encode.Type().(*types.Signature), pv.entryFor(encode.FullName()), encode.Pkg(), false, false, encode.FullName(), false, text, rankUnranked, unresolved)
 				wt := pv.info.TypeOf(w)
 				if obj, _, _ := types.LookupFieldOrMethod(wt, true, pv.pass.Pkg, "Write"); obj != nil {
 					method := obj.(*types.Func)
 					if isIface(wt) {
-						unresolved(n, text, "", pv.methodsMatching("Write", withoutRecv(method.Type().(*types.Signature))))
+						unresolved(n, text, "", pv.methodsMatching("Write", withoutRecv(method.Type().(*types.Signature))), rankUnranked)
 					} else if to := g.byObj[method.Origin()]; to != nil {
-						edge(to, n.Pos(), text, true)
+						edge(to, n.Pos(), text, true, callRank)
 					}
 				}
 				// What w is, as an argument written out, is walked as any
@@ -806,15 +832,15 @@ func (pv *pkgVerifier) walkBody(node *callNode, body *ast.BlockStmt) {
 			if _, limit, limited := pv.decoderInPlace(n); limited && verifiedNode {
 				node.out = true
 				decode := pv.staticCalleeAt(n)
-				pv.handedCode(n, decode.Type().(*types.Signature), pv.entryFor(decode.FullName()), decode.Pkg(), false, false, decode.FullName(), false, text, unresolved)
+				pv.handedCode(n, decode.Type().(*types.Signature), pv.entryFor(decode.FullName()), decode.Pkg(), false, false, decode.FullName(), false, text, rankUnranked, unresolved)
 				r := limit.Args[0]
 				rt := pv.info.TypeOf(r)
 				if obj, _, _ := types.LookupFieldOrMethod(rt, true, pv.pass.Pkg, "Read"); obj != nil {
 					method := obj.(*types.Func)
 					if isIface(rt) {
-						unresolved(n, text, "", pv.methodsMatching("Read", withoutRecv(method.Type().(*types.Signature))))
+						unresolved(n, text, "", pv.methodsMatching("Read", withoutRecv(method.Type().(*types.Signature))), rankUnranked)
 					} else if to := g.byObj[method.Origin()]; to != nil {
-						edge(to, n.Pos(), text, true)
+						edge(to, n.Pos(), text, true, callRank)
 					}
 				}
 				return true
@@ -839,10 +865,16 @@ func (pv *pkgVerifier) walkBody(node *callNode, body *ast.BlockStmt) {
 						}
 						why := fmt.Sprintf("%s is handed %s, which it calls under Calls", callee.Name(), types.ExprString(b.expr))
 						if handed == nil {
-							unresolved(n, text, why, pv.valuesMatching(cb.sig))
+							cbRk := callRank
+							cbOut := newRunsSet()
+							cbOut.addFunc(cb.sig)
+							if pv.closed(cbOut).unranked {
+								cbRk = rankUnranked
+							}
+							unresolved(n, text, why, pv.valuesMatching(cb.sig), cbRk)
 						}
 						for param := range cb.sig.Params().Variables() {
-							unresolved(n, text, why, pv.codeTargets(param.Type(), map[types.Type]bool{}))
+							unresolved(n, text, why, pv.codeTargets(param.Type(), map[types.Type]bool{}), rankUnranked)
 						}
 					}
 				}
@@ -869,7 +901,7 @@ func (pv *pkgVerifier) walkBody(node *callNode, body *ast.BlockStmt) {
 					// the code its arguments and receiver hold.
 					origin := pv.originOf(callee)
 					pv.handedCode(n, callee.Type().(*types.Signature), pv.entryFor(origin.FullName()), origin.Pkg(),
-						errorConstructor(callee) && callee.Name() == "Errorf", true, origin.FullName(), false, text, unresolved)
+						errorConstructor(callee) && callee.Name() == "Errorf", true, origin.FullName(), false, text, callRank, unresolved)
 				}
 				break
 			}
@@ -897,22 +929,22 @@ func (pv *pkgVerifier) walkBody(node *callNode, body *ast.BlockStmt) {
 				}
 			}
 			node.out = true
-			pv.valueCallArguments(n, text, unresolved)
+			pv.valueCallArguments(n, text, callRank, unresolved)
 			if method, _ := throughValue(pv.info, n); method != nil {
 				out.addMethod(method)
-				unresolved(n, text, "", pv.methodsMatching(method.Name(), withoutRecv(method.Type().(*types.Signature))))
+				unresolved(n, text, "", pv.methodsMatching(method.Name(), withoutRecv(method.Type().(*types.Signature))), callRank)
 				key := ""
 				if method.Exported() {
 					key = method.Name() + "|" + canonSig(withoutRecv(method.Type().(*types.Signature)))
 				}
-				pv.implsAt(n, node, out, key, "", text, fmt.Sprintf("a method %s of a type of a package this one imports may be what %s runs", method.Name(), text), unresolved)
+				pv.implsAt(n, node, out, key, "", text, fmt.Sprintf("a method %s of a type of a package this one imports may be what %s runs", method.Name(), text), callRank, unresolved)
 				pv.ambientAt(n, text, unresolved)
 				break
 			}
 			sig := signatureOf(pv.info.TypeOf(n.Fun))
 			out.addFunc(sig)
-			unresolved(n, text, "", pv.valuesMatching(sig))
-			pv.implsAt(n, node, out, "", keyOfFunc(sig), text, fmt.Sprintf("a function of a package this one imports may be what %s calls", text), unresolved)
+			unresolved(n, text, "", pv.valuesMatching(sig), callRank)
+			pv.implsAt(n, node, out, "", keyOfFunc(sig), text, fmt.Sprintf("a function of a package this one imports may be what %s calls", text), callRank, unresolved)
 			pv.ambientAt(n, text, unresolved)
 		}
 		return true
@@ -924,7 +956,7 @@ func (pv *pkgVerifier) walkBody(node *callNode, body *ast.BlockStmt) {
 // call's arguments hold: it may be code of another package. A type entry
 // of the trust file for the method or the function type may claim what it
 // finds on them, as an entry for a function does.
-func (pv *pkgVerifier) valueCallArguments(call *ast.CallExpr, text string, unresolved func(*ast.CallExpr, string, string, []*callNode)) {
+func (pv *pkgVerifier) valueCallArguments(call *ast.CallExpr, text string, callRank rankEdgeKind, unresolved func(*ast.CallExpr, string, string, []*callNode, rankEdgeKind)) {
 	var sig *types.Signature
 	var entry *trustEntry
 	var from *types.Package
@@ -943,7 +975,7 @@ func (pv *pkgVerifier) valueCallArguments(call *ast.CallExpr, text string, unres
 	if sig == nil {
 		return
 	}
-	pv.handedCode(call, sig, entry, from, false, false, who, inSource, text, unresolved)
+	pv.handedCode(call, sig, entry, from, false, false, who, inSource, text, callRank, unresolved)
 }
 
 // handedCode adds what code of another package may run of what a call
@@ -955,7 +987,7 @@ func (pv *pkgVerifier) valueCallArguments(call *ast.CallExpr, text string, unres
 // the analysed module, whose contract is written in source and can claim
 // nothing of the kind.
 func (pv *pkgVerifier) handedCode(call *ast.CallExpr, sig *types.Signature, entry *trustEntry, from *types.Package, errorf, withReceiver bool,
-	who string, inSource bool, text string, unresolved func(*ast.CallExpr, string, string, []*callNode)) {
+	who string, inSource bool, text string, callRank rankEdgeKind, unresolved func(*ast.CallExpr, string, string, []*callNode, rankEdgeKind)) {
 	// The node of this package that makes the call, and what it runs of
 	// code from outside the package (runs.go).
 	node := pv.walking
@@ -987,7 +1019,7 @@ func (pv *pkgVerifier) handedCode(call *ast.CallExpr, sig *types.Signature, entr
 					fmt.Sprintf("a generic function may run the methods of a value of its type argument %s, and of what such a value holds, "+
 						"through its constraint, through an interface, or by reflection\n"+
 						"if %s runs no method of a value of type %s, add \"asserts: {%s: []}\" to its entry in %s, or call it with a type that has no methods",
-						params.At(i).Obj().Name(), who, params.At(i).Obj().Name(), params.At(i).Obj().Name(), TrustFileName), targets)
+						params.At(i).Obj().Name(), who, params.At(i).Obj().Name(), params.At(i).Obj().Name(), TrustFileName), targets, rankUnranked)
 			}
 		}
 	}
@@ -1059,6 +1091,9 @@ func (pv *pkgVerifier) handedCode(call *ast.CallExpr, sig *types.Signature, entr
 			out.join(sum)
 		}
 		reach = pv.closed(sum)
+		if out != nil && reach.unranked {
+			out.unranked = true
+		}
 		// The keys are intersected with the strict reading of each operand
 		// unless the summary is ambient.
 		if sum.ambient {
@@ -1066,10 +1101,10 @@ func (pv *pkgVerifier) handedCode(call *ast.CallExpr, sig *types.Signature, entr
 			// call hands it: code it reads from memory that the call did
 			// not hand it may be code of this package too.
 			unintersected = true
-			unresolved(call, text, fmt.Sprintf("%s may run %s, and code of the package may be what it runs\nBreak the cycle, or keep what it may reach from calling back", who, reach.describe()), pv.targetsOf(reach))
+			unresolved(call, text, fmt.Sprintf("%s may run %s, and code of the package may be what it runs\nBreak the cycle, or keep what it may reach from calling back", who, reach.describe()), pv.targetsOf(reach), rankUnranked)
 		}
 		if sum.top && sum.ambient {
-			unresolved(call, text, fmt.Sprintf("%s hands code it reads from package-level variables to code that cannot be followed\nBreak the cycle, or keep what it may reach from calling back", who), pv.anythingTargets())
+			unresolved(call, text, fmt.Sprintf("%s hands code it reads from package-level variables to code that cannot be followed\nBreak the cycle, or keep what it may reach from calling back", who), pv.anythingTargets(), rankUnranked)
 		}
 	}
 	// What the entry claims the function finds on what it is given; a
@@ -1132,9 +1167,24 @@ func (pv *pkgVerifier) handedCode(call *ast.CallExpr, sig *types.Signature, entr
 	// verified caller by way of another package. A verified function of
 	// this package calls only functions with contracts, verified or trusted,
 	// so the callee is one of those, and none of these routes is open.
+	errOrigs := make([]errOriginResult, len(operands))
 	handsCode := false
-	for _, arg := range operands {
-		handsCode = handsCode || !pv.knownAtCall(arg) && holdsCode(typeOfOperand(arg), map[types.Type]bool{})
+	for i, arg := range operands {
+		eo := pv.errorOriginAtCall(arg, verifiedNode)
+		errOrigs[i] = eo
+		if eo.known && len(eo.concrete) == 0 {
+			continue
+		}
+		if eo.known && len(eo.concrete) > 0 {
+			for _, ct := range eo.concrete {
+				if holdsCode(ct, map[types.Type]bool{}) || len(pv.concreteMethods(ct, map[types.Type]bool{})) > 0 {
+					handsCode = true
+					break
+				}
+			}
+			continue
+		}
+		handsCode = handsCode || holdsCode(typeOfOperand(arg), map[types.Type]bool{})
 	}
 	ambient := withReceiver && (entry == nil && (handsCode && (sum == nil || !sum.empty()) || sum != nil && sum.ambient) || entry != nil && handsCode && (len(entry.runs) > 0 || len(entry.keeps) > 0 || len(entry.calls) > 0 || len(entry.formats) > 0 || len(entry.encodes) > 0 || len(entry.decodes) > 0))
 	// The edges of what the call runs come first, so that a cycle names
@@ -1145,9 +1195,10 @@ func (pv *pkgVerifier) handedCode(call *ast.CallExpr, sig *types.Signature, entr
 			pv.ambientAt(call, text, unresolved)
 		}
 	}()
-	for _, arg := range operands {
+	for opIdx, arg := range operands {
 		inner := ast.Unparen(arg)
 		named, method := pv.valueFormOf(inner)
+		errOrig := errOrigs[opIdx]
 		switch {
 		case handed[inner]:
 			// A handed literal is part of the body, and a handed function
@@ -1157,7 +1208,13 @@ func (pv *pkgVerifier) handedCode(call *ast.CallExpr, sig *types.Signature, entr
 			// hands the value over, but the body of a trusted function of
 			// the package, which nobody verifies, is walked only here.
 			if named, method := pv.valueFormOf(inner); named == nil && method == nil && asLit(inner) == nil {
-				unresolved(call, fmt.Sprintf("hands %s to %s", types.ExprString(arg), text), "", pv.valuesMatching(signatureOf(pv.info.TypeOf(inner))))
+				cbRk := callRank
+				cbOut := newRunsSet()
+				cbOut.addFunc(signatureOf(pv.info.TypeOf(inner)))
+				if pv.closed(cbOut).unranked {
+					cbRk = rankUnranked
+				}
+				unresolved(call, fmt.Sprintf("hands %s to %s", types.ExprString(arg), text), "", pv.valuesMatching(signatureOf(pv.info.TypeOf(inner))), cbRk)
 				if out != nil {
 					out.addFunc(signatureOf(pv.info.TypeOf(inner)))
 				}
@@ -1165,9 +1222,12 @@ func (pv *pkgVerifier) handedCode(call *ast.CallExpr, sig *types.Signature, entr
 		case paramOf[arg] != nil && byTypeParams[paramOf[arg]]:
 			// The entry claims that it runs nothing of what the parameter
 			// holds.
-		case pv.knownAtCall(arg):
+		case errOrig.known && len(errOrig.concrete) == 0:
 			// An error of known origin holds a type of the standard
 			// library, and nothing of this package.
+			if verifiedNode && len(errOrig.relyKeys) > 0 {
+				pv.rely(errOrig.relyKeys)
+			}
 		case encodedArgs[arg] && verifiedNode:
 			// It hands nothing of the package that can run: the walk of
 			// encoding/json refuses in a verified function every type whose
@@ -1189,23 +1249,45 @@ func (pv *pkgVerifier) handedCode(call *ast.CallExpr, sig *types.Signature, entr
 					own[node] = true
 				}
 			}
+			var fTargets []*callNode
+			if errOrig.known && len(errOrig.concrete) > 0 {
+				if verifiedNode && len(errOrig.relyKeys) > 0 {
+					pv.rely(errOrig.relyKeys)
+				}
+				for _, ct := range errOrig.concrete {
+					fTargets = append(fTargets, pv.formatTargets(ct, map[types.Type]bool{})...)
+				}
+			} else {
+				fTargets = pv.formatTargets(pv.info.TypeOf(arg), map[types.Type]bool{})
+			}
 			unresolved(call, "formats with "+text, fmt.Sprintf("formatting %s runs the methods String, Error, Format, and GoString of what it holds, "+
 				"through exported fields and, for an interface value, of any type of the package", types.ExprString(arg)),
-				slices.DeleteFunc(pv.formatTargets(pv.info.TypeOf(arg), map[types.Type]bool{}), func(n *callNode) bool { return own[n] }))
+				slices.DeleteFunc(fTargets, func(n *callNode) bool { return own[n] }), rankUnranked)
 		case g(pv).lits[asLit(inner)] != nil:
 			// A literal written here is the code the argument holds.
-			unresolved(call, fmt.Sprintf("hands the function literal to %s", text), "", []*callNode{g(pv).lits[asLit(inner)]})
+			unresolved(call, fmt.Sprintf("hands the function literal to %s", text), "", []*callNode{g(pv).lits[asLit(inner)]}, callRank)
 		case claim != nil && paramOf[arg] != nil && claimFor(claim, paramOf[arg]) != nil:
 			// The entry claims what the function finds on it.
-			if out != nil && holdsCode(typeOfOperand(arg), map[types.Type]bool{}) {
+			claimedOut := newRunsSet()
+			if holdsCode(typeOfOperand(arg), map[types.Type]bool{}) {
 				seen := map[types.Type]bool{}
-				out.addClaimed(paramOf[arg].Type(), seen)
+				claimedOut.addClaimed(paramOf[arg].Type(), seen)
 				for _, t := range claimFor(claim, paramOf[arg]) {
-					out.addClaimed(t, seen)
+					claimedOut.addClaimed(t, seen)
+				}
+				if out != nil {
+					out.join(claimedOut)
+				}
+			}
+			claimRk := callRank
+			if !claimedOut.empty() && pv.closed(claimedOut).unranked {
+				claimRk = rankUnranked
+				if out != nil {
+					out.unranked = true
 				}
 			}
 			unresolved(call, fmt.Sprintf("hands %s to %s", types.ExprString(arg), text), "",
-				pv.claimedTargets(paramOf[arg], claimFor(claim, paramOf[arg])))
+				pv.claimedTargets(paramOf[arg], claimFor(claim, paramOf[arg])), claimRk)
 		case named != nil || method != nil:
 			// So is a function or a method named here.
 			target := named
@@ -1213,7 +1295,7 @@ func (pv *pkgVerifier) handedCode(call *ast.CallExpr, sig *types.Signature, entr
 				target = method
 			}
 			if to := g(pv).byObj[target.Origin()]; to != nil {
-				unresolved(call, fmt.Sprintf("hands %s to %s", types.ExprString(arg), text), "", []*callNode{to})
+				unresolved(call, fmt.Sprintf("hands %s to %s", types.ExprString(arg), text), "", []*callNode{to}, callRank)
 			}
 		case withReceiver && entry == nil && errIfaces != nil && len(call.Args) > 0 && arg == call.Args[0]:
 			// errors.Is, errors.As, errors.AsType, and errors.Unwrap call
@@ -1228,10 +1310,10 @@ func (pv *pkgVerifier) handedCode(call *ast.CallExpr, sig *types.Signature, entr
 				for m := range iface.Underlying().(*types.Interface).Methods() {
 					key := m.Name() + "|" + canonSig(withoutRecv(m.Type().(*types.Signature)))
 					pv.implsAt(call, pv.walking, out, key, "", fmt.Sprintf("hands %s to %s", types.ExprString(arg), text),
-						fmt.Sprintf("a method %s of a type of a package this one imports may be what %s runs", m.Name(), text), unresolved)
+						fmt.Sprintf("a method %s of a type of a package this one imports may be what %s runs", m.Name(), text), rankUnranked, unresolved)
 				}
 			}
-			unresolved(call, fmt.Sprintf("hands %s to %s", types.ExprString(arg), text), "", targets)
+			unresolved(call, fmt.Sprintf("hands %s to %s", types.ExprString(arg), text), "", targets, rankUnranked)
 		case withReceiver && entry == nil && errIfaces != nil && verifiedNode && len(call.Args) > 1 && arg == call.Args[1]:
 			// In a verified function, errorsIs and errorsAs require the first
 			// argument to have a known origin, whose Is/As methods do not call
@@ -1247,7 +1329,18 @@ func (pv *pkgVerifier) handedCode(call *ast.CallExpr, sig *types.Signature, entr
 				// handed.
 				out.top = true
 			}
-			targets := pv.codeTargets(t, map[types.Type]bool{})
+			var targets []*callNode
+			if errOrig.known && len(errOrig.concrete) > 0 {
+				if verifiedNode && len(errOrig.relyKeys) > 0 {
+					pv.rely(errOrig.relyKeys)
+				}
+				for _, ct := range errOrig.concrete {
+					targets = append(targets, pv.concreteMethods(ct, map[types.Type]bool{})...)
+					targets = append(targets, pv.codeTargets(ct, map[types.Type]bool{})...)
+				}
+			} else {
+				targets = pv.codeTargets(t, map[types.Type]bool{})
+			}
 			why := fmt.Sprintf("%s holds an interface value or a function value, which may hold a value of any type of the package or any function it lets out, "+
 				"and code of another package may call that, or an exported method of it, by a type assertion or reflection", types.ExprString(arg))
 			switch {
@@ -1269,6 +1362,7 @@ func (pv *pkgVerifier) handedCode(call *ast.CallExpr, sig *types.Signature, entr
 				// are the methods of that type and of the types it holds.
 				targets = append(targets, pv.concreteMethods(t, map[types.Type]bool{})...)
 			}
+			defRk := rankUnranked
 			if sum != nil && !sum.top && !unintersected {
 				// (A'): what the callee's body may run of what it is handed.
 				keep := map[*callNode]bool{}
@@ -1277,6 +1371,9 @@ func (pv *pkgVerifier) handedCode(call *ast.CallExpr, sig *types.Signature, entr
 				}
 				targets = slices.DeleteFunc(targets, func(n *callNode) bool { return !keep[n] })
 				why += fmt.Sprintf("; %s may run %s", who, reach.describe())
+				if !reach.unranked {
+					defRk = callRank
+				}
 			}
 			// What can be done: an entry that says what the code finds on
 			// the parameter, where an entry can be written.
@@ -1298,7 +1395,7 @@ func (pv *pkgVerifier) handedCode(call *ast.CallExpr, sig *types.Signature, entr
 						who, param.Name(), kind, param.Name(), TrustFileName)
 				}
 			}
-			unresolved(call, fmt.Sprintf("hands %s to %s", types.ExprString(arg), text), why+"\n"+advice, targets)
+			unresolved(call, fmt.Sprintf("hands %s to %s", types.ExprString(arg), text), why+"\n"+advice, targets, defRk)
 		}
 	}
 }
@@ -1371,28 +1468,6 @@ func errorsErrMethods(callee *types.Func) []types.Type {
 		return []types.Type{errorsUnwrapOne}
 	}
 	return nil
-}
-
-// knownAtCall reports whether an argument is an error whose origin can be
-// seen at the call: nil, an error that errors.New or fmt.Errorf makes there,
-// or a sentinel of the package, which holds one of those. Its dynamic type
-// is then the standard library's.
-func (pv *pkgVerifier) knownAtCall(arg ast.Expr) bool {
-	arg = ast.Unparen(arg)
-	if !isError(pv.info.TypeOf(arg)) {
-		return false
-	}
-	if pv.info.Types[arg].IsNil() {
-		return true
-	}
-	switch e := arg.(type) {
-	case *ast.CallExpr:
-		return errorConstructor(typeutil.StaticCallee(pv.info, e))
-	case *ast.Ident:
-		variable, ok := pv.info.Uses[e].(*types.Var)
-		return ok && pv.sentinels[variable]
-	}
-	return false
 }
 
 // claimFor returns the types a claim lists for a parameter, compared by
@@ -1490,7 +1565,7 @@ func (v *fnVerifier) cycleFor(self *callNode, call *ast.CallExpr, callee *funcIn
 	if v.cycleCache == nil {
 		v.cycleCache = map[cycleCacheKey]*cycle{}
 	}
-	c := v.cycleThrough(self, v.callEdges(call, callee), wantResolved)
+	c := v.cycleThrough(self, v.callEdgesFrom(self, call, callee), wantResolved)
 	v.cycleCache[key] = c
 	return c
 }
@@ -1498,14 +1573,17 @@ func (v *fnVerifier) cycleFor(self *callNode, call *ast.CallExpr, callee *funcIn
 // cycleThrough looks for a way from the targets of a call back to the
 // node, and returns the shortest one, first among those that go only
 // through resolved edges when wantResolved is set, and otherwise among
-// those that go through at least one unresolved edge. first is the edge of
-// the call itself. When every edge of first is already an edge of self in
-// the graph, any cycle through it stays inside self's strongly connected
-// component, so nodes outside that component are pruned.
+// those that go through at least one unresolved edge and at least one
+// unranked edge (a cycle whose edges are all ranked terminates by value-rank
+// stratification). first is the edge of the call itself. When every edge of
+// first is already an edge of self in the graph, any cycle through it stays
+// inside self's strongly connected component, so nodes outside that component
+// are pruned.
 func (pv *pkgVerifier) cycleThrough(self *callNode, first []callEdge, wantResolved bool) *cycle {
 	type state struct {
 		node       *callNode
 		unresolved bool
+		unranked   bool
 	}
 	type visit struct {
 		state
@@ -1534,7 +1612,7 @@ func (pv *pkgVerifier) cycleThrough(self *callNode, first []callEdge, wantResolv
 	seen := map[state]bool{}
 	var queue []*visit
 	for _, e := range first {
-		s := state{e.to, !e.resolved}
+		s := state{e.to, !e.resolved, !wantResolved && e.rank == rankUnranked}
 		if wantResolved && s.unresolved || prune && comp[e.to] != myComp || seen[s] {
 			continue
 		}
@@ -1544,15 +1622,15 @@ func (pv *pkgVerifier) cycleThrough(self *callNode, first []callEdge, wantResolv
 	for len(queue) > 0 {
 		v := queue[0]
 		queue = queue[1:]
-		if v.node == self && v.unresolved != wantResolved {
-			c := &cycle{}
-			for at := v; at != nil; at = at.prev {
-				c.steps = append([]callEdge{at.edge}, c.steps...)
-				c.from = append([]*callNode{at.from}, c.from...)
-			}
-			return c
-		}
 		if v.node == self {
+			if wantResolved && !v.unresolved || !wantResolved && v.unresolved && v.unranked {
+				c := &cycle{}
+				for at := v; at != nil; at = at.prev {
+					c.steps = append([]callEdge{at.edge}, c.steps...)
+					c.from = append([]*callNode{at.from}, c.from...)
+				}
+				return c
+			}
 			continue
 		}
 		edges := v.node.edges
@@ -1560,7 +1638,7 @@ func (pv *pkgVerifier) cycleThrough(self *callNode, first []callEdge, wantResolv
 			edges = v.node.resolved
 		}
 		for _, e := range edges {
-			s := state{e.to, v.unresolved || !e.resolved}
+			s := state{e.to, v.unresolved || !e.resolved, !wantResolved && (v.unranked || e.rank == rankUnranked)}
 			if prune && comp[e.to] != myComp || seen[s] {
 				continue
 			}
@@ -1594,6 +1672,12 @@ func (pv *pkgVerifier) describeCycle(c *cycle) string {
 // is in it, and otherwise from its contract: a call that a function used
 // as a value or a run of a trusted function makes is not in a body.
 func (pv *pkgVerifier) callEdges(call *ast.CallExpr, fn *funcInfo) []callEdge {
+	return pv.callEdgesFrom(nil, call, fn)
+}
+
+// callEdgesFrom is callEdges with the calling node known so static resolved
+// edges inherit the caller's value-rank status for cycleThrough.
+func (pv *pkgVerifier) callEdgesFrom(self *callNode, call *ast.CallExpr, fn *funcInfo) []callEdge {
 	g := pv.callGraph()
 	var edges []callEdge
 	switch {
@@ -1615,7 +1699,11 @@ func (pv *pkgVerifier) callEdges(call *ast.CallExpr, fn *funcInfo) []callEdge {
 		return edges
 	}
 	if to := byFunc(g.byObj, pv.originOf(fn.obj)); to != nil {
-		edges = append(edges, callEdge{to: to, at: call.Pos(), text: fn.obj.Name(), resolved: true})
+		rk := rankUnranked
+		if pv.callNodeRankBounded(self) {
+			rk = rankPreserve
+		}
+		edges = append(edges, callEdge{to: to, at: call.Pos(), text: fn.obj.Name(), resolved: true, rank: rk})
 	}
 	return append(edges, g.sites[call]...)
 }

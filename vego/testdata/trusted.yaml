@@ -21,6 +21,11 @@ trusted:
     requires: ["x != nil"]
     modifies: []
     runs: [x]
+  # F44 Step 2 (D7): unasserted error inspector calling Bump() if present.
+  rankcyclelib.InspectErr:
+    reason: A probe; it inspects err and may call Bump on it.
+    modifies: []
+    runs: [err]
   # F43, F8 of the review of step 0: a trusted function that calls N of
   # what it is handed, which a verified wrapper hands what it wraps.
   cycles/held/t1lib.Run:

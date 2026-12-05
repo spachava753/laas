@@ -1295,3 +1295,22 @@ func MakeIfaceMethodValueDup() (r SelfReceiverFn) {
 		}
 	}
 }
+
+// --- Probe 34: Zero-code struct converted to interface inside composite literal or indirect call arg ---
+
+type zeroCodeSelf struct{}
+
+// @Ensures True
+func (zeroCodeSelf) Apply(other SelfReceiver) {
+	if other != nil {
+		other.Apply(zeroCodeSelf{}) // want `cannot verify Apply:.*conversion overhead cycle zeroCodeSelf -> zeroCodeSelf`
+	}
+}
+
+// MakeZeroCodeArgSelf must refuse zero-code struct converted to interface inside
+// an indirect call argument (self-loop zeroCodeSelf -> zeroCodeSelf).
+//
+// @Ensures out != nil
+func MakeZeroCodeArgSelf() (out SelfReceiver) {
+	return zeroCodeSelf{} // want `cannot verify MakeZeroCodeArgSelf:.*conversion overhead cycle zeroCodeSelf -> zeroCodeSelf`
+}

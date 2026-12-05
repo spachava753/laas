@@ -100,6 +100,25 @@ func ReadRuneCycle(b *bufio.Reader) (r rune, size int, err error) {
 	return b.ReadRune() // want `this call may not end: ReadRuneCycle hands b to b.ReadRune\(\) at step2.go:\d+:\d+, which may run badReader.Read, badReader.Read calls ReadRuneCycle`
 }
 
+// srcErr provides a source-vouched error (accepted by vcgen's knownError, but
+// unknown to callgraph.go's pure-AST D7 check, so errors.Is/As/AsType still
+// exercise errorsErrMethods cycles).
+type srcErr interface {
+	// @Vouches err
+	// @Ensures ok -> err = nil
+	Get(ok bool) (err error)
+}
+
+type fixedSrc struct{}
+
+// @Ensures (ok -> err = nil) And (~ok -> err != nil)
+func (fixedSrc) Get(ok bool) (err error) {
+	if ok {
+		return nil
+	}
+	return errors.New("x")
+}
+
 // badIs has an Is method calling back into ErrorsIsCycle.
 type badIs struct{}
 
@@ -111,7 +130,8 @@ func (badIs) Is(error) bool {
 
 // @Ensures True
 func ErrorsIsCycle() (ok bool) {
-	e := errors.New("x")
+	var src srcErr = fixedSrc{}
+	e := src.Get(false)
 	return errors.Is(e, io.EOF) // want `this call may not end: ErrorsIsCycle hands e to errors.Is\(e, io.EOF\) at step2.go:\d+:\d+, which may run badIs.Is, badIs.Is calls ErrorsIsCycle`
 }
 
@@ -126,7 +146,8 @@ func (badUnwrap) Unwrap() error {
 
 // @Ensures True
 func ErrorsUnwrapCycle() (ok bool) {
-	e := errors.New("x")
+	var src srcErr = fixedSrc{}
+	e := src.Get(false)
 	return errors.Is(e, io.EOF) // want `this call may not end: ErrorsUnwrapCycle hands e to errors.Is\(e, io.EOF\) at step2.go:\d+:\d+, which may run badUnwrap.Unwrap, badUnwrap.Unwrap calls ErrorsUnwrapCycle`
 }
 
@@ -141,7 +162,8 @@ func (badUnwrapMulti) Unwrap() []error {
 
 // @Ensures True
 func ErrorsUnwrapMultiCycle() (ok bool) {
-	e := errors.New("x")
+	var src srcErr = fixedSrc{}
+	e := src.Get(false)
 	return errors.Is(e, io.EOF) // want `this call may not end: ErrorsUnwrapMultiCycle hands e to errors.Is\(e, io.EOF\) at step2.go:\d+:\d+, which may run badUnwrapMulti.Unwrap, badUnwrapMulti.Unwrap calls ErrorsUnwrapMultiCycle`
 }
 
@@ -157,14 +179,16 @@ func (badAs) As(any) bool {
 
 // @Ensures True
 func ErrorsAsCycle() (ok bool) {
-	e := errors.New("x")
+	var src srcErr = fixedSrc{}
+	e := src.Get(false)
 	var se *json.SyntaxError
 	return errors.As(e, &se) // want `this call may not end: ErrorsAsCycle hands e to errors.As\(e, &se\) at step2.go:\d+:\d+, which may run badAs.As, badAs.As calls ErrorsAsCycle`
 }
 
 // @Ensures True
 func ErrorsAsTypeCycle() (ok bool) {
-	e := errors.New("x")
+	var src srcErr = fixedSrc{}
+	e := src.Get(false)
 	_, ok = errors.AsType[*json.SyntaxError](e) // want `this call may not end: ErrorsAsTypeCycle hands e to errors.AsType\[\*json.SyntaxError\]\(e\) at step2.go:\d+:\d+, which may run badAs.As, badAs.As calls ErrorsAsTypeCycle`
 	return ok
 }
@@ -183,6 +207,7 @@ func (PingImpl) Ping() (n int) {
 // @Variant 0
 // @Ensures True
 func ErrorsIsImpCycle() (ok bool) {
-	e := errors.New("x")
+	var src srcErr = fixedSrc{}
+	e := src.Get(false)
 	return errors.Is(e, io.EOF) // want `this call may not end: ErrorsIsImpCycle hands e to errors.Is\(e, io.EOF\) at step2.go:\d+:\d+, which may run PingImpl.Ping, PingImpl.Ping calls ErrorsIsImpCycle`
 }
