@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"fmt"
 	"io"
+	"io/ioutil"
 	"net/http"
 	"os"
 )
@@ -410,6 +411,34 @@ func AllOf(r io.Reader) (data []byte, err error) {
 	return io.ReadAll(r)
 }
 
+// AllOfUtil reads all of a reader with io/ioutil.ReadAll (F43, step 2).
+//
+// @Requires r != nil And ends(r)
+// @Modifies r
+// @Ensures err = nil -> |data| <= 1000000000000
+func AllOfUtil(r io.Reader) (data []byte, err error) {
+	return ioutil.ReadAll(r)
+}
+
+// Runes counts the runes of a reader with (*bufio.Reader).ReadRune (F43, step 2).
+//
+// @Requires rd != nil And ends(rd)
+// @Modifies rd
+// @Ensures n >= 0
+func Runes(rd io.Reader) (n int) {
+	in := bufio.NewReader(rd)
+	// @Snapshot l0 = unread(in)
+	// @Invariant ready(in) And ends(in) And 0 <= n And n <= l0 - unread(in)
+	// @Variant unread(in)
+	for {
+		_, _, err := in.ReadRune()
+		if err != nil {
+			return n
+		}
+		n++
+	}
+}
+
 // Lines counts the lines of a reader with ReadString until io.EOF.
 //
 // @Requires rd != nil And ends(rd)
@@ -459,6 +488,14 @@ func Fields2(rd io.Reader) (total int) {
 func AllBuffer() {
 	var r io.Reader = ones{}
 	_, _ = io.ReadAll(r) // want `precondition of ReadAll may not hold: ends\(r\)`
+}
+
+// AllBufferUtil reads a reader the declaration does not cover with ioutil.ReadAll.
+//
+// @Ensures True
+func AllBufferUtil() {
+	var r io.Reader = ones{}
+	_, _ = ioutil.ReadAll(r) // want `precondition of ReadAll may not hold: ends\(r\)`
 }
 
 // IsStdin says whether f is standard input (F11 of the review of step 2).

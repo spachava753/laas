@@ -158,14 +158,17 @@ func (v *fnVerifier) call(call *ast.CallExpr, st *state, guard []*logic.Term) []
 	var results []value
 	switch {
 	case errorConstructor(callee):
+		v.checkRecursion(&funcInfo{obj: callee}, nil, st, guard, call)
 		results = []value{{v.newError(call, st, guard)}}
 		u.reach(operands)
 		made.pure = true
 	case isErrorsIs(callee):
+		v.checkRecursion(&funcInfo{obj: callee}, nil, st, guard, call)
 		results = []value{{v.errorsIs(call, st, guard)}}
 		u.reach(operands)
 		made.pure = true
 	case isAsCall(callee):
+		v.checkRecursion(&funcInfo{obj: callee}, nil, st, guard, call)
 		kind, _ := isErrorsAs(callee)
 		results = v.errorsAs(call, kind, st, guard)
 		u.reach(operands)

@@ -98,3 +98,32 @@ func W(f CallFn) (n int) {
 	}
 	return gwg.Plain()
 }
+
+// TagFn matches gwg.CallTag[rune] as a function value, with a '|' inside
+// the struct tag after the type parameter position (F18).
+//
+// @Ensures True
+type TagFn func(r rune, s struct {
+	A int `v:"a|b"`
+}, h gwg.StepI) (n int)
+
+// S4 implements gwg.StepI and calls WTag.
+type S4 struct{}
+
+// @Variant 1
+// @Ensures True
+func (S4) Step() (n int) { return WTag(nil) } // want `this call may not end: S4.Step calls WTag at p.go:\d+:\d+, WTag calls f\('a', s, nil\) at p.go:\d+:\d+, which may run S4.Step`
+
+// WTag calls f, which may be gwg.CallTag[rune] handed an S4.
+//
+// @Variant 0
+// @Ensures True
+func WTag(f TagFn) (n int) {
+	var s struct {
+		A int `v:"a|b"`
+	}
+	if f != nil {
+		return f('a', s, nil) // want `this call may not end: WTag calls f\('a', s, nil\) at p.go:\d+:\d+, which may run S4.Step, S4.Step calls WTag at p.go:\d+:\d+`
+	}
+	return gwg.Plain()
+}

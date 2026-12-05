@@ -221,8 +221,8 @@ func TestProjectReplaces(t *testing.T) {
 		}
 	}
 	// Another key is never refused by the rule.
-	file := parseTrustFile("vego-trusted.yaml", []byte("version: 1\ntrusted:\n  (context.Context).Err:\n    reason: r\n    modifies: []\n"), false)
-	if why := projectReplaces(file.entries["(context.Context).Err"]); why != "" {
+	file := parseTrustFile("vego-trusted.yaml", []byte("version: 1\ntrusted:\n  (io/fs.DirEntry).Name:\n    reason: r\n    modifies: []\n"), false)
+	if why := projectReplaces(file.entries["(io/fs.DirEntry).Name"]); why != "" {
 		t.Errorf("a replacement of an entry nothing rests on: %q", why)
 	}
 }

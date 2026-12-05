@@ -50,9 +50,11 @@ var probedBy = map[string]string{
 	"(*bufio.Scanner).Err":            "checkScannerEntries, with a keptReader",
 	"bufio.NewReader":                 "checkReaderEntries, with a keptReader",
 	"(*bufio.Reader).ReadByte":        "checkReaderEntries, with a keptReader",
+	"(*bufio.Reader).ReadRune":        "checkReaderEntries, with a keptReader",
 	"(*bufio.Reader).ReadString":      "TestReadersEnd/Probed, with a keptReader",
 	"(*bufio.Reader).ReadBytes":       "TestReadersEnd/Probed, with a keptReader",
 	"io.ReadAll":                      "TestReadersEnd/Probed, with a keptReader",
+	"io/ioutil.ReadAll":               "TestReadersEnd/Probed, with a keptReader",
 	"bufio.NewWriter":                 "checkWriterEntries, with a keptWriter",
 	"(*bufio.Writer).Write":           "checkWriterEntries, with a keptWriter",
 	"(*bufio.Writer).WriteByte":       "checkWriterEntries, with a keptWriter",
@@ -60,6 +62,8 @@ var probedBy = map[string]string{
 	"(*bufio.Writer).WriteString":     "checkWriterEntries, with a keptWriter",
 	"io.WriteString":                  "checkHTTPEntries, with a probedWriter whose WriteString is the writer's",
 	"(*encoding/json.Encoder).Encode": "TestJSONEntries, with the recorder of testdata/jsonharness",
+	"(*encoding/json.Encoder).SetEscapeHTML": "TestJSONEntries, with the recorder of testdata/jsonharness",
+	"context.WithoutCancel":           "checkContextWithoutCancel, with a probedContext",
 	"fmt.Fprintf":                     "keptFormatting, with a keptWriter",
 	"fmt.Fprint":                      "keptFormatting, with a keptWriter",
 	"fmt.Fprintln":                    "keptFormatting, with a keptWriter",
@@ -79,6 +83,7 @@ var probedBy = map[string]string{
 	"os.IsNotExist":                   "osPredicate, with a recordingError",
 	"os.IsPermission":                 "osPredicate, with a recordingError",
 	"os.IsTimeout":                    "osPredicate, with a recordingError whose Timeout it may call",
+	"(*sync/atomic.Value).Load":       "checkValueLoad, with a refusedProbe",
 }
 
 // TestRunsProbed fails when a shipped entry lists under runs or keeps a
@@ -125,7 +130,7 @@ func TestRunsProbed(t *testing.T) {
 			t.Errorf("the recorder of testdata/jsonharness has no method %s", method)
 		}
 	}
-	for _, probe := range []any{&keptReader{}, &keptWriter{}, recordingError{}, probedWriter{}, probedBody{}, probedContext{}} {
+	for _, probe := range []any{&keptReader{}, &keptWriter{}, recordingError{}, probedWriter{}, probedBody{}, probedContext{}, &refusedProbe{}} {
 		for _, method := range lookedFor {
 			if _, ok := reflect.TypeOf(probe).MethodByName(method); !ok {
 				t.Errorf("%T has no method %s", probe, method)

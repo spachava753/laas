@@ -107,6 +107,22 @@ trusted:
     vouches: [enc]
     modifies: [enc]
 
+  (*encoding/json.Encoder).SetEscapeHTML:
+    reason: >-
+      Documented: "SetEscapeHTML specifies whether problematic HTML
+      characters should be escaped inside JSON quoted strings." Read from
+      the source of all four builds (Go 1.26.6 and Go 1.27.3, v1 stream.go
+      and v2 v2_stream.go): v1 sets enc.escapeHTML = on; v2 reads and joins
+      jsontext.EscapeForHTML(on) into enc.opts. It panics only on a nil
+      Encoder, writes only enc, and calls nothing of the writer enc holds.
+    requires:
+      - "enc != nil"
+    runs: [enc]
+    asserts:
+      enc: []
+    vouches: [enc]
+    modifies: [enc]
+
   encoding/json.Unmarshal:
     reason: >-
       "Unmarshal parses the JSON-encoded data and stores the result in the

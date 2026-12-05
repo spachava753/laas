@@ -494,15 +494,19 @@ func (pv *pkgVerifier) implsOf(methodKey, funcKey string) *runsSet {
 func (pv *pkgVerifier) implsOfUncached(methodKey, funcKey string) *runsSet {
 	methods, funcs := pv.visibleIndex()
 	var found *runsSet
-	add := func(m map[string]*runsSet, key string) {
+	add := func(m map[string]*runsSet, key string, hasPrefix bool) {
 		prefix, sig := "", key
-		if i := strings.Index(key, "|"); i >= 0 {
-			prefix, sig = key[:i+1], key[i+1:]
+		if hasPrefix {
+			if name, rest, ok := strings.Cut(key, "|"); ok {
+				prefix, sig = name+"|", rest
+			}
 		}
 		for k, s := range m {
 			kp, ks := "", k
-			if i := strings.Index(k, "|"); i >= 0 {
-				kp, ks = k[:i+1], k[i+1:]
+			if hasPrefix {
+				if name, rest, ok := strings.Cut(k, "|"); ok {
+					kp, ks = name+"|", rest
+				}
 			}
 			if kp == prefix && sigMeets(ks, sig) {
 				if found == nil {
@@ -513,10 +517,10 @@ func (pv *pkgVerifier) implsOfUncached(methodKey, funcKey string) *runsSet {
 		}
 	}
 	if methodKey != "" {
-		add(methods, methodKey)
+		add(methods, methodKey, true)
 	}
 	if funcKey != "" {
-		add(funcs, funcKey)
+		add(funcs, funcKey, false)
 	}
 	return found
 }
@@ -764,8 +768,9 @@ func (pv *pkgVerifier) imports(path string) bool {
 // parameter there, which a caller would have handed it.
 func (pv *pkgVerifier) resultHeld(callee *types.Func) bool {
 	// errors.New and fmt.Errorf make the error they return from what they
-	// are handed: it holds no code they kept from an earlier call.
-	if errorConstructor(callee) {
+	// are handed, and errors.AsType and errors.Unwrap unwrap their argument:
+	// none returns code kept from an earlier call.
+	if errorConstructor(callee) || errorsErrMethods(callee) != nil {
 		return false
 	}
 	origin := pv.originOf(callee)

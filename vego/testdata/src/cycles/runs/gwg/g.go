@@ -44,6 +44,17 @@ func Call[T any](x T, h StepI) int {
 	return 0
 }
 
+// CallTag calls h.Step with a struct tag containing '|' after a type
+// parameter (F18 of the review of step 1): funcs keys must not split on '|'.
+func CallTag[T any](x T, s struct {
+	A int `v:"a|b"`
+}, h StepI) int {
+	if h != nil {
+		return h.Step()
+	}
+	return 0
+}
+
 // Plain is verified so that the package builds its graph.
 //
 // @Ensures True
