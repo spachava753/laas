@@ -1,0 +1,25 @@
+version: 1
+
+# Deprecated wrapper of package io (F43, step 2). Read from the source of Go
+# 1.26.6 and 1.27.3, which is the same (io/ioutil/ioutil.go): ReadAll simply
+# returns io.ReadAll(r).
+trusted:
+  io/ioutil.ReadAll:
+    reason: >-
+      Documented: "Deprecated: As of Go 1.16, this function simply calls
+      [io.ReadAll]." Read from the source of Go 1.26.6 and 1.27.3: the body
+      is "return io.ReadAll(r)", so every claim of io.ReadAll's entry holds
+      here.
+    requires:
+      - "r != nil"
+      - "ends(r)"
+      - "Inputs + 65536 <= MaxInt"
+      - "Inputs <= MaxAlloc"
+    runs: [r]
+    asserts:
+      r: []
+    vouches: [r]
+    modifies: [r]
+    ensures:
+      - "fresh(result1)"
+      - "|result1| <= unread(r) - unread(r')"

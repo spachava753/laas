@@ -838,7 +838,10 @@ func checkScannerEntries(t *testing.T, pv *pkgVerifier, pkg *types.Package, key 
 // is new fails. Code that is not verified may Reset the Reader at random.
 func checkReaderEntries(t *testing.T, pv *pkgVerifier, pkg *types.Package, key string) {
 	newFn := contractOfKey(t, pv, pkg, "bufio.NewReader")
-	readByte := contractOfKey(t, pv, pkg, "(*bufio.Reader).ReadByte")
+	var methodFn *funcInfo
+	if key != "bufio.NewReader" {
+		methodFn = contractOfKey(t, pv, pkg, key)
+	}
 	rng := rand.New(rand.NewSource(1))
 	checked := 0
 	arrays := &ownerArrays{}
@@ -891,7 +894,11 @@ func checkReaderEntries(t *testing.T, pv *pkgVerifier, pkg *types.Package, key s
 				k.check()
 				continue
 			}
-			if checkMethod(t, pv, readByte, k, ready, nil, b, arrays, func() []*logic.Term {
+			if checkMethod(t, pv, methodFn, k, ready, nil, b, arrays, func() []*logic.Term {
+				if key == "(*bufio.Reader).ReadRune" {
+					r, size, err := b.ReadRune()
+					return []*logic.Term{logic.IntLit(int64(r)), logic.IntLit(int64(size)), errorTerm(err)}
+				}
 				c, err := b.ReadByte()
 				return []*logic.Term{logic.IntLit(int64(c)), errorTerm(err)}
 			}) {

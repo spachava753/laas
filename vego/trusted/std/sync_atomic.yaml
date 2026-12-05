@@ -1,0 +1,23 @@
+version: 1
+
+# What the call graph needs of package sync/atomic (F43). Read from the
+# source of Go 1.26.6 and 1.27.3, which is the same for Value.Load
+# (value.go): it loads the two words of the interface value the Value holds
+# with LoadPointer and returns them as an any, and calls nothing of it.
+# Store, Swap, and CompareAndSwap panic on a nil value and on a value of
+# another dynamic type than the first one stored, which no requires over
+# their parameters can say, so they are not shipped.
+trusted:
+  (*sync/atomic.Value).Load:
+    reason: >-
+      Documented: "Load returns the value set by the most recent Store. It
+      returns nil if there has been no call to Store for this Value." Read
+      from source: it loads what the Value holds and returns it, and calls
+      nothing of it; it panics only on a nil Value. What it returns was
+      stored by code that is not verified, since Store has no entry.
+    requires:
+      - "v != nil"
+    runs: [v]
+    asserts:
+      v: []
+    modifies: []

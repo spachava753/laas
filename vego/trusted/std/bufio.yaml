@@ -212,6 +212,39 @@ trusted:
       - "ends(b) And result2 = nil -> unread(b') < unread(b)"
       - "ends(b) -> unread(b') <= unread(b)"
 
+  (*bufio.Reader).ReadRune:
+    reason: >-
+      Documented: "ReadRune reads a single UTF-8 encoded Unicode character
+      and returns the rune and its size in bytes. If the encoded rune is
+      invalid, it consumes one byte and returns unicode.ReplacementChar
+      (U+FFFD) with a size of 1." Read from the source of Go 1.26.6 and
+      1.27.3, which is the same (bufio.go): it calls only Read of the reader
+      b reads from, through fill, with the free part of its buffer when
+      fewer than 4 bytes are buffered and they do not form a full rune; a
+      Read that returns no bytes and no error is retried at most 100 times
+      before io.ErrNoProgress, so ReadRune returns when Read does. When no
+      byte is available it returns 0, 0, and a non-nil error; otherwise
+      utf8.DecodeRune consumes 1 to 4 bytes and returns nil error. The error
+      may be one the reader returned.
+    requires:
+      - "b != nil"
+      - "ready(b)"
+    runs: [b]
+    modifies: [b]
+    # Read from the source of Go 1.26.6 and 1.27.3: ReadRune calls only Read of the reader it keeps.
+    asserts:
+      b: []
+    vouches: [b]
+    ensures:
+      - "ready(b')"
+      - "err = nil -> 1 <= size And size <= 4"
+      - "err != nil -> size = 0"
+    # Under the declaration that inputs end: a nil error consumes size bytes.
+    inputs:
+      - "ends(b') = ends(b)"
+      - "ends(b) And err = nil -> unread(b') <= unread(b) - size"
+      - "ends(b) -> unread(b') <= unread(b)"
+
   (*bufio.Reader).ReadString:
     reason: >-
       "ReadString reads until the first occurrence of delim in the input,

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"golang.org/x/tools/go/types/typeutil"
 )
@@ -972,7 +973,7 @@ func (pv *pkgVerifier) handedCode(call *ast.CallExpr, sig *types.Signature, entr
 	// the methods of a value of its type, and of what such a value holds,
 	// through its constraint, through an interface, or by reflection,
 	// unless the entry claims under asserts that it runs none.
-	if made := pv.instanceOf[pv.staticCalleeAt(call)]; made != nil {
+	if made := pv.instanceOf[pv.staticCalleeAt(call)]; made != nil && !(verifiedNode && errorsErrMethods(made.origin) != nil) {
 		params := made.origin.Type().(*types.Signature).TypeParams()
 		claimed := typeParamClaims(entry, made.origin)
 		for i, t := range made.targs {
@@ -1046,9 +1047,11 @@ func (pv *pkgVerifier) handedCode(call *ast.CallExpr, sig *types.Signature, entr
 	}
 	// What the callee's body may run, when its package computed it.
 	var sum, reach *runsSet
-	// fmt.Errorf is read by the rule for formatting below, as every run
-	// reads it, not by the summary of its body, which a census computes.
-	if withReceiver && entry == nil && !errorf {
+	errIfaces := errorsErrMethods(pv.staticCalleeAt(call))
+	// fmt.Errorf and errors.Is/As/AsType/Unwrap are read by the verifier's
+	// own model below, as every run reads them, not by the summary of their
+	// bodies, which a census computes.
+	if withReceiver && entry == nil && !errorf && errIfaces == nil {
 		sum = pv.importedRuns(pv.staticCalleeAt(call))
 	}
 	unintersected := false
@@ -1215,6 +1218,29 @@ func (pv *pkgVerifier) handedCode(call *ast.CallExpr, sig *types.Signature, entr
 			if to := g(pv).byObj[target.Origin()]; to != nil {
 				unresolved(call, fmt.Sprintf("hands %s to %s", types.ExprString(arg), text), "", []*callNode{to})
 			}
+		case withReceiver && entry == nil && errIfaces != nil && len(call.Args) > 0 && arg == call.Args[0]:
+			// errors.Is, errors.As, errors.AsType, and errors.Unwrap call
+			// only Is/As and Unwrap on their first argument (errors/wrap.go,
+			// Go 1.26.6 and 1.27.3).
+			var targets []*callNode
+			for _, iface := range errIfaces {
+				if out != nil {
+					out.addClaimed(iface, map[types.Type]bool{})
+				}
+				targets = append(targets, pv.staticTargets(iface, map[types.Type]bool{})...)
+				for m := range iface.Underlying().(*types.Interface).Methods() {
+					key := m.Name() + "|" + canonSig(withoutRecv(m.Type().(*types.Signature)))
+					pv.implsAt(call, pv.walking, out, key, "", fmt.Sprintf("hands %s to %s", types.ExprString(arg), text),
+						fmt.Sprintf("a method %s of a type of a package this one imports may be what %s runs", m.Name(), text), unresolved)
+				}
+			}
+			unresolved(call, fmt.Sprintf("hands %s to %s", types.ExprString(arg), text), "", targets)
+		case withReceiver && entry == nil && errIfaces != nil && verifiedNode && len(call.Args) > 1 && arg == call.Args[1]:
+			// In a verified function, errorsIs and errorsAs require the first
+			// argument to have a known origin, whose Is/As methods do not call
+			// methods on target; errors.Is and errors.As themselves only
+			// compare or assign to target. An unverified body was not checked,
+			// so there target is read strictly.
 		case unintersected && !sum.top:
 			// The edges of what the callee runs are added above.
 		default:
@@ -1306,6 +1332,45 @@ func (pv *pkgVerifier) handedAsWritten(call *ast.CallExpr) []ast.Expr {
 		}
 	}
 	return handed
+}
+
+var (
+	errorsIfacesOnce   sync.Once
+	errorsIsIface      types.Type
+	errorsAsIface      types.Type
+	errorsUnwrapOne    types.Type
+	errorsUnwrapMulti  types.Type
+)
+
+// errorsErrMethods returns the interfaces that errors.Is, errors.As,
+// errors.AsType, and errors.Unwrap assert their first argument to and call
+// (errors/wrap.go, Go 1.26.6 and 1.27.3), or nil for any other function.
+func errorsErrMethods(callee *types.Func) []types.Type {
+	if callee == nil || callee.Pkg() == nil || callee.Pkg().Path() != "errors" {
+		return nil
+	}
+	errorsIfacesOnce.Do(func() {
+		must := func(s string) types.Type {
+			t, problem := resolveListed(nil, s)
+			if problem != "" {
+				panic("vego: internal error: " + problem)
+			}
+			return t
+		}
+		errorsIsIface = must("interface{ Is(error) bool }")
+		errorsAsIface = must("interface{ As(any) bool }")
+		errorsUnwrapOne = must("interface{ Unwrap() error }")
+		errorsUnwrapMulti = must("interface{ Unwrap() []error }")
+	})
+	switch callee.Name() {
+	case "Is":
+		return []types.Type{errorsIsIface, errorsUnwrapOne, errorsUnwrapMulti}
+	case "As", "AsType":
+		return []types.Type{errorsAsIface, errorsUnwrapOne, errorsUnwrapMulti}
+	case "Unwrap":
+		return []types.Type{errorsUnwrapOne}
+	}
+	return nil
 }
 
 // knownAtCall reports whether an argument is an error whose origin can be

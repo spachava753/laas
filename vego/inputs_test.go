@@ -8,6 +8,7 @@ import (
 	"go/types"
 	"io"
 	"io/fs"
+	"io/ioutil"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
@@ -119,6 +120,35 @@ func TestBufioConsumes(t *testing.T) {
 			}
 		}
 	})
+	t.Run("ReadRune", func(t *testing.T) {
+		inputs := append(readerInputs()[:40], []byte("hello, 世界! 🚀"), []byte{0xff, 'a', 0xc3, 0xa9, 0x80, 0xf0, 0x9f, 0x98, 0x80})
+		for _, text := range inputs {
+			for _, step := range []int{1, 7, 4096} {
+				r := &countingReader{text: text, step: step, withEOF: step == 7}
+				br := bufio.NewReader(r)
+				consumed := 0
+				for {
+					_, size, err := br.ReadRune()
+					if err != nil {
+						if size != 0 {
+							t.Fatalf("%d bytes in steps of %d: ReadRune returned size %d with err %v", len(text), step, size, err)
+						}
+						break
+					}
+					if size < 1 || size > 4 {
+						t.Fatalf("%d bytes in steps of %d: ReadRune returned size %d", len(text), step, size)
+					}
+					consumed += size
+					if r.read < consumed {
+						t.Fatalf("%d bytes in steps of %d: after %d bytes consumed the reader yielded %d", len(text), step, consumed, r.read)
+					}
+				}
+				if consumed != len(text) {
+					t.Fatalf("%d bytes in steps of %d: ReadRune consumed %d bytes", len(text), step, consumed)
+				}
+			}
+		}
+	})
 }
 
 // TestReadersEnd holds the entries of the functions that read until an
@@ -137,6 +167,11 @@ func TestReadersEnd(t *testing.T) {
 				data, err := io.ReadAll(r)
 				if err != nil || !bytes.Equal(data, text) || len(data) > r.read {
 					t.Fatalf("%d bytes in steps of %d: %d bytes, %v", len(text), step, len(data), err)
+				}
+				r2 := &countingReader{text: text, step: step, withEOF: step == 7}
+				data2, err2 := ioutil.ReadAll(r2)
+				if err2 != nil || !bytes.Equal(data2, text) || len(data2) > r2.read {
+					t.Fatalf("ioutil.ReadAll %d bytes in steps of %d: %d bytes, %v", len(text), step, len(data2), err2)
 				}
 			}
 		}
@@ -196,6 +231,10 @@ func TestReadersEnd(t *testing.T) {
 			k := &keptLog{}
 			done := k.enter()
 			data, err := io.ReadAll(&keptReader{log: k, inner: bytes.NewReader(text)})
+			data2, err2 := ioutil.ReadAll(&keptReader{log: k, inner: bytes.NewReader(text)})
+			if err2 != nil || !bytes.Equal(data2, text) {
+				t.Fatalf("%d bytes: ioutil.ReadAll of a kept reader returned %d, %v", len(text), len(data2), err2)
+			}
 			br := bufio.NewReaderSize(&keptReader{log: k, inner: bytes.NewReader(text)}, 16)
 			for err == nil {
 				_, err = br.ReadString('\n')
@@ -286,6 +325,7 @@ func TestReadersEnd(t *testing.T) {
 var inputsEntries = map[string]string{
 	"os.ReadFile":                "TestReadersEnd/ReadFile",
 	"io.ReadAll":                 "TestReadersEnd/ReadAll",
+	"io/ioutil.ReadAll":          "TestReadersEnd/ReadAll",
 	"(*bufio.Reader).ReadString": "TestReadersEnd/ReadString",
 	"(*bufio.Reader).ReadBytes":  "TestReadersEnd/ReadBytes",
 	"os.ReadDir":                 "TestReadersEnd/ReadDir",

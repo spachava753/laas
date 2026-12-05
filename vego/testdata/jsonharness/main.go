@@ -108,6 +108,7 @@ func main() {
 	if err := json.NewDecoder(os.Stdin).Decode(&in); err != nil {
 		panic(err)
 	}
+	checkSetEscapeHTML()
 	out.Build = build()
 	rng := rand.New(rand.NewPCG(in.Seed, 29))
 	if in.Allocs {
@@ -238,6 +239,23 @@ var recorderMethods = []string{"String", "Error", "Format", "GoString", "WriteSt
 	"Unwrap", "Is", "As", "Timeout", "Temporary", "Close", "Flush"}
 
 var errWriter = errors.New("the writer failed")
+
+// checkSetEscapeHTML holds the claim of (*encoding/json.Encoder).SetEscapeHTML:
+// it succeeds on both a NewEncoder over a recorder and a zero Encoder, and
+// calls nothing of the writer (neither Write nor any method of lookedFor).
+func checkSetEscapeHTML() {
+	calls.Store(0)
+	w := &recorder{n: -1}
+	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(false)
+	enc.SetEscapeHTML(true)
+	if len(w.writes) != 0 || calls.Load() != 0 {
+		fail("SetEscapeHTML called the writer (%d writes, %d extra calls)", len(w.writes), calls.Load())
+	}
+	var zero json.Encoder
+	zero.SetEscapeHTML(false)
+	zero.SetEscapeHTML(true)
+}
 
 // checkEncode holds the claim of Encode's entry: on a new encoder, Encode
 // writes once, exactly what Marshal returns and a newline, and returns the

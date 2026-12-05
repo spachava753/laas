@@ -31,6 +31,7 @@ import (
 // shipped files and the types of the toolchain, in both directions, and
 // fails when this table differs.
 var restedOn = map[string]string{
+	"(context.Context).Err":                 "context.WithoutCancel vouches that the Err of its result meets it",
 	"(io.Writer).Write":                     "(*bufio.Writer).Write calls it on the writer it keeps",
 	"(io.Reader).Read":                      "bufio.NewScanner keeps a reader whose Read the Scanner calls",
 	"(io.Closer).Close":                     "io.NopCloser vouches that the Close of its result meets it",

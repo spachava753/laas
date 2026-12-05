@@ -2098,6 +2098,14 @@ func checkShipped(t *testing.T, files bool, run func(key string) bool) {
 					checkQueryEntry(t, pv, contractOfKey(t, pv, pkg, key))
 					return
 				}
+				if key == "(*sync/atomic.Value).Load" {
+					checkValueLoad(t, pv, pkg, key)
+					return
+				}
+				if key == "context.WithoutCancel" {
+					checkContextWithoutCancel(t, pv, pkg, key)
+					return
+				}
 				if key == "(*sync.Once).Do" {
 					checkOnceEntry(t, pv, pkg, key)
 					return

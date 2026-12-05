@@ -38,3 +38,27 @@ trusted:
       those write is covered by this claim and by the assumption that no
       other goroutine writes what a proof reads.
     modifies: []
+
+  context.WithoutCancel:
+    reason: >-
+      Documented: "WithoutCancel returns a derived context that points to
+      the parent context and is not canceled when parent is canceled. The
+      returned context returns no Deadline or Err, and its Done channel is
+      nil." Read from the source of Go 1.26.6 and 1.27.3, which is the same
+      (context.go): it panics only when parent is nil, wraps parent in
+      withoutCancelCtx{parent}, and calls nothing of parent. Its Err returns
+      nil (meeting the entry of (context.Context).Err), its Done returns
+      nil, its Deadline returns zero and false, and its Value asserts parent
+      only to package context's own unexported types before calling
+      parent.Value.
+    requires:
+      - "parent != nil"
+    keeps:
+      parent: [result]
+    asserts:
+      parent: []
+    modifies: []
+    vouches: [result]
+    ensures:
+      - "result != nil"
+      - "fresh(result, parent)"
