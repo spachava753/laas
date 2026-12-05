@@ -5725,6 +5725,10 @@ pathstore	pathstore.link	6	4970	0
 pathstore	pathstore.relink	6	1295	0
 pathstore	pathstore.spoil	4	631	0
 pathstore	pathstore.the initialiser of e	0	0	0
+placefields	io.Writer.Write	5	18168	0
+placefields	placefields.BumpXWrong	12	4101246	1
+placefields	placefields.BumpY	12	174877	0
+placefields	placefields.BumpYSlice	12	46283	0
 placefields	placefields.Inside	6	1225	0
 placefields	placefields.InsideWrong	7	9215	0
 placefields	placefields.OtherField	10	10721	0

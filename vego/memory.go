@@ -84,8 +84,11 @@ type state struct {
 	// where their invariants were assumed (frames.go).
 	loops []*loopKept
 	// structsSeen holds the distinct structs this path has read or written
-	// whose type holds two leaves in one region; see noteStruct.
+	// whose type holds two leaves in one region; outer links a quantifier's
+	// collecting state to its enclosing state so bound reads see structs
+	// noted after OpenBound (noteStruct).
 	structsSeen []structValue
+	outer       *state
 }
 
 // deferredCall is a call that a defer statement put off: the call, the
@@ -1910,8 +1913,8 @@ type structAt struct {
 	off, size int64
 }
 
-// typeKeyOf caches typeKey per package by type pointer.
-func (pv *pkgVerifier) typeKeyOf(t types.Type) string {
+// cachedTypeKey caches typeKey per package by type pointer.
+func (pv *pkgVerifier) cachedTypeKey(t types.Type) string {
 	if pv.typeKeys == nil {
 		pv.typeKeys = map[types.Type]string{}
 	}
@@ -1940,7 +1943,7 @@ func (pv *pkgVerifier) structsWithin(t types.Type) []structAt {
 	}
 	var found []structAt
 	if size := pv.pass.TypesSizes.Sizeof(t); size > 0 {
-		found = append(found, structAt{key: pv.typeKeyOf(u), size: size})
+		found = append(found, structAt{key: pv.cachedTypeKey(u), size: size})
 	}
 	fields := slices.Collect(u.Fields())
 	offsets := pv.pass.TypesSizes.Offsetsof(fields)
@@ -2019,20 +2022,16 @@ func (v *fnVerifier) noteStruct(sink *state, s structValue) {
 	// on the path would name the variable out of its scope (F42; it was
 	// reached once two fields of one type shared a region).
 	bound := hasBound(s.ref) || hasBound(s.at.Base())
-	seen := sink
 	if sink = v.boundFacts(sink, bound); sink == nil {
 		return
 	}
-	note := "struct|" + v.typeKeyOf(s.t.Underlying()) + "|" + s.ref.String() + "|" + s.at.Base().String()
+	note := "struct|" + v.cachedTypeKey(s.t.Underlying()) + "|" + s.ref.String() + "|" + s.at.Base().String()
 	if sink.noted[note] {
 		return
 	}
 	sink.noted[note] = true
-	for _, other := range sink.structsSeen {
-		v.statePairs(sink, s, other, false)
-	}
-	if seen != sink {
-		for _, other := range seen.structsSeen {
+	for cur := sink; cur != nil; cur = cur.outer {
+		for _, other := range cur.structsSeen {
 			v.statePairs(sink, s, other, false)
 		}
 	}
@@ -2071,7 +2070,7 @@ func (pv *pkgVerifier) holdsRepeated(t types.Type) bool {
 	for field := range u.Fields() {
 		found = pv.holdsRepeated(field.Type()) || found
 	}
-	key := pv.typeKeyOf(u)
+	key := pv.cachedTypeKey(u)
 	repeated, ok := pv.repeats[key]
 	if !ok {
 		seen := map[string]bool{}

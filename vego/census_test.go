@@ -759,9 +759,10 @@ func TestNoteStructPerPath(t *testing.T) {
 	}
 
 	// Bound read under a quantifier pairs with structs seen on the path,
-	// including one noted after OpenBound, without adding the bound struct
-	// to the path's structsSeen.
-	v.boundSink = &state{noted: map[string]bool{}, collecting: true, structsSeen: slices.Clip(left.structsSeen)}
+	// including one noted after OpenBound, both when sink is the path state
+	// and when follow already switched sink to boundSink (F23), without
+	// adding the bound struct to the path's structsSeen.
+	v.boundSink = &state{noted: map[string]bool{}, collecting: true, outer: left}
 	s4 := pv.structAt(stType, logic.Const("u#0", logic.Ref), logic.IntLit(0))
 	v.noteStruct(left, s4)
 	sBound := pv.structAt(stType, logic.Const("xs#0", logic.Ref), logic.Mul(logic.Bound("i#0", logic.Int), logic.IntLit(pv.pass.TypesSizes.Sizeof(stType))))
@@ -778,6 +779,21 @@ func TestNoteStructPerPath(t *testing.T) {
 	}
 	if !sawP || !sawQ || !sawU {
 		t.Fatalf("boundSink hyps missed a path struct (p=%v q=%v u=%v): %v", sawP, sawQ, sawU, v.boundSink.hyps)
+	}
+	// Multi-hop bound path where follow passes boundSink directly (F23).
+	v.boundSink = &state{noted: map[string]bool{}, collecting: true, outer: left}
+	s5 := pv.structAt(stType, logic.Const("v#0", logic.Ref), logic.IntLit(0))
+	v.noteStruct(left, s5)
+	sBoundHop := pv.structAt(stType, logic.Select(logic.Select(logic.Const("elem ptr", logic.SeqOf(logic.SeqOf(logic.Ref))), logic.Const("ps#0", logic.Ref)), logic.Bound("i#0", logic.Int)), logic.IntLit(0))
+	v.noteStruct(v.boundSink, sBoundHop)
+	var hopSawP, hopSawV bool
+	for _, h := range v.boundSink.hyps {
+		s := h.String()
+		hopSawP = hopSawP || strings.Contains(s, "p#0")
+		hopSawV = hopSawV || strings.Contains(s, "v#0")
+	}
+	if !hopSawP || !hopSawV {
+		t.Fatalf("direct boundSink noteStruct missed path structs (p=%v v=%v): %v", hopSawP, hopSawV, v.boundSink.hyps)
 	}
 }
 
