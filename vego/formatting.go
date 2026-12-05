@@ -9,6 +9,7 @@ import (
 	"math/big"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/spachava753/laas/vego/internal/logic"
 	"github.com/spachava753/laas/vego/internal/solver"
@@ -27,8 +28,59 @@ import (
 // known origin, whose methods are those of the standard library or vouched
 // for.
 
-// fmtMethods are the methods package fmt calls on what it formats.
-var fmtMethods = []string{"Format", "GoString", "Error", "String"}
+// isFmtFormatterMethod reports whether fn has signature Format(fmt.State, rune).
+// In Go, interface satisfaction compares parameter types by identity, so param 0
+// must be the defined type fmt.State (after resolving type aliases) and param 1
+// must be rune (int32).
+func isFmtFormatterMethod(fn *types.Func) bool {
+	if fn == nil || fn.Name() != "Format" {
+		return false
+	}
+	sig, ok := fn.Type().(*types.Signature)
+	if !ok || sig.Variadic() || sig.Params().Len() != 2 || sig.Results().Len() != 0 {
+		return false
+	}
+	p0, ok := types.Unalias(sig.Params().At(0).Type()).(*types.Named)
+	if !ok || p0.Obj().Pkg() == nil || p0.Obj().Pkg().Path() != "fmt" || p0.Obj().Name() != "State" {
+		return false
+	}
+	return types.Identical(sig.Params().At(1).Type(), types.Typ[types.Rune])
+}
+
+// implementsFormatter reports whether t's method set implements fmt.Formatter.
+func implementsFormatter(t types.Type) bool {
+	sel := types.NewMethodSet(t).Lookup(nil, "Format")
+	if sel == nil {
+		return false
+	}
+	fn, _ := sel.Obj().(*types.Func)
+	return isFmtFormatterMethod(fn)
+}
+
+// isReflectValueType reports whether t is the named type reflect.Value (not *reflect.Value).
+// In Go's fmt/print.go:734-743, printArg unwraps reflect.Value via f.Interface()
+// before handleMethods instead of calling (reflect.Value).String().
+func isReflectValueType(t types.Type) bool {
+	named, ok := types.Unalias(t).(*types.Named)
+	return ok && named.Obj().Pkg() != nil && named.Obj().Pkg().Path() == "reflect" && named.Obj().Name() == "Value"
+}
+
+// fmtMethodName returns the first fmt-dispatched method name (Format, GoString,
+// Error, or String) that t's own method set implements with the exact signature
+// package fmt checks, or "" if none.
+func fmtMethodName(t types.Type) string {
+	switch {
+	case implementsFormatter(t):
+		return "Format"
+	case types.Implements(t, goStringerType):
+		return "GoString"
+	case types.Implements(t, errorType):
+		return "Error"
+	case types.Implements(t, stringerType):
+		return "String"
+	}
+	return ""
+}
 
 // readFormats reads what the entry of a trusted function lists under
 // formats: one parameter of type any or ...any, whose values the function
@@ -113,13 +165,11 @@ func plainReason(t types.Type, visiting map[types.Type]bool) string {
 	}
 	visiting[t] = true
 	defer delete(visiting, t)
-	methods := types.NewMethodSet(t)
-	for _, name := range fmtMethods {
-		for method := range methods.Methods() {
-			if method.Obj().Name() == name {
-				return fmt.Sprintf("%s has a method %s, which fmt would call", t, name)
-			}
-		}
+	if isReflectValueType(t) {
+		return "reflect.Value is unwrapped by fmt, which may run methods of the value it holds"
+	}
+	if name := fmtMethodName(t); name != "" {
+		return fmt.Sprintf("%s has a method %s, which fmt would call", t, name)
 	}
 	switch u := t.Underlying().(type) {
 	case *types.Basic:
@@ -151,6 +201,166 @@ func plainReason(t types.Type, visiting map[types.Type]bool) string {
 	return fmt.Sprintf("%s cannot be formatted by verified code", t)
 }
 
+// verbUse is one use of an operand by package fmt.
+type verbUse struct {
+	verb   rune // 'T', 'p', 'v', 's', 'd', 'w', etc. (0 when isStar)
+	sharpV bool // '#' with 'v' or 'w'
+	isStar bool // consumed by '*' width or '.*' precision via intFromArg
+}
+
+// operandVerbs is the set of verb uses for one operand of a formatting call.
+// known is false when the format is not a constant or uses forms parseFormatVerbs
+// does not track (explicit '[n]' indices, width/precision > 6 digits, or '%w'
+// on a non-shipped project formats entry).
+type operandVerbs struct {
+	known bool
+	uses  []verbUse
+}
+
+// parseFormatVerbs parses a constant format string following Go's fmt/print.go
+// doPrintf (Go 1.26.6 and Go 1.27.3) and returns the exact verb uses for each
+// of the numArgs operands. Returns (nil, false) when the format uses explicit
+// argument indices '[...]', widths/precisions over maxFormatDigits (6) digits,
+// or '%w' on a non-shipped formats entry (whose wrapErrs setting is unknown).
+func parseFormatVerbs(format string, numArgs int, wrapErrs, shipped bool) ([]operandVerbs, bool) {
+	uses := make([][]verbUse, numArgs)
+	argNum := 0
+	end := len(format)
+	for i := 0; i < end; {
+		for i < end && format[i] != '%' {
+			i++
+		}
+		if i >= end {
+			break
+		}
+		i++ // consume '%'
+		sharp := false
+		fastHandled := false
+		for ; i < end; i++ {
+			c := format[i]
+			switch c {
+			case '#':
+				sharp = true
+			case '0', '+', '-', ' ':
+			default:
+				if 'a' <= c && c <= 'z' && argNum < numArgs {
+					v := rune(c)
+					if v == 'w' && !shipped {
+						return nil, false
+					}
+					sv := (v == 'v' || v == 'w') && sharp
+					uses[argNum] = append(uses[argNum], verbUse{verb: v, sharpV: sv})
+					argNum++
+					i++
+					fastHandled = true
+				}
+				goto afterSimple
+			}
+		}
+	afterSimple:
+		if fastHandled {
+			continue
+		}
+		// Explicit argument index before width.
+		if i < end && format[i] == '[' {
+			return nil, false
+		}
+		// Width.
+		if i < end && format[i] == '*' {
+			i++
+			if argNum < numArgs {
+				uses[argNum] = append(uses[argNum], verbUse{isStar: true})
+				argNum++
+			}
+		} else {
+			start := i
+			for i < end && '0' <= format[i] && format[i] <= '9' {
+				i++
+			}
+			if i-start > maxFormatDigits {
+				return nil, false
+			}
+		}
+		// Precision (fmt/print.go:1100 checks i+1 < end so trailing '.' is a verb).
+		if i+1 < end && format[i] == '.' {
+			i++
+			if i < end && format[i] == '[' {
+				return nil, false
+			}
+			if i < end && format[i] == '*' {
+				i++
+				if argNum < numArgs {
+					uses[argNum] = append(uses[argNum], verbUse{isStar: true})
+					argNum++
+				}
+			} else {
+				start := i
+				for i < end && '0' <= format[i] && format[i] <= '9' {
+					i++
+				}
+				if i-start > maxFormatDigits {
+					return nil, false
+				}
+			}
+		}
+		// Explicit argument index before verb.
+		if i < end && format[i] == '[' {
+			return nil, false
+		}
+		if i >= end {
+			break
+		}
+		verb, size := utf8.DecodeRuneInString(format[i:])
+		i += size
+		switch verb {
+		case '%':
+			continue
+		case '[':
+			return nil, false
+		default:
+			if argNum < numArgs {
+				if verb == 'w' && !shipped {
+					return nil, false
+				}
+				sv := (verb == 'v' || verb == 'w') && sharp
+				uses[argNum] = append(uses[argNum], verbUse{verb: verb, sharpV: sv})
+				argNum++
+			}
+		}
+	}
+	// Extra arguments (since no '[n]' index was used, p.reordered is false)
+	// are always printed with verb 'v' and sharpV false (fmt/print.go:1166-1182).
+	for k := argNum; k < numArgs; k++ {
+		uses[k] = append(uses[k], verbUse{verb: 'v', sharpV: false})
+	}
+	out := make([]operandVerbs, numArgs)
+	for k := range out {
+		out[k] = operandVerbs{known: true, uses: uses[k]}
+	}
+	return out, true
+}
+
+// callOperandVerbs returns the per-operand verb information for a formatting call.
+// When format is nil (Print/Println/Sprint/Sprintln/Fprint/Fprintln), every operand
+// is formatted once with %v (!sharpV). When format is a compile-time string constant,
+// parseFormatVerbs computes exact per-operand verbs; otherwise every operand has
+// known=false.
+func callOperandVerbs(info *types.Info, format ast.Expr, numArgs int, wrapErrs, shipped bool) []operandVerbs {
+	out := make([]operandVerbs, numArgs)
+	if format == nil {
+		for i := range out {
+			out[i] = operandVerbs{known: true, uses: []verbUse{{verb: 'v'}}}
+		}
+		return out
+	}
+	if tv, ok := info.Types[format]; ok && tv.Value != nil && tv.Value.Kind() == constant.String {
+		if parsed, ok := parseFormatVerbs(constant.StringVal(tv.Value), numArgs, wrapErrs, shipped); ok {
+			return parsed
+		}
+	}
+	return out
+}
+
 // fmtCall is a method that fmt calls on a value it formats: Error, or
 // String for a type that is no error. deref is set when the value is a
 // pointer and the method has a value receiver, so that fmt calls it on what
@@ -160,77 +370,357 @@ type fmtCall struct {
 	deref  bool
 }
 
-// errorType and stringerType are the interfaces by which fmt decides
-// whether it calls Error or String.
+// errorType, stringerType, and goStringerType are the predeclared-signature
+// interfaces by which fmt decides whether it calls Error, String, or GoString.
 var (
 	errorType    = types.Universe.Lookup("error").Type().Underlying().(*types.Interface)
 	stringerType = types.NewInterfaceType([]*types.Func{types.NewFunc(token.NoPos, nil, "String",
 		types.NewSignatureType(nil, nil, nil, nil, types.NewTuple(types.NewVar(token.NoPos, nil, "", types.Typ[types.String])), false))}, nil).Complete()
+	goStringerType = types.NewInterfaceType([]*types.Func{types.NewFunc(token.NoPos, nil, "GoString",
+		types.NewSignatureType(nil, nil, nil, nil, types.NewTuple(types.NewVar(token.NoPos, nil, "", types.Typ[types.String])), false))}, nil).Complete()
 )
 
-// formatMethod decides what fmt runs when it formats a value of a type that
-// is not error: nothing, a method it calls on the value (see fmtCall), or
-// something vego cannot check, which it says why.
+// formatPlan describes what package fmt runs for one formatted operand under ov.
+type formatPlan struct {
+	kind     fmtOpKind
+	call     *fmtCall // non-nil when concrete Error() or String() may be called
+	hasW     bool     // true if %w may wrap this operand in fmt.Errorf
+	walk     bool     // true if printValue may walk t
+	ptrDeref bool     // true if printValue may dereference top-level *Struct at depth 0
+	why      string   // non-empty when formatting this operand is refused
+}
+
+// fmtActive records which fmt interfaces handleMethods may dispatch during printValue.
+type fmtActive struct {
+	formatter  bool
+	goStringer bool
+	stringable bool
+}
+
+// isPointerKind reports whether fmt's fmtPointer prints the address of values
+// of type t directly without calling badVerb (fmt/print.go:545).
+func isPointerKind(t types.Type) bool {
+	if t == nil {
+		return false
+	}
+	switch u := t.Underlying().(type) {
+	case *types.Pointer, *types.Slice, *types.Map, *types.Chan, *types.Signature:
+		return true
+	case *types.Basic:
+		return u.Kind() == types.UnsafePointer
+	}
+	return false
+}
+
+// isStringableVerb reports whether handleMethods dispatches Error() or String()
+// for u (fmt/print.go:638-670).
+func isStringableVerb(u verbUse, wrapErrs bool) bool {
+	if u.isStar || u.sharpV {
+		return false
+	}
+	switch u.verb {
+	case 'v', 's', 'x', 'X', 'q':
+		return true
+	case 'w':
+		return wrapErrs
+	}
+	return false
+}
+
+// isNonDerefPointee reports whether a pointer *elem is never dereferenced by
+// fmt's printValue even at depth 0 (fmt/print.go:906-912): basic non-unsafe
+// types and nested pointers fall through to fmtPointer.
+func isNonDerefPointee(elem types.Type) bool {
+	switch u := elem.Underlying().(type) {
+	case *types.Basic:
+		return u.Kind() != types.UnsafePointer
+	case *types.Pointer:
+		return true
+	}
+	return false
+}
+
+// plainWalkReason checks whether fmt's printValue walk of t at depth is safe
+// (no unverified methods, no pointer dereferences of cycles/unmodeled types, no
+// interfaces, maps, chans, funcs, or arrays).
 //
-// fmt calls Error on a value that is an error and String on one that is a
-// fmt.Stringer, for the verbs v, s, x, X, and q, and for an extra operand;
-// for other verbs it prints the value instead. So a value with such a
-// method may be formatted when the method can be checked and what fmt would
-// print instead is plain: its type has no Format or GoString, is not a
-// pointer, or is a pointer to a struct, and what it is, or points to, is
-// plain apart from the method. A pointer to a plain struct without such a
-// method is plain too: fmt prints the fields of what it points to, or
-// <nil>.
-func formatMethod(t types.Type) (*fmtCall, string) {
-	why := plainReason(t, map[types.Type]bool{})
-	if why == "" {
-		return nil, ""
-	}
-	base := t
-	pointer, isPointer := types.Unalias(t).(*types.Pointer)
-	if isPointer {
-		if _, isStruct := pointer.Elem().Underlying().(*types.Struct); !isStruct {
-			return nil, why
+// stickyRO reflects Go's reflect.Value flagStickyRO (reflect/value.go:1275-1284):
+// set only when stepping into an unexported non-embedded struct field, and
+// inherited by all descendants. An unexported embedded struct field sets only
+// flagEmbedRO (skipSelf=true on the embedded struct itself, but its exported
+// fields clear flagEmbedRO and CAN have methods called by fmt). stickyRO
+// suppresses handleMethods only; printValue still walks all fields.
+func plainWalkReason(t types.Type, depth int, stickyRO, skipSelf, safePtrVerbs bool, active fmtActive, visiting map[types.Type]bool) string {
+	if !skipSelf && !stickyRO {
+		if isReflectValueType(t) {
+			return "reflect.Value is unwrapped by fmt, which may run methods of the value it holds"
 		}
-		base = pointer.Elem()
-	}
-	methods := types.NewMethodSet(t)
-	for method := range methods.Methods() {
-		if name := method.Obj().Name(); name == "Format" || name == "GoString" {
-			return nil, fmt.Sprintf("%s has a method %s, which fmt would call; of the methods fmt calls, only String and Error can be checked", t, name)
+		switch {
+		case active.formatter && implementsFormatter(t):
+			return fmt.Sprintf("%s has a method Format, which fmt would call", t)
+		case active.goStringer && types.Implements(t, goStringerType):
+			return fmt.Sprintf("%s has a method GoString, which fmt would call", t)
+		case active.stringable && types.Implements(t, errorType):
+			return fmt.Sprintf("%s has a method Error, which fmt would call", t)
+		case active.stringable && types.Implements(t, stringerType):
+			return fmt.Sprintf("%s has a method String, which fmt would call", t)
 		}
 	}
-	var name string
+	switch u := t.Underlying().(type) {
+	case *types.Basic:
+		if u.Kind() == types.UnsafePointer {
+			return fmt.Sprintf("%s is a pointer, which fmt would follow", t)
+		}
+		return ""
+	case *types.Pointer:
+		if depth > 0 {
+			if safePtrVerbs || isNonDerefPointee(u.Elem()) {
+				// fmt/print.go:905 skips dereferencing at depth > 0, and
+				// fmtPointer will not hit badVerb (or even at depth 0 will not
+				// dereference basic/pointer pointees).
+				return ""
+			}
+			return fmt.Sprintf("%s is a pointer, which fmt would follow", t)
+		}
+		if _, isStruct := u.Elem().Underlying().(*types.Struct); isStruct {
+			if visiting[t] {
+				return fmt.Sprintf("%s holds itself, so a value of it can hold itself, which fmt would follow without end", t)
+			}
+			visiting[t] = true
+			defer delete(visiting, t)
+			return plainWalkReason(u.Elem(), 1, false, false, safePtrVerbs, active, visiting)
+		}
+		if isNonDerefPointee(u.Elem()) {
+			return ""
+		}
+		return fmt.Sprintf("%s is a pointer, which fmt would follow", t)
+	case *types.Slice:
+		if visiting[t] {
+			return fmt.Sprintf("%s holds itself, so a value of it can hold itself, which fmt would follow without end", t)
+		}
+		visiting[t] = true
+		defer delete(visiting, t)
+		return plainWalkReason(u.Elem(), depth+1, stickyRO, false, safePtrVerbs, active, visiting)
+	case *types.Struct:
+		if visiting[t] {
+			return fmt.Sprintf("%s holds itself, so a value of it can hold itself, which fmt would follow without end", t)
+		}
+		visiting[t] = true
+		defer delete(visiting, t)
+		for field := range u.Fields() {
+			if isArray(field.Type()) {
+				return fmt.Sprintf("%s holds an array in field %s, which verified code cannot format yet", t, field.Name())
+			}
+			fieldStickyRO := stickyRO || (!field.Exported() && !field.Embedded())
+			skipEmbeddedSelf := !field.Exported() && field.Embedded()
+			if why := plainWalkReason(field.Type(), depth+1, fieldStickyRO, skipEmbeddedSelf, safePtrVerbs, active, visiting); why != "" {
+				return why
+			}
+		}
+		return ""
+	case *types.Interface:
+		return fmt.Sprintf("%s is an interface, which can hold a value with methods that fmt would call", t)
+	case *types.Array:
+		return fmt.Sprintf("%s is an array, which verified code cannot format yet; format a slice of it, as in a[:]", t)
+	}
+	return fmt.Sprintf("%s cannot be formatted by verified code", t)
+}
+
+// classifyFormatArg decides what fmt runs when formatting a value of type t
+// under ov (with wrapErrs true for fmt.Errorf).
+func classifyFormatArg(t types.Type, ov operandVerbs, wrapErrs bool) formatPlan {
+	if t == nil {
+		return formatPlan{kind: opPlain}
+	}
+	if b, ok := t.(*types.Basic); ok && b.Kind() == types.UntypedNil {
+		if ov.known && len(ov.uses) > 0 {
+			allStar := true
+			allType := true
+			for _, u := range ov.uses {
+				allStar = allStar && u.isStar
+				allType = allType && (u.isStar || u.verb == 'T')
+			}
+			if allStar {
+				return formatPlan{kind: opStar}
+			}
+			if allType {
+				return formatPlan{kind: opType}
+			}
+		}
+		return formatPlan{kind: opPlain}
+	}
+	if ov.known && len(ov.uses) > 0 {
+		allStar := true
+		allType := true
+		allPtr := true
+		for _, u := range ov.uses {
+			allStar = allStar && u.isStar
+			allType = allType && (u.isStar || u.verb == 'T')
+			allPtr = allPtr && (u.isStar || u.verb == 'p')
+		}
+		if allStar {
+			return formatPlan{kind: opStar}
+		}
+		if allType {
+			return formatPlan{kind: opType}
+		}
+		if allPtr && isPointerKind(t) {
+			return formatPlan{kind: opPtrAddr}
+		}
+	}
+	if isError(t) {
+		hasW := !ov.known || slices.ContainsFunc(ov.uses, func(u verbUse) bool { return u.verb == 'w' })
+		return formatPlan{kind: opError, hasW: hasW}
+	}
+	if isReflectValueType(t) {
+		return formatPlan{why: "reflect.Value is unwrapped by fmt, which may run methods of the value it holds"}
+	}
+	if isIface(t) {
+		return formatPlan{why: fmt.Sprintf("%s is an interface, which can hold a value with methods that fmt would call", t)}
+	}
+	// Concrete non-reflect.Value type.
+	isErrImpl := types.Implements(t, errorType)
+	isStrImpl := types.Implements(t, stringerType)
+	isFmtImpl := implementsFormatter(t)
+	isGoStrImpl := types.Implements(t, goStringerType)
+	ptrKind := isPointerKind(t)
+
+	// Check Formatter and GoStringer only for verbs that actually reach them.
+	if isFmtImpl {
+		callsFormatter := !ov.known
+		if ov.known {
+			for _, u := range ov.uses {
+				if u.isStar || u.verb == 'T' || (u.verb == 'p' && ptrKind) {
+					continue
+				}
+				if u.verb == 'w' && (!wrapErrs || !isErrImpl) {
+					// Invalid %w hits badVerb with p.erroring=true, skipping Format().
+					continue
+				}
+				callsFormatter = true
+			}
+		}
+		if callsFormatter {
+			return formatPlan{why: fmt.Sprintf("%s has a method Format, which fmt would call; of the methods fmt calls, only String and Error can be checked", t)}
+		}
+	}
+	if isGoStrImpl {
+		callsGoString := !ov.known || slices.ContainsFunc(ov.uses, func(u verbUse) bool { return !u.isStar && u.sharpV })
+		if callsGoString {
+			return formatPlan{why: fmt.Sprintf("%s has a method GoString, which fmt would call; of the methods fmt calls, only String and Error can be checked", t)}
+		}
+	}
+
+	hasW := isErrImpl && (!ov.known || slices.ContainsFunc(ov.uses, func(u verbUse) bool { return u.verb == 'w' }))
+	methodName := ""
 	switch {
-	case types.Implements(t, errorType):
-		name = "Error"
-	case types.Implements(t, stringerType):
-		name = "String"
-	case isPointer:
-		// A pointer to a struct whose fields are plain and that has none
-		// of the methods.
-		if inner := plainReason(base, map[types.Type]bool{}); inner != "" {
-			return nil, inner
+	case isErrImpl:
+		methodName = "Error"
+	case isStrImpl:
+		methodName = "String"
+	}
+
+	callsMethod := false
+	walksValue := false
+	safePtrVerbs := ov.known
+	active := fmtActive{formatter: true, goStringer: !ov.known, stringable: !ov.known}
+	if !ov.known {
+		callsMethod = methodName != ""
+		walksValue = true
+	} else {
+		for _, u := range ov.uses {
+			if u.isStar || u.verb == 'T' || (u.verb == 'p' && ptrKind) {
+				continue
+			}
+			if methodName != "" && isStringableVerb(u, wrapErrs) {
+				// handleMethods returns handled=true; printValue never runs.
+				callsMethod = true
+				continue
+			}
+			walksValue = true
+			switch u.verb {
+			case 'v', 'p', 'b', 'o', 'd', 'x', 'X':
+			default:
+				// fmtPointer calls badVerb (resetting depth to 0) on other verbs.
+				safePtrVerbs = false
+			}
+			if u.sharpV {
+				active.goStringer = true
+			}
+			if isStringableVerb(u, wrapErrs) {
+				active.stringable = true
+			}
 		}
-		return nil, ""
-	default:
-		return nil, why
 	}
-	if inner := plainReason(base.Underlying(), map[types.Type]bool{}); inner != "" {
-		return nil, fmt.Sprintf("%s has a method %s, and for verbs that do not call it fmt prints what it holds, where %s", t, name, inner)
+
+	var call *fmtCall
+	if callsMethod {
+		sel := types.NewMethodSet(t).Lookup(nil, methodName)
+		if sel == nil || len(sel.Index()) > 1 {
+			return formatPlan{why: fmt.Sprintf("%s inherits %s from an embedded field, which verified code cannot check yet", t, methodName)}
+		}
+		method, ok := sel.Obj().(*types.Func)
+		if !ok || isIfaceMethod(method) {
+			return formatPlan{why: fmt.Sprintf("%s inherits %s from an embedded interface, which can hold arbitrary code", t, methodName)}
+		}
+		_, isPointer := types.Unalias(t).(*types.Pointer)
+		_, pointerReceiver := method.Type().(*types.Signature).Recv().Type().(*types.Pointer)
+		deref := isPointer && !pointerReceiver
+		if deref {
+			obj, ok := pointee(t)
+			if !ok {
+				return formatPlan{why: fmt.Sprintf("%s points to a type that verified code cannot dereference to call %s", t, methodName)}
+			}
+			if _, hasLayout := layoutOf(obj); !hasLayout {
+				return formatPlan{why: fmt.Sprintf("%s points to a type that verified code cannot dereference to call %s", t, methodName)}
+			}
+		}
+		call = &fmtCall{method: method, deref: deref}
 	}
-	method := methods.Lookup(nil, name).Obj().(*types.Func)
-	_, pointerReceiver := method.Type().(*types.Signature).Recv().Type().(*types.Pointer)
-	return &fmtCall{method: method, deref: isPointer && !pointerReceiver}, ""
+
+	if walksValue {
+		if why := plainWalkReason(t, 0, false, true, safePtrVerbs, active, map[types.Type]bool{}); why != "" {
+			if callsMethod {
+				return formatPlan{why: fmt.Sprintf("%s has a method %s, and for verbs that do not call it fmt prints what it holds, where %s", t, methodName, why)}
+			}
+			return formatPlan{why: why}
+		}
+	}
+
+	if callsMethod && !walksValue {
+		return formatPlan{kind: opMethod, call: call, hasW: hasW}
+	}
+	if callsMethod && walksValue {
+		// Unknown verb on a plain Stringer/Error: may call method or walk plain value.
+		ptr, isPointer := types.Unalias(t).(*types.Pointer)
+		ptrDeref := isPointer && isStructType(ptr.Elem())
+		return formatPlan{kind: opPlain, call: call, hasW: hasW, walk: true, ptrDeref: ptrDeref}
+	}
+	// walksValue && !callsMethod.
+	if ptr, isPointer := types.Unalias(t).(*types.Pointer); isPointer {
+		if _, isStruct := ptr.Elem().Underlying().(*types.Struct); isStruct {
+			return formatPlan{kind: opPlain, hasW: hasW, walk: true, ptrDeref: true}
+		}
+		return formatPlan{kind: opDirectPtr, hasW: hasW, walk: true}
+	}
+	return formatPlan{kind: opPlain, hasW: hasW, walk: true}
+}
+
+// formatMethod is the verb-independent form of classifyFormatArg (used when
+// verbs are not known).
+func formatMethod(t types.Type) (*fmtCall, string) {
+	plan := classifyFormatArg(t, operandVerbs{}, false)
+	return plan.call, plan.why
 }
 
 // checkFormattable refuses a value that the function named by who formats,
 // when formatting it may run code nobody has checked, and returns the
 // method that formatting it calls, if any; see checkFormatRuns. errorf is
 // set for fmt.Errorf, which keeps what %w is given.
-func (v *fnVerifier) checkFormattable(arg ast.Expr, who string, errorf bool) *fmtCall {
+func (v *fnVerifier) checkFormattable(arg ast.Expr, who string, errorf bool, ov operandVerbs) formatPlan {
 	t := v.info.TypeOf(arg)
-	if isError(t) {
+	plan := classifyFormatArg(t, ov, errorf)
+	if plan.kind == opError {
 		// Formatting an error runs its methods, which known origin of
 		// either kind makes harmless.
 		if !v.knownError(v.bodyOrigins(), arg, -1) {
@@ -238,26 +728,28 @@ func (v *fnVerifier) checkFormattable(arg ast.Expr, who string, errorf bool) *fm
 				"only an error made by errors.New or fmt.Errorf, here or in a verified function, one that a contract vouches for, or one that holds a value of a type whose errors have a known origin, "+
 				"can be formatted%s", types.ExprString(arg), v.originWhy(arg)))
 		}
-		return nil
+		return plan
 	}
-	run, why := formatMethod(t)
-	if why != "" {
+	if plan.why != "" {
 		v.unsupported(arg.Pos(), rFormatCode, fmt.Sprintf("%s formats %s, a value of type %s, and that may run code nobody has checked: %s; "+
 			"only numbers, booleans, strings, and slices and structs of them, pointers to such structs, errors of known origin, "+
 			"and values whose String or Error method has a contract that modifies nothing can be formatted",
-			who, types.ExprString(arg), t, why))
+			who, types.ExprString(arg), t, plan.why))
 	}
+	if errorf && plan.hasW {
+		if why := v.typedOriginWhy(t); why != "" {
+			// %w would keep it in the tree of the new error, whose methods
+			// would then not be the standard library's, unless they are those
+			// of a type whose errors have a known origin (S4 of F33).
+			v.unsupported(arg.Pos(), withDetail(rErrUnknown, "wrapped"), fmt.Sprintf("fmt.Errorf formats %s, a value of type %s, which is an error that %%w would wrap; "+
+				"only an error of known origin can be wrapped, and errors of this type have none: %s", types.ExprString(arg), t, why))
+		}
+	}
+	run := plan.call
 	if run == nil {
-		return nil
+		return plan
 	}
 	name := run.method.Name()
-	if why := v.typedOriginWhy(t); errorf && types.Implements(t, errorType) && why != "" {
-		// %w would keep it in the tree of the new error, whose methods
-		// would then not be the standard library's, unless they are those
-		// of a type whose errors have a known origin (S4 of F33).
-		v.unsupported(arg.Pos(), withDetail(rErrUnknown, "wrapped"), fmt.Sprintf("fmt.Errorf formats %s, a value of type %s, which is an error that %%w would wrap; "+
-			"only an error of known origin can be wrapped, and errors of this type have none: %s", types.ExprString(arg), t, why))
-	}
 	fn := v.contractOf(run.method)
 	if fn == nil {
 		v.unsupported(arg.Pos(), rFormatCode, fmt.Sprintf("%s formats %s, and fmt would call %s, which has no contract; annotate %s with // @ annotations "+
@@ -269,7 +761,7 @@ func (v *fnVerifier) checkFormattable(arg ast.Expr, who string, errorf bool) *fm
 	view := v.viewOf(fn)
 	v.reportUnusable(arg.Pos(), view, v.calleeName(run.method))
 	if view.cut {
-		return run
+		return plan
 	}
 	if len(fn.modifies) > 0 {
 		v.unsupported(arg.Pos(), rFormatCode, fmt.Sprintf("%s formats %s, and fmt may call %s any number of times, which modifies memory; "+
@@ -278,7 +770,7 @@ func (v *fnVerifier) checkFormattable(arg ast.Expr, who string, errorf bool) *fm
 	if fn.trust != nil {
 		v.noteUse(fn, arg.Pos())
 	}
-	return run
+	return plan
 }
 
 // fmtRun is a call of a method that formatting makes: the operand as it
@@ -335,7 +827,8 @@ func (v *fnVerifier) checkFormatRuns(call *ast.CallExpr, runs []fmtRun, st *stat
 func (v *fnVerifier) heldOperands(call *ast.CallExpr, fn *funcInfo) map[ast.Expr]value {
 	held := map[ast.Expr]value{}
 	if fn.formatted != nil {
-		for _, arg := range v.formattedArgs(call, fn) {
+		_, args := v.formattedCallArgs(call, fn)
+		for _, arg := range args {
 			if val, ok := v.held[ast.Unparen(arg)]; ok {
 				held[ast.Unparen(arg)] = val
 			}
@@ -344,12 +837,16 @@ func (v *fnVerifier) heldOperands(call *ast.CallExpr, fn *funcInfo) map[ast.Expr
 	return held
 }
 
-// formattedArgs returns the expressions a call gives the parameter that a
-// trusted function formats, and refuses a slice passed with ....
-func (v *fnVerifier) formattedArgs(call *ast.CallExpr, fn *funcInfo) []ast.Expr {
+// formattedCallArgs returns the format expression (or nil) and the expressions
+// a call gives the parameter that a trusted function formats, refusing a slice
+// passed with ....
+func (v *fnVerifier) formattedCallArgs(call *ast.CallExpr, fn *funcInfo) (ast.Expr, []ast.Expr) {
+	var format ast.Expr
 	var args []ast.Expr
 	for _, passed := range v.bindCall(call, fn.obj.Type().(*types.Signature)) {
 		switch {
+		case passed.param == fn.format:
+			format = passed.expr
 		case passed.param != fn.formatted:
 		case passed.spread:
 			v.unsupported(passed.expr.Pos(), rFormatPack, fmt.Sprintf("%s formats what the slice %s holds, which can be anything; "+
@@ -360,7 +857,12 @@ func (v *fnVerifier) formattedArgs(call *ast.CallExpr, fn *funcInfo) []ast.Expr 
 			args = append(args, passed.expr)
 		}
 	}
-	return args
+	return format, args
+}
+
+// fnFormatsShipped reports whether fn is a shipped trusted entry.
+func fnFormatsShipped(fn *funcInfo) bool {
+	return fn != nil && fn.trust != nil && fn.trust.file != nil && fn.trust.file.shipped
 }
 
 // formatRuns returns the methods that formatting what a call gives a
@@ -370,13 +872,13 @@ func (v *fnVerifier) formatRuns(call *ast.CallExpr, fn *funcInfo) []fmtRun {
 	if fn.formatted == nil {
 		return nil
 	}
+	format, args := v.formattedCallArgs(call, fn)
+	ovs := callOperandVerbs(v.info, format, len(args), false, fnFormatsShipped(fn))
 	var runs []fmtRun
-	for _, arg := range v.formattedArgs(call, fn) {
-		if isError(v.info.TypeOf(arg)) {
-			continue
-		}
-		if run, _ := formatMethod(v.info.TypeOf(arg)); run != nil {
-			runs = append(runs, fmtRun{call: run, arg: arg, val: v.held[ast.Unparen(arg)], who: fn.obj.Name()})
+	for i, arg := range args {
+		plan := classifyFormatArg(v.info.TypeOf(arg), ovs[i], false)
+		if plan.call != nil {
+			runs = append(runs, fmtRun{call: plan.call, arg: arg, val: v.held[ast.Unparen(arg)], who: fn.obj.Name()})
 		}
 	}
 	return runs
@@ -517,20 +1019,29 @@ func (v *fnVerifier) fromParameter(e ast.Expr) bool {
 
 // formatted returns an operand of formatting, with the value an expression
 // had as it was converted, or nil for an expression that held one.
-func (v *fnVerifier) formatted(st *state, e ast.Expr, held value) fmtOperand {
-	if held == nil || v.isNil(e) {
+func (v *fnVerifier) formatted(st *state, e ast.Expr, held value, ov operandVerbs, wrapErrs bool) fmtOperand {
+	if v.isNil(e) {
 		// nil, which formats as <nil> or %!d(<nil>).
-		return fmtOperand{t: types.Typ[types.UntypedNil]}
+		plan := classifyFormatArg(types.Typ[types.UntypedNil], ov, wrapErrs)
+		return fmtOperand{kind: plan.kind, t: types.Typ[types.UntypedNil]}
 	}
 	t := v.info.TypeOf(e)
-	run, _ := formatMethod(t)
-	if pointer, isPointer := types.Unalias(t).(*types.Pointer); isPointer && !isError(t) {
+	plan := classifyFormatArg(t, ov, wrapErrs)
+	switch plan.kind {
+	case opStar, opType, opPtrAddr, opDirectPtr, opMethod, opError:
+		return fmtOperand{kind: plan.kind, t: t, assumed: plan.call != nil, name: types.ExprString(e), param: v.fromParameter(e)}
+	}
+	if held == nil {
+		return fmtOperand{t: types.Typ[types.UntypedNil]}
+	}
+	if plan.ptrDeref {
+		pointer := types.Unalias(t).(*types.Pointer)
 		// fmt prints what the pointer points to, or <nil>, as it is now.
 		var object value
 		v.quietly(func() { object = v.pointedIn(st, st.mem, pointer.Elem(), held) })
-		return fmtOperand{val: object, t: pointer.Elem(), pointer: true, assumed: run != nil, name: types.ExprString(e), param: v.fromParameter(e)}
+		return fmtOperand{kind: opPlain, val: object, t: pointer.Elem(), pointer: true, assumed: plan.call != nil, name: types.ExprString(e), param: v.fromParameter(e)}
 	}
-	return fmtOperand{val: held, t: t, assumed: run != nil && !isError(t), name: types.ExprString(e), param: v.fromParameter(e)}
+	return fmtOperand{kind: opPlain, val: held, t: t, assumed: plan.call != nil, name: types.ExprString(e), param: v.fromParameter(e)}
 }
 
 // checkFormattedAlloc is checkFormatAlloc for a call of a trusted function
@@ -542,18 +1053,21 @@ func (v *fnVerifier) checkFormattedAlloc(st *state, guard []*logic.Term, call *a
 		return nil
 	}
 	var format ast.Expr
-	var operands []fmtOperand
+	var argExprs []ast.Expr
 	for _, passed := range v.bindCall(call, fn.obj.Type().(*types.Signature)) {
 		switch {
 		case passed.param == fn.format:
 			format = passed.expr
 		case passed.param == fn.formatted && passed.packed:
-			for _, e := range passed.pack {
-				operands = append(operands, v.formatted(st, e, held[ast.Unparen(e)]))
-			}
+			argExprs = append(argExprs, passed.pack...)
 		case passed.param == fn.formatted:
-			operands = append(operands, v.formatted(st, passed.expr, held[ast.Unparen(passed.expr)]))
+			argExprs = append(argExprs, passed.expr)
 		}
+	}
+	ovs := callOperandVerbs(v.info, format, len(argExprs), false, fnFormatsShipped(fn))
+	operands := make([]fmtOperand, len(argExprs))
+	for i, e := range argExprs {
+		operands[i] = v.formatted(st, e, held[ast.Unparen(e)], ovs[i], false)
 	}
 	var formatVal value
 	if fn.format != nil {
@@ -576,41 +1090,75 @@ func returnsFormatted(callee *types.Func) bool {
 	return false
 }
 
+// callFormatOperands extracts the format expression (if any), formatted operand
+// expressions, per-operand verb info, wrapErrs, and whether a variadic slice
+// was spread into the formatted parameter for a static formatting call.
+func (pv *pkgVerifier) callFormatOperands(call *ast.CallExpr) (format ast.Expr, operands []ast.Expr, ovs []operandVerbs, wrapErrs, spread, ok bool) {
+	callee := pv.staticCalleeAt(call)
+	if callee == nil {
+		return nil, nil, nil, false, false, false
+	}
+	if errorConstructor(callee) && callee.Name() == "Errorf" {
+		if len(call.Args) == 0 {
+			return nil, nil, nil, true, false, true
+		}
+		format = call.Args[0]
+		if call.Ellipsis.IsValid() {
+			if len(call.Args) > 1 {
+				operands = call.Args[1:]
+			}
+			return format, operands, make([]operandVerbs, len(operands)), true, true, true
+		}
+		operands = call.Args[1:]
+		return format, operands, callOperandVerbs(pv.info, format, len(operands), true, true), true, false, true
+	}
+	entry := pv.entryFor(pv.originOf(callee).FullName())
+	if entry == nil || len(entry.formats) == 0 {
+		return nil, nil, nil, false, false, false
+	}
+	sig := callee.Type().(*types.Signature)
+	bound, _ := bindArgs(pv.info, call, paramsOf(sig), sig.Variadic())
+	for _, b := range bound {
+		if !slices.ContainsFunc(entry.formats, func(f trustFormula) bool { return f.text == b.param.Name() }) {
+			continue
+		}
+		if isString(b.param.Type()) && types.Identical(b.param.Type(), types.Typ[types.String]) {
+			format = b.expr
+			continue
+		}
+		if !isAnyParam(sig, b.param) {
+			continue
+		}
+		if b.spread {
+			spread = true
+			operands = append(operands, b.expr)
+			continue
+		}
+		if b.packed {
+			operands = append(operands, b.pack...)
+		} else {
+			operands = append(operands, b.expr)
+		}
+	}
+	if spread {
+		return format, operands, make([]operandVerbs, len(operands)), false, true, true
+	}
+	shipped := entry.file != nil && entry.file.shipped
+	return format, operands, callOperandVerbs(pv.info, format, len(operands), false, shipped), false, false, true
+}
+
 // formattedMethods returns the String and Error methods that a call may run
 // by formatting what it is given: a call of fmt.Errorf, or of a trusted
 // function whose entry lists formats. Such a call is a call of each of them,
 // for recursion and for what may call through a value.
 func (pv *pkgVerifier) formattedMethods(call *ast.CallExpr) []*types.Func {
-	callee := pv.staticCalleeAt(call)
-	if callee == nil {
+	fmas := pv.formattedMethodArgs(call)
+	if len(fmas) == 0 {
 		return nil
 	}
-	// The entry is read without being checked, as callsParam does: this
-	// runs for every package, and an entry with a defect cannot be used,
-	// so nothing relies on what this says of it.
-	var operands []ast.Expr
-	if errorConstructor(callee) && callee.Name() == "Errorf" {
-		operands = call.Args
-	} else if entry := pv.entryFor(pv.originOf(callee).FullName()); entry != nil && len(entry.formats) > 0 {
-		sig := callee.Type().(*types.Signature)
-		bound, _ := bindArgs(pv.info, call, paramsOf(sig), sig.Variadic())
-		for _, b := range bound {
-			if !isAnyParam(sig, b.param) || !slices.ContainsFunc(entry.formats, func(f trustFormula) bool { return f.text == b.param.Name() }) {
-				continue
-			}
-			operands = append(operands, b.pack...)
-			if !b.packed {
-				operands = append(operands, b.expr)
-			}
-		}
-	}
-	var methods []*types.Func
-	for _, e := range operands {
-		if t := pv.info.TypeOf(e); t != nil && !isError(t) {
-			if run, _ := formatMethod(t); run != nil {
-				methods = append(methods, run.method)
-			}
-		}
+	methods := make([]*types.Func, len(fmas))
+	for i, fm := range fmas {
+		methods[i] = fm.method
 	}
 	return methods
 }

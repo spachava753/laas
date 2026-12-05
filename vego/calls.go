@@ -352,8 +352,10 @@ func (v *fnVerifier) contractFor(call *ast.CallExpr, callee *types.Func, st *sta
 		// pack, on its own; formattedArgs refuses a slice passed with ...,
 		// since what its elements hold is not known.
 		if fn.formatted != nil {
-			for _, arg := range v.formattedArgs(call, fn) {
-				v.checkFormattable(arg, fn.obj.Name(), false)
+			format, args := v.formattedCallArgs(call, fn)
+			ovs := callOperandVerbs(v.info, format, len(args), false, fnFormatsShipped(fn))
+			for i, arg := range args {
+				v.checkFormattable(arg, fn.obj.Name(), false, ovs[i])
 			}
 		}
 		// What a parameter under encodes is given is checked by the walk

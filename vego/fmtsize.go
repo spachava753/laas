@@ -115,12 +115,28 @@ func constantSpec(format string) fmtSpec {
 	return spec
 }
 
-// fmtOperand is a value that is formatted, with its type. For a pointer,
-// val and t are what it points to and pointer is set. assumed is set for a
-// value whose String or Error method fmt may call, whose result has no
-// term. name spells the value, for messages, and param says that it is a
-// parameter or a field of one, which a Requires clause can name.
+// fmtOpKind says how fmt formats one operand at a call, so fmtBound uses the
+// matching size formula without walking fields fmt will never inspect.
+type fmtOpKind int
+
+const (
+	opPlain     fmtOpKind = iota // plain value walked by printValue (or untyped nil)
+	opMethod                     // concrete Error() or String() called by handleMethods (never printValue)
+	opType                       // %T only (reflect.TypeOf(arg).String(); complete iff concrete)
+	opPtrAddr                    // %p only on ptr/slice/map/chan/func/unsafe.Pointer (0x...; width+prec+24)
+	opStar                       // * / .* width or precision only (intFromArg; 0 bytes)
+	opError                      // interface error (formatted by Error(); assumed length)
+	opDirectPtr                  // non-struct pointer printed by fmtPointer (never dereferenced; pad+80)
+)
+
+// fmtOperand is a value that is formatted, with its type. For a pointer that
+// printValue dereferences (opPlain with pointer set), val and t are what it
+// points to. assumed is set for a value whose String or Error method fmt may
+// call, whose result has no term. name spells the value, for messages, and
+// param says that it is a parameter or a field of one, which a Requires clause
+// can name.
 type fmtOperand struct {
+	kind    fmtOpKind
 	val     value
 	t       types.Type
 	pointer bool
@@ -182,14 +198,38 @@ type fmtSize struct {
 func fmtBound(spec fmtSpec, operands []fmtOperand) fmtSize {
 	size := fmtSize{spec: spec, complete: true, count: int64(len(operands))}
 	for _, op := range operands {
-		weight, whole := fmtWeight(op.val, op.t, spec, true, op.name)
-		for i := range weight.lens {
-			weight.lens[i].param = op.param
-		}
-		if op.pointer {
-			// A pointer is printed as & and what it points to, or as
-			// <nil>, which takes less.
-			weight.c += fmtPointerCost
+		var weight fmtLinear
+		var whole bool
+		switch op.kind {
+		case opStar:
+			// Consumed by '*' or '.*' via intFromArg; width/precision is already in spec.
+			weight, whole = fmtLinear{}, true
+		case opType:
+			// %T prints reflect.TypeOf(arg).String() padded by spec.width.
+			if op.t == nil || isIface(op.t) || isError(op.t) {
+				weight, whole = fmtLinear{c: spec.width + spec.precision + fmtTypeName(op.t) + 64}, false
+			} else {
+				weight, whole = fmtLinear{c: spec.width + fmtTypeName(op.t)}, true
+			}
+		case opPtrAddr:
+			// %p on ptr/slice/map/chan/func/unsafe.Pointer prints "0x..." padded by width and precision.
+			weight, whole = fmtLinear{c: spec.width + spec.precision + 24}, true
+		case opDirectPtr:
+			// fmtPointer prints "0x...", "<nil>", "(T)(0x...)", binary bits, or badVerb for a pointer.
+			weight, whole = fmtLinear{c: spec.width + spec.precision + fmtTypeName(op.t) + 80}, true
+		case opMethod, opError:
+			// Concrete String()/Error() or interface error: never walks fields; result length is assumed.
+			weight, whole = fmtLinear{c: spec.width + spec.precision + fmtTypeName(op.t) + 64}, false
+		default:
+			weight, whole = fmtWeight(op.val, op.t, spec, true, op.name)
+			for i := range weight.lens {
+				weight.lens[i].param = op.param
+			}
+			if op.pointer {
+				// A pointer is printed as & and what it points to, or as
+				// <nil>, which takes less.
+				weight.c += fmtPointerCost
+			}
 		}
 		size.each = size.each.plus(weight)
 		size.complete = size.complete && whole && !op.assumed
@@ -242,6 +282,9 @@ func (z fmtSize) suggest(room int64) int64 {
 // spelling go/types gives it with the names of packages, twice over, which
 // covers the spaces reflect adds and the quoting of tags.
 func fmtTypeName(t types.Type) int64 {
+	if t == nil {
+		return 16
+	}
 	name := types.TypeString(t, func(p *types.Package) string { return p.Name() })
 	return int64(2*len(name) + 16)
 }
@@ -303,6 +346,9 @@ func fmtWeight(val value, t types.Type, spec fmtSpec, top bool, name string) (fm
 			complete = complete && whole
 		}
 		return total, complete
+	case *types.Pointer:
+		// An embedded pointer at depth > 0 printed via fmtPointer (never dereferenced).
+		return fmtLinear{c: pad + 80}, true
 	}
 	// An error, whose text has no term, and anything else that may be
 	// formatted holds what is assumed; around it come the width, the

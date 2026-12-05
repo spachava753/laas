@@ -4831,32 +4831,19 @@ type formattedMethodArg struct {
 // formatting its arguments, paired with the index of the formatted argument in
 // call.Args (matching formattedMethods in formatting.go).
 func (pv *pkgVerifier) formattedMethodArgs(call *ast.CallExpr) []formattedMethodArg {
-	callee := pv.staticCalleeAt(call)
-	if callee == nil {
+	_, operands, ovs, wrapErrs, spread, ok := pv.callFormatOperands(call)
+	if !ok || spread {
 		return nil
 	}
-	var operands []ast.Expr
-	if errorConstructor(callee) && callee.Name() == "Errorf" {
-		operands = call.Args
-	} else if entry := pv.entryFor(pv.originOf(callee).FullName()); entry != nil && len(entry.formats) > 0 {
-		sig := callee.Type().(*types.Signature)
-		bound, _ := bindArgs(pv.info, call, paramsOf(sig), sig.Variadic())
-		for _, b := range bound {
-			if !isAnyParam(sig, b.param) || !slices.ContainsFunc(entry.formats, func(f trustFormula) bool { return f.text == b.param.Name() }) {
-				continue
-			}
-			operands = append(operands, b.pack...)
-			if !b.packed {
-				operands = append(operands, b.expr)
-			}
-		}
-	}
 	var out []formattedMethodArg
-	for _, e := range operands {
-		if t := pv.info.TypeOf(e); t != nil && !isError(t) {
-			if run, _ := formatMethod(t); run != nil {
-				out = append(out, formattedMethodArg{method: run.method, argIdx: slices.Index(call.Args, e)})
-			}
+	for i, e := range operands {
+		t := pv.info.TypeOf(e)
+		if t == nil || isError(t) {
+			continue
+		}
+		plan := classifyFormatArg(t, ovs[i], wrapErrs)
+		if plan.call != nil {
+			out = append(out, formattedMethodArg{method: plan.call.method, argIdx: slices.Index(call.Args, e)})
 		}
 	}
 	return out

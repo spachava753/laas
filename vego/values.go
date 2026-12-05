@@ -323,9 +323,19 @@ func (v *fnVerifier) newError(call *ast.CallExpr, st *state, guard []*logic.Term
 	callee := typeutil.StaticCallee(v.info, call)
 	errorf := callee.Name() == "Errorf"
 	var runs []fmtRun
-	for _, arg := range call.Args {
-		if run := v.checkFormattable(arg, callee.Pkg().Name()+"."+callee.Name(), errorf); run != nil {
-			runs = append(runs, fmtRun{call: run, arg: arg})
+	var ovs []operandVerbs
+	if errorf && len(call.Args) > 0 {
+		if call.Ellipsis.IsValid() && len(call.Args) > 1 {
+			v.unsupported(call.Args[1].Pos(), rFormatPack, fmt.Sprintf("fmt.Errorf formats what the slice %s holds, which can be anything; "+
+				"list the values in the call instead, so that each is checked", types.ExprString(call.Args[1])))
+		}
+		ovs = callOperandVerbs(v.info, call.Args[0], len(call.Args)-1, true, true)
+	}
+	for i, arg := range call.Args {
+		if errorf && i > 0 {
+			if plan := v.checkFormattable(arg, callee.Pkg().Name()+"."+callee.Name(), true, ovs[i-1]); plan.call != nil {
+				runs = append(runs, fmtRun{call: plan.call, arg: arg})
+			}
 		}
 		// Go converts the arguments of fmt.Errorf after the format to
 		// any. That makes no interface value that verified code can call;
@@ -367,8 +377,8 @@ func (v *fnVerifier) newError(call *ast.CallExpr, st *state, guard []*logic.Term
 		}
 		v.checkFormatRuns(call, runs, st, guard)
 		var operands []fmtOperand
-		for _, arg := range call.Args[1:] {
-			operands = append(operands, v.formatted(st, arg, values[arg]))
+		for i, arg := range call.Args[1:] {
+			operands = append(operands, v.formatted(st, arg, values[arg], ovs[i], true))
 		}
 		_ = v.checkFormatAlloc(st, guard, call, "fmt.Errorf", fmtSlack, call.Args[0], values[call.Args[0]], operands)
 	}

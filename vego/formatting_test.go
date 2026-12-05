@@ -12,6 +12,7 @@ import (
 	"math/big"
 	"math/rand"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -450,4 +451,371 @@ func TestFormatsBeforeWriting(t *testing.T) {
 	if formatsFirst(writesFirst) {
 		t.Error("a function that writes before it formats passed the check")
 	}
+}
+
+// spyCounter records which fmt methods ran during a live fmt call.
+type spyCounter struct {
+	format, goString, err, str int
+}
+
+type spyAll struct{ c *spyCounter }
+
+func (s spyAll) Format(f fmt.State, verb rune) { s.c.format++ }
+func (s spyAll) GoString() string              { s.c.goString++; return "gs" }
+func (s spyAll) Error() string                 { s.c.err++; return "err" }
+func (s spyAll) String() string                { s.c.str++; return "str" }
+
+type spyStr struct{ c *spyCounter }
+
+func (s spyStr) String() string { s.c.str++; return "str" }
+
+type spyGoStr struct{ c *spyCounter }
+
+func (s spyGoStr) GoString() string { s.c.goString++; return "gs" }
+func (s spyGoStr) String() string   { s.c.str++; return "str" }
+
+type spyErr struct{ c *spyCounter }
+
+func (s spyErr) Error() string  { s.c.err++; return "err" }
+func (s spyErr) String() string { s.c.str++; return "str" }
+
+type spyNonFmtFormat struct {
+	c *spyCounter
+	n int
+}
+
+func (s spyNonFmtFormat) Format(layout string) string { s.c.format++; return layout }
+
+type spyHiddenInner struct {
+	Pub    spyStr
+	PubPtr *spyStr
+	priv   spyStr
+}
+
+type spyOuterEmbed struct{ spyHiddenInner }
+type spyOuterField struct{ h spyHiddenInner }
+
+// TestParseFormatVerbsAndLiveFmt differentially checks parseFormatVerbs and
+// classifyFormatArg against the running fmt (Go 1.26.6 and Go 1.27.3) across
+// edge-case formats, randomized constant formats, D1 embedded unexported
+// structs, D4 %p/%T width/precision bounds, and reflect.Value.
+func TestVerbSemantics(t *testing.T) {
+	parallel(t)
+
+	// 1. Edge cases of parseFormatVerbs (D5.2).
+	t.Run("edge cases", func(t *testing.T) {
+		check := func(format string, numArgs int, wrapErrs, shipped bool, wantOK bool, want []verbUse) {
+			t.Helper()
+			got, ok := parseFormatVerbs(format, numArgs, wrapErrs, shipped)
+			if ok != wantOK {
+				t.Fatalf("parseFormatVerbs(%q, %d, %v, %v): ok=%v, want %v", format, numArgs, wrapErrs, shipped, ok, wantOK)
+			}
+			if !wantOK {
+				return
+			}
+			if len(got) != len(want) {
+				t.Fatalf("parseFormatVerbs(%q, %d): len=%d, want %d", format, numArgs, len(got), len(want))
+			}
+			for i := range want {
+				if !got[i].known || len(got[i].uses) != 1 || got[i].uses[0] != want[i] {
+					t.Fatalf("parseFormatVerbs(%q, %d)[%d] = %+v, want [%+v]", format, numArgs, i, got[i], want[i])
+				}
+			}
+		}
+		check("%*", 1, false, true, true, []verbUse{{isStar: true}})
+		check("%*", 2, false, true, true, []verbUse{{isStar: true}, {verb: 'v'}})
+		check("%*%", 1, false, true, true, []verbUse{{isStar: true}})
+		check("%.*%", 1, false, true, true, []verbUse{{isStar: true}})
+		check("%.", 1, false, true, true, []verbUse{{verb: '.'}})
+		check("%.-2s", 1, false, true, true, []verbUse{{verb: '-'}})
+		check("%#w", 1, true, true, true, []verbUse{{verb: 'w', sharpV: true}})
+		check("%#v", 1, false, true, true, []verbUse{{verb: 'v', sharpV: true}})
+		check("%+v", 1, false, true, true, []verbUse{{verb: 'v', sharpV: false}})
+		check("%T", 2, false, true, true, []verbUse{{verb: 'T'}, {verb: 'v'}})
+		check("%% %p", 1, false, true, true, []verbUse{{verb: 'p'}})
+		check("%[1]s", 1, false, true, false, nil)
+		check("%*[1]d", 2, false, true, false, nil)
+		check("%.[1]*s", 2, false, true, false, nil)
+		check("%[", 1, false, true, false, nil)
+		check("%1234567d", 1, false, true, false, nil)
+		check("%.1234567f", 1, false, true, false, nil)
+		// Non-shipped project formats entry with %w falls back to unknown (D5.1).
+		check("%w", 1, false, false, false, nil)
+		check("%#w", 1, false, false, false, nil)
+	})
+
+	// 2. Live differential check: whenever parseFormatVerbs says an operand
+	// does NOT call a method, real fmt.Sprintf / fmt.Errorf must not call it.
+	t.Run("live differential", func(t *testing.T) {
+		rng := rand.New(rand.NewSource(47))
+		parts := []string{
+			"%T", "%p", "%v", "%+v", "%#v", "%s", "%q", "%x", "%X", "%d", "%02d", "%b", "%o",
+			"%w", "%#w", "%*d", "%.*s", "%*", "%*%", "%.*%", "%.", "%.-2s", "%%", "%", "%#q", "lit ",
+		}
+		for _, wrapErrs := range []bool{false, true} {
+			for range 1000 {
+				var sb strings.Builder
+				for range rng.Intn(5) {
+					sb.WriteString(parts[rng.Intn(len(parts))])
+				}
+				format := sb.String()
+				n := rng.Intn(4)
+				ovs, ok := parseFormatVerbs(format, n, wrapErrs, true)
+				if !ok {
+					continue
+				}
+				c := &spyCounter{}
+				// Test with spyAll, spyGoStr, spyErr, spyStr, spyNonFmtFormat.
+				for kind := range 5 {
+					*c = spyCounter{}
+					args := make([]any, n)
+					for i := range args {
+						switch kind {
+						case 0:
+							args[i] = spyAll{c}
+						case 1:
+							args[i] = spyGoStr{c}
+						case 2:
+							args[i] = spyErr{c}
+						case 3:
+							args[i] = &spyStr{c}
+						case 4:
+							args[i] = spyNonFmtFormat{c: c, n: 7}
+						}
+					}
+					if wrapErrs {
+						_ = fmt.Errorf(format, args...)
+					} else {
+						_ = fmt.Sprintf(format, args...)
+					}
+					// Check that no forbidden method ran when every arg's verb excludes it.
+					mayFormat, mayGoStr, mayErr, mayStr := false, false, false, false
+					for _, ov := range ovs {
+						for _, u := range ov.uses {
+							if u.isStar || u.verb == 'T' {
+								continue
+							}
+							if u.verb == 'p' && kind == 3 {
+								continue
+							}
+							if u.verb == 'w' && (!wrapErrs || (kind != 0 && kind != 2)) {
+								continue
+							}
+							if kind == 0 {
+								mayFormat = true
+							}
+							if kind == 1 && u.sharpV {
+								mayGoStr = true
+							}
+							if (kind == 0 || kind == 2) && isStringableVerb(u, wrapErrs) {
+								mayErr = true
+							}
+							if (kind == 1 || kind == 3) && isStringableVerb(u, wrapErrs) {
+								mayStr = true
+							}
+						}
+					}
+					if c.format > 0 && !mayFormat {
+						t.Fatalf("wrapErrs=%v kind=%d format=%q n=%d: Format ran unexpectedly", wrapErrs, kind, format, n)
+					}
+					if c.goString > 0 && !mayGoStr {
+						t.Fatalf("wrapErrs=%v kind=%d format=%q n=%d: GoString ran unexpectedly", wrapErrs, kind, format, n)
+					}
+					if c.err > 0 && !mayErr {
+						t.Fatalf("wrapErrs=%v kind=%d format=%q n=%d: Error ran unexpectedly", wrapErrs, kind, format, n)
+					}
+					if c.str > 0 && !mayStr {
+						t.Fatalf("wrapErrs=%v kind=%d format=%q n=%d: String ran unexpectedly", wrapErrs, kind, format, n)
+					}
+				}
+			}
+		}
+	})
+
+	// 3. D1 live check: unexported embedded struct clears flagEmbedRO while
+	// unexported non-embedded field keeps flagStickyRO.
+	t.Run("D1 unexported embedded vs field", func(t *testing.T) {
+		c := &spyCounter{}
+		_ = fmt.Sprintf("%v", spyOuterEmbed{spyHiddenInner{Pub: spyStr{c}, PubPtr: &spyStr{c}, priv: spyStr{c}}})
+		if c.str != 2 {
+			t.Fatalf("expected 2 String calls on exported fields of unexported embedded struct, got %d", c.str)
+		}
+		*c = spyCounter{}
+		_ = fmt.Sprintf("%v", spyOuterField{h: spyHiddenInner{Pub: spyStr{c}, PubPtr: &spyStr{c}, priv: spyStr{c}}})
+		if c.str != 0 {
+			t.Fatalf("expected 0 String calls inside unexported non-embedded struct field, got %d", c.str)
+		}
+		// reflect.Value unwrapping check: fmt calls wrapped spyStr.String(), NOT reflect.Value.String().
+		*c = spyCounter{}
+		_ = fmt.Sprintf("%v", reflect.ValueOf(spyStr{c}))
+		if c.str != 1 {
+			t.Fatalf("expected fmt to unwrap reflect.Value and call spyStr.String(), got %d", c.str)
+		}
+	})
+
+	// 4. D4 live size-bound check for %p precision, %T width, %p on slice, and fmtPointer.
+	t.Run("D4 bounds", func(t *testing.T) {
+		eval := &evaluator{bindings: map[string]*big.Int{}}
+		x := 42
+		sl := make([]string, 1000)
+		type testCase struct {
+			format string
+			arg    any
+			op     fmtOperand
+		}
+		cases := []testCase{
+			{"%.1000p", &x, fmtOperand{kind: opPtrAddr, t: types.NewPointer(types.Typ[types.Int])}},
+			{"%1000p", &x, fmtOperand{kind: opPtrAddr, t: types.NewPointer(types.Typ[types.Int])}},
+			{"%1000.500p", &x, fmtOperand{kind: opPtrAddr, t: types.NewPointer(types.Typ[types.Int])}},
+			{"%p", sl, fmtOperand{kind: opPtrAddr, t: types.NewSlice(types.Typ[types.String])}},
+			{"%1000T", x, fmtOperand{kind: opType, t: types.Typ[types.Int]}},
+			{"%.1000T", x, fmtOperand{kind: opType, t: types.Typ[types.Int]}},
+			{"%#v", &x, fmtOperand{kind: opDirectPtr, t: types.NewPointer(types.Typ[types.Int])}},
+			{"%#b", &x, fmtOperand{kind: opDirectPtr, t: types.NewPointer(types.Typ[types.Int])}},
+			{"%s", &x, fmtOperand{kind: opDirectPtr, t: types.NewPointer(types.Typ[types.Int])}},
+		}
+		for _, tc := range cases {
+			out := fmt.Sprintf(tc.format, tc.arg)
+			sz := fmtBound(constantSpec(tc.format), []fmtOperand{tc.op})
+			if !sz.complete {
+				t.Errorf("%q on %s: expected complete bound", tc.format, tc.op.t)
+			}
+			if int64(len(out)) > sz.each.c {
+				t.Errorf("%q wrote %d bytes > operand weight %d", tc.format, len(out), sz.each.c)
+			}
+			bound := eval.number(sz.term()).Int64()
+			if int64(len(out)) > bound {
+				t.Errorf("%q wrote %d bytes > bound %d", tc.format, len(out), bound)
+			}
+		}
+		// %T on interface must have complete == false (Q1 Option a).
+		szIface := fmtBound(constantSpec("%T"), []fmtOperand{{kind: opType, t: types.Universe.Lookup("any").Type()}})
+		if szIface.complete {
+			t.Error("type verb on interface must not be complete")
+		}
+	})
+
+	// Direct type-level checks for reflect.Value, *[4]int value-receiver Stringer
+	// (D3), and Format(string) string vs fmt.Formatter (Format(fmt.State, rune)).
+	t.Run("classify_unit", func(t *testing.T) {
+		reflectPkg := types.NewPackage("reflect", "reflect")
+		rvObj := types.NewTypeName(token.NoPos, reflectPkg, "Value", nil)
+		rvType := types.NewNamed(rvObj, types.NewStruct(nil, nil), nil)
+		rvType.AddMethod(types.NewFunc(token.NoPos, reflectPkg, "String",
+			types.NewSignatureType(types.NewVar(token.NoPos, reflectPkg, "v", rvType), nil, nil, nil,
+				types.NewTuple(types.NewVar(token.NoPos, nil, "", types.Typ[types.String])), false)))
+
+		if why := plainReason(rvType, map[types.Type]bool{}); why == "" {
+			t.Error("plainReason accepted reflect.Value")
+		}
+		if p := classifyFormatArg(rvType, operandVerbs{known: true, uses: []verbUse{{verb: 'v'}}}, false); p.why == "" {
+			t.Error("classifyFormatArg accepted reflect.Value under verb v")
+		}
+		if p := classifyFormatArg(rvType, operandVerbs{known: true, uses: []verbUse{{verb: 's'}}}, false); p.why == "" {
+			t.Error("classifyFormatArg accepted reflect.Value under verb s")
+		}
+		if p := classifyFormatArg(rvType, operandVerbs{known: true, uses: []verbUse{{verb: 'T'}}}, false); p.why != "" || p.kind != opType {
+			t.Errorf("classifyFormatArg rejected reflect.Value under verb T: %+v", p)
+		}
+
+		// D3: value-receiver String() on *[4]int must be refused cleanly.
+		demoPkg := types.NewPackage("example.com/demo", "demo")
+		arrObj := types.NewTypeName(token.NoPos, demoPkg, "ArrStr", nil)
+		arrType := types.NewNamed(arrObj, types.NewArray(types.Typ[types.Int], 4), nil)
+		arrType.AddMethod(types.NewFunc(token.NoPos, demoPkg, "String",
+			types.NewSignatureType(types.NewVar(token.NoPos, demoPkg, "a", arrType), nil, nil, nil,
+				types.NewTuple(types.NewVar(token.NoPos, nil, "", types.Typ[types.String])), false)))
+		ptrArr := types.NewPointer(arrType)
+		if p := classifyFormatArg(ptrArr, operandVerbs{known: true, uses: []verbUse{{verb: 'v'}}}, false); p.why == "" {
+			t.Error("classifyFormatArg accepted *ArrStr with value-receiver String (D3)")
+		}
+
+		// Format(string) string is NOT fmt.Formatter; Format(fmt.State, rune) IS.
+		fmtPkg := types.NewPackage("fmt", "fmt")
+		stateObj := types.NewTypeName(token.NoPos, fmtPkg, "State", nil)
+		stateType := types.NewNamed(stateObj, types.NewInterfaceType(nil, nil).Complete(), nil)
+
+		dateObj := types.NewTypeName(token.NoPos, demoPkg, "DateLike", nil)
+		dateType := types.NewNamed(dateObj, types.NewStruct(nil, nil), nil)
+		dateType.AddMethod(types.NewFunc(token.NoPos, demoPkg, "Format",
+			types.NewSignatureType(types.NewVar(token.NoPos, demoPkg, "d", dateType), nil, nil,
+				types.NewTuple(types.NewVar(token.NoPos, nil, "layout", types.Typ[types.String])),
+				types.NewTuple(types.NewVar(token.NoPos, nil, "", types.Typ[types.String])), false)))
+		if implementsFormatter(dateType) {
+			t.Error("DateLike.Format(string) string falsely matched fmt.Formatter")
+		}
+		if why := plainReason(dateType, map[types.Type]bool{}); why != "" {
+			t.Errorf("plainReason rejected DateLike: %s", why)
+		}
+
+		realFmtObj := types.NewTypeName(token.NoPos, demoPkg, "RealFmt", nil)
+		realFmtType := types.NewNamed(realFmtObj, types.NewStruct(nil, nil), nil)
+		realFmtType.AddMethod(types.NewFunc(token.NoPos, demoPkg, "Format",
+			types.NewSignatureType(types.NewVar(token.NoPos, demoPkg, "r", realFmtType), nil, nil,
+				types.NewTuple(
+					types.NewVar(token.NoPos, nil, "s", stateType),
+					types.NewVar(token.NoPos, nil, "verb", types.Typ[types.Rune]),
+				), nil, false)))
+		if !implementsFormatter(realFmtType) {
+			t.Error("RealFmt.Format(fmt.State, rune) did not match fmt.Formatter")
+		}
+		if p := classifyFormatArg(realFmtType, operandVerbs{known: true, uses: []verbUse{{verb: 'd'}}}, false); p.why == "" {
+			t.Error("classifyFormatArg accepted RealFmt under verb d")
+		}
+		if p := classifyFormatArg(realFmtType, operandVerbs{known: true, uses: []verbUse{{verb: 'T'}}}, false); p.why != "" || p.kind != opType {
+			t.Errorf("classifyFormatArg rejected RealFmt under verb T: %+v", p)
+		}
+
+		// D1: unexported embedded struct with exported Stringer must be refused;
+		// unexported non-embedded field with any must still be walked and refused.
+		strObj := types.NewTypeName(token.NoPos, demoPkg, "Str", nil)
+		strType := types.NewNamed(strObj, types.Typ[types.Int], nil)
+		strType.AddMethod(types.NewFunc(token.NoPos, demoPkg, "String",
+			types.NewSignatureType(types.NewVar(token.NoPos, demoPkg, "s", strType), nil, nil, nil,
+				types.NewTuple(types.NewVar(token.NoPos, nil, "", types.Typ[types.String])), false)))
+
+		privEmbObj := types.NewTypeName(token.NoPos, demoPkg, "privEmb", nil)
+		privEmbType := types.NewNamed(privEmbObj, types.NewStruct([]*types.Var{
+			types.NewField(token.NoPos, demoPkg, "S", strType, false),
+		}, nil), nil)
+		outerEmbObj := types.NewTypeName(token.NoPos, demoPkg, "OuterEmb", nil)
+		outerEmbType := types.NewNamed(outerEmbObj, types.NewStruct([]*types.Var{
+			types.NewField(token.NoPos, demoPkg, "privEmb", privEmbType, true),
+		}, nil), nil)
+		if p := classifyFormatArg(outerEmbType, operandVerbs{known: true, uses: []verbUse{{verb: 'v'}}}, false); p.why == "" {
+			t.Error("classifyFormatArg accepted OuterEmb with unexported embedded struct holding exported Stringer (D1)")
+		}
+
+		privAnyObj := types.NewTypeName(token.NoPos, demoPkg, "PrivAny", nil)
+		privAnyType := types.NewNamed(privAnyObj, types.NewStruct([]*types.Var{
+			types.NewField(token.NoPos, demoPkg, "a", types.Universe.Lookup("any").Type(), false),
+		}, nil), nil)
+		if p := classifyFormatArg(privAnyType, operandVerbs{known: true, uses: []verbUse{{verb: 'v'}}}, false); p.why == "" {
+			t.Error("classifyFormatArg accepted PrivAny with unexported any field (D1)")
+		}
+
+		// D2: promoted String() from embedded struct must be refused.
+		promObj := types.NewTypeName(token.NoPos, demoPkg, "Prom", nil)
+		promType := types.NewNamed(promObj, types.NewStruct([]*types.Var{
+			types.NewField(token.NoPos, demoPkg, "Str", strType, true),
+		}, nil), nil)
+		if p := classifyFormatArg(promType, operandVerbs{known: true, uses: []verbUse{{verb: 'v'}}}, false); p.why == "" {
+			t.Error("classifyFormatArg accepted Prom with promoted String() (D2)")
+		}
+
+		// D5.2: %#w on concrete error sets hasW=true.
+		errObj := types.NewTypeName(token.NoPos, demoPkg, "MyErr", nil)
+		errImpl := types.NewNamed(errObj, types.NewStruct(nil, nil), nil)
+		errImpl.AddMethod(types.NewFunc(token.NoPos, demoPkg, "Error",
+			types.NewSignatureType(types.NewVar(token.NoPos, demoPkg, "e", errImpl), nil, nil, nil,
+				types.NewTuple(types.NewVar(token.NoPos, nil, "", types.Typ[types.String])), false)))
+		if p := classifyFormatArg(errImpl, operandVerbs{known: true, uses: []verbUse{{verb: 'w', sharpV: true}}}, true); !p.hasW {
+			t.Error("classifyFormatArg did not set hasW for sharp w on concrete error (D5.2)")
+		}
+
+		// %p on interface any must be refused (badVerb calls String on dynamic value).
+		if p := classifyFormatArg(types.Universe.Lookup("any").Type(), operandVerbs{known: true, uses: []verbUse{{verb: 'p'}}}, false); p.why == "" {
+			t.Error("classifyFormatArg accepted verb p on any")
+		}
+	})
 }
