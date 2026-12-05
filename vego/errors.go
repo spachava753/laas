@@ -8,7 +8,6 @@ import (
 	"go/types"
 	"maps"
 	"math/big"
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -342,302 +341,12 @@ func concreteError(sizes types.Sizes, tv types.TypeAndValue, index int) (nonNil,
 	return true, identityEqIn(sizes, t, map[types.Type]bool{})
 }
 
-// hiddenInitCode looks for code that runs while the package-level variables
-// are being initialised and that Go's ordering of initialisers does not see.
-// Go initialises a variable after everything its initialiser refers to,
-// following calls of named functions. A call of a function value or of an
-// interface method, a goroutine, and a function of another package that is
-// handed something of this package to call back are not followed, so through
-// them a function of this package may run before a variable it reads has
-// its value. It returns a description of the first such place, or "".
-func (pv *pkgVerifier) hiddenInitCode() string {
-	bodies := map[*types.Func]*ast.FuncDecl{}
-	values := map[*types.Var]ast.Expr{}
-	var initialisers []ast.Expr
-	for _, file := range pv.pass.Files {
-		for _, decl := range file.Decls {
-			switch decl := decl.(type) {
-			case *ast.FuncDecl:
-				if fn, ok := pv.info.Defs[decl.Name].(*types.Func); ok {
-					bodies[fn] = decl
-				}
-			case *ast.GenDecl:
-				for _, spec := range decl.Specs {
-					if spec, ok := spec.(*ast.ValueSpec); ok && decl.Tok == token.VAR {
-						initialisers = append(initialisers, spec.Values...)
-						for i, name := range spec.Names {
-							if variable, ok := pv.info.Defs[name].(*types.Var); ok && len(spec.Values) > 0 {
-								values[variable] = spec.Values[min(i, len(spec.Values)-1)]
-							}
-						}
-					}
-				}
-			}
-		}
-	}
-	at := func(pos token.Pos, what string) string {
-		position := pv.pass.Fset.Position(pos)
-		return fmt.Sprintf("%s at %s:%d", what, filepath.Base(position.Filename), position.Line)
-	}
-	// named returns the package-level variable or the function that an
-	// expression names, if it names one.
-	named := func(e ast.Expr) types.Object {
-		e = ast.Unparen(e)
-		if sel, ok := e.(*ast.SelectorExpr); ok && pv.info.Selections[sel] == nil {
-			e = sel.Sel
-		}
-		id, ok := e.(*ast.Ident)
-		if !ok {
-			return nil
-		}
-		switch obj := pv.info.Uses[id].(type) {
-		case *types.Func:
-			return obj
-		case *types.Var:
-			if obj.Pkg() != nil && obj.Parent() == obj.Pkg().Scope() {
-				return obj
-			}
-		}
-		return nil
-	}
-	// These hold no code of this package: something whose type has no
-	// room for any; a variable of another package and what a function of
-	// another package returns, since code of this package gets into the
-	// hands of another package only by being handed over, which is itself
-	// looked for below; and a variable of this package that is never
-	// assigned and was declared with such a value, as a sentinel is.
-	visiting := map[*types.Var]bool{}
-	var inert func(e ast.Expr) bool
-	inert = func(e ast.Expr) bool {
-		if pv.codeless(pv.info.TypeOf(e), map[types.Type]bool{}) {
-			return true
-		}
-		if variable, ok := named(e).(*types.Var); ok {
-			if variable.Pkg() != pv.pass.Pkg || pv.sentinels[variable] {
-				return true
-			}
-			if values[variable] == nil || pv.reassigned[variable] || visiting[variable] {
-				return false
-			}
-			visiting[variable] = true
-			defer delete(visiting, variable)
-			return inert(values[variable])
-		}
-		call, ok := ast.Unparen(e).(*ast.CallExpr)
-		if !ok {
-			return false
-		}
-		callee := typeutil.StaticCallee(pv.info, call)
-		if callee == nil || callee.Pkg() == pv.pass.Pkg {
-			return false
-		}
-		// A call to another package that kept an operand or type argument
-		// carrying code of this package (as log.New keeps its writer under
-		// trustedRuns) returns a value that holds that code, so it is inert
-		// only when every operand and type argument is (S0 of F45).
-		for _, arg := range call.Args {
-			if !inert(arg) {
-				return false
-			}
-		}
-		if sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr); ok && pv.info.Selections[sel] != nil {
-			if !inert(sel.X) {
-				return false
-			}
-		}
-		for _, argument := range pv.typeArguments(call) {
-			if !pv.codeless(argument, map[types.Type]bool{}) {
-				return false
-			}
-		}
-		return true
-	}
-	seen := map[*types.Func]bool{}
-	var scan func(root ast.Node) string
-	scan = func(root ast.Node) string {
-		found := ""
-		ast.Inspect(root, func(n ast.Node) bool {
-			if found != "" {
-				return false
-			}
-			switch n := n.(type) {
-			case *ast.FuncLit:
-				// Writing a function down does not run it. Calling it, or
-				// handing it to another package, is seen where that
-				// happens.
-				return false
-			case *ast.GoStmt:
-				found = at(n.Pos(), "a goroutine is started")
-			case *ast.AssignStmt:
-				// What is put into a variable of another package, or into
-				// anything but a plain variable, which may be memory that
-				// another package can reach, may be called from there.
-				for i, lhs := range n.Lhs {
-					value := n.Rhs[min(i, len(n.Rhs)-1)]
-					_, plain := ast.Unparen(lhs).(*ast.Ident)
-					variable, isVariable := named(lhs).(*types.Var)
-					if (isVariable && variable.Pkg() != pv.pass.Pkg) || (!plain && !inert(value)) {
-						found = at(lhs.Pos(), fmt.Sprintf("%s is assigned, which another package may read", types.ExprString(lhs)))
-					}
-				}
-			case *ast.SendStmt:
-				if !inert(n.Value) {
-					found = at(n.Pos(), "something of this package is sent on a channel")
-				}
-			case *ast.RangeStmt:
-				// A range clause assigns too.
-				for _, target := range []ast.Expr{n.Key, n.Value} {
-					if target == nil || n.Tok != token.ASSIGN {
-						continue
-					}
-					_, plain := ast.Unparen(target).(*ast.Ident)
-					variable, isVariable := named(target).(*types.Var)
-					if (isVariable && variable.Pkg() != pv.pass.Pkg) || (!plain && !pv.codeless(pv.info.TypeOf(target), map[types.Type]bool{})) {
-						found = at(target.Pos(), fmt.Sprintf("%s is assigned, which another package may read", types.ExprString(target)))
-					}
-				}
-				// Ranging over a function calls it.
-				if !rangesByCalling(pv.info.TypeOf(n.X)) {
-					break
-				}
-				ranged, _ := named(n.X).(*types.Func)
-				decl := bodies[ranged]
-				switch {
-				case ranged == nil || decl == nil || decl.Body == nil:
-					found = at(n.X.Pos(), "a function that is not a named function of this package is ranged over")
-				case !seen[ranged]:
-					seen[ranged] = true
-					found = scan(decl.Body)
-				}
-			case *ast.CallExpr:
-				// Some built-in functions pass on what they are given:
-				// append and copy may write into an array that another
-				// package holds, and panic hands its value to the runtime,
-				// which asks it for a text. Those that only measure, make,
-				// or remove things do not.
-				id, _ := ast.Unparen(n.Fun).(*ast.Ident)
-				if builtin, ok := pv.info.Uses[id].(*types.Builtin); ok && id != nil {
-					keeps := []string{"len", "cap", "new", "make", "delete", "clear", "min", "max", "real", "imag", "complex", "print", "println", "recover"}
-					if !slices.Contains(keeps, builtin.Name()) && slices.ContainsFunc(n.Args, func(arg ast.Expr) bool { return !inert(arg) }) {
-						found = at(n.Pos(), fmt.Sprintf("something of this package is handed to %s", builtin.Name()))
-					}
-				}
-				if tv := pv.info.Types[n.Fun]; tv.IsType() || tv.IsBuiltin() {
-					break
-				}
-				callee := typeutil.StaticCallee(pv.info, n)
-				switch {
-				case callee == nil:
-					// A function written out and called on the spot is
-					// read like one that has a name.
-					if literal, ok := ast.Unparen(n.Fun).(*ast.FuncLit); ok {
-						found = scan(literal.Body)
-						break
-					}
-					found = at(n.Pos(), "a function value or an interface method is called")
-				case callee.Pkg() == pv.pass.Pkg:
-					decl := bodies[callee.Origin()]
-					switch {
-					case decl == nil || decl.Body == nil:
-						found = at(n.Pos(), callee.Name()+", whose body is not available, is called")
-					case !seen[callee.Origin()]:
-						seen[callee.Origin()] = true
-						found = scan(decl.Body)
-					}
-				default:
-					// A type argument can carry code too: the methods of a
-					// type of this package.
-					for _, argument := range pv.typeArguments(n) {
-						if !pv.codeless(argument, map[types.Type]bool{}) {
-							found = at(n.Pos(), fmt.Sprintf("the type %s is handed to %s.%s, which may call its methods",
-								argument, callee.Pkg().Name(), callee.Name()))
-						}
-					}
-					operands := slices.Clone(n.Args)
-					if sel, ok := ast.Unparen(n.Fun).(*ast.SelectorExpr); ok && pv.info.Selections[sel] != nil {
-						operands = append(operands, sel.X)
-					}
-					// A trusted function runs during the call only the
-					// code its entry lists, as log.New keeps its writer and
-					// runs nothing; a later call that runs it hands what
-					// keeps it, and is scanned as such (step 7 of F32).
-					runs := pv.trustedRuns(n, callee)
-					for i, operand := range operands {
-						if runs != nil && !runs(i, len(n.Args)) {
-							continue
-						}
-						if !inert(operand) {
-							found = at(operand.Pos(), fmt.Sprintf("%s is handed to %s.%s, which may call back into this package",
-								types.ExprString(operand), callee.Pkg().Name(), callee.Name()))
-							break
-						}
-					}
-				}
-			}
-			return true
-		})
-		return found
-	}
-	for _, initialiser := range initialisers {
-		if found := scan(initialiser); found != "" {
-			return found
-		}
-	}
-	return ""
-}
-
-// codeless reports whether no value of a type can hold code of this
-// package: the type has no interface, function, or channel in it, however
-// deep, and no type declared in this package, whose methods a value brings
-// with it, also not as a type argument.
-func (pv *pkgVerifier) codeless(t types.Type, seen map[types.Type]bool) bool {
-	if t == nil {
-		return false
-	}
-	if seen[t] {
-		return true
-	}
-	seen[t] = true
-	if held, replaced := heldAs(t); replaced {
-		return held == nil || pv.codeless(held, seen)
-	}
-	// A type declared here brings its methods, and a generic type of
-	// another package those of the types it is instantiated with.
-	if named, ok := types.Unalias(t).(*types.Named); ok {
-		if named.Obj().Pkg() == pv.pass.Pkg {
-			return false
-		}
-		for argument := range named.TypeArgs().Types() {
-			if !pv.codeless(argument, seen) {
-				return false
-			}
-		}
-	}
-	switch u := t.Underlying().(type) {
-	case *types.Basic:
-		return u.Kind() != types.UnsafePointer
-	case *types.Pointer:
-		return pv.codeless(u.Elem(), seen)
-	case *types.Slice:
-		return pv.codeless(u.Elem(), seen)
-	case *types.Array:
-		return pv.codeless(u.Elem(), seen)
-	case *types.Map:
-		return pv.codeless(u.Key(), seen) && pv.codeless(u.Elem(), seen)
-	case *types.Struct:
-		for field := range u.Fields() {
-			if !pv.codeless(field.Type(), seen) {
-				return false
-			}
-		}
-		return true
-	}
-	return false
-}
-
 // typeArguments returns the type arguments a call instantiates its callee
-// with, written out or inferred.
+// with, written out or inferred, including instantiated type arguments on the
+// receiver (and any embedded generic receiver along selection.Index()) (F16 of
+// F45).
 func (pv *pkgVerifier) typeArguments(call *ast.CallExpr) []types.Type {
+	var arguments []types.Type
 	fun := ast.Unparen(call.Fun)
 	switch indexed := fun.(type) {
 	case *ast.IndexExpr:
@@ -646,15 +355,39 @@ func (pv *pkgVerifier) typeArguments(call *ast.CallExpr) []types.Type {
 		fun = indexed.X
 	}
 	if sel, ok := fun.(*ast.SelectorExpr); ok {
+		if selection := pv.info.Selections[sel]; selection != nil {
+			rt := selection.Recv()
+			idx := selection.Index()
+			for _, fi := range idx[:len(idx)-1] {
+				if ptr, ok := types.Unalias(rt).(*types.Pointer); ok {
+					rt = ptr.Elem()
+				}
+				if st, ok := rt.Underlying().(*types.Struct); ok && fi < st.NumFields() {
+					rt = st.Field(fi).Type()
+				}
+			}
+			addRecvArgs := func(t types.Type) {
+				ct := types.Unalias(t)
+				if ptr, ok := ct.(*types.Pointer); ok {
+					ct = types.Unalias(ptr.Elem())
+				}
+				if named, ok := ct.(*types.Named); ok {
+					for argument := range named.TypeArgs().Types() {
+						arguments = append(arguments, argument)
+					}
+				}
+			}
+			addRecvArgs(selection.Recv())
+			if rt != selection.Recv() {
+				addRecvArgs(rt)
+			}
+		}
 		fun = sel.Sel
 	}
-	id, ok := fun.(*ast.Ident)
-	if !ok {
-		return nil
-	}
-	var arguments []types.Type
-	for argument := range pv.info.Instances[id].TypeArgs.Types() {
-		arguments = append(arguments, argument)
+	if id, ok := fun.(*ast.Ident); ok {
+		for argument := range pv.info.Instances[id].TypeArgs.Types() {
+			arguments = append(arguments, argument)
+		}
 	}
 	return arguments
 }

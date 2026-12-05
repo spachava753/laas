@@ -3786,6 +3786,96 @@ guidestats	guidestats.Hit	8	5133	0
 guidestore	(*guidestore.Store).Set	7	9008	0
 guidestore	guidestore.New	6	2701	0
 guidestore	guidestore.Store	1	167	0
+h1deferres	fmt.Sprintf	1	4468	0
+h1deferres	h1deferres.buildTable	2	66	0
+h1deferres	h1deferres.the initialiser of _	0	0	0
+h1deferres	h1deferres.the initialiser of table	0	0	0
+h1deferres	h1deferres.third	1	46	0
+h1foreignerr	h1foreignerr.buildTable	2	66	0
+h1foreignerr	h1foreignerr.the initialiser of _	0	0	0
+h1foreignerr	h1foreignerr.the initialiser of table	0	0	0
+h1foreignerr	h1foreignerr.third	1	46	0
+h1methodexpr	h1methodexpr.buildTable	2	66	0
+h1methodexpr	h1methodexpr.the initialiser of _	0	0	0
+h1methodexpr	h1methodexpr.the initialiser of table	0	0	0
+h1methodexpr	h1methodexpr.third	1	46	0
+h1nonhomemade	fmt.Sprintf	1	4468	0
+h1nonhomemade	h1nonhomemade.buildTable	2	66	0
+h1nonhomemade	h1nonhomemade.the initialiser of _	0	0	0
+h1nonhomemade	h1nonhomemade.the initialiser of errWrap	0	0	0
+h1nonhomemade	h1nonhomemade.the initialiser of table	0	0	0
+h1nonhomemade	h1nonhomemade.third	1	46	0
+h1ok	fmt.Sprint	1	3498	0
+h1ok	fmt.Sprintf	1	4468	0
+h1ok	h1ok.ReadFirst	4	1157	0
+h1ok	h1ok.ReadSecond	4	1201	0
+h1ok	h1ok.buildTable	2	66	0
+h1ok	h1ok.the initialiser of ErrReady	0	0	0
+h1ok	h1ok.the initialiser of boxIntOk	0	0	0
+h1ok	h1ok.the initialiser of eofText	1	29	0
+h1ok	h1ok.the initialiser of errInvalidOID	0	0	0
+h1ok	h1ok.the initialiser of handlerA	0	0	0
+h1ok	h1ok.the initialiser of hookElemType	0	0	0
+h1ok	h1ok.the initialiser of hookImpls	0	0	0
+h1ok	h1ok.the initialiser of hookKind	0	0	0
+h1ok	h1ok.the initialiser of hookName	0	0	0
+h1ok	h1ok.the initialiser of hookTypeFor	0	0	0
+h1ok	h1ok.the initialiser of hookValType	0	0	0
+h1ok	h1ok.the initialiser of loopbackIP	0	0	0
+h1ok	h1ok.the initialiser of noCmpText	0	0	0
+h1ok	h1ok.the initialiser of oidGood	0	0	0
+h1ok	h1ok.the initialiser of table	0	0	0
+h1ok	h1ok.the initialiser of v4Prefix	0	0	0
+h1ok	h1ok.the initialiser of z4	0	0	0
+h1ok	h1ok.the initialiser of z6	0	0	0
+h1oncecall	h1oncecall.buildTable	2	66	0
+h1oncecall	h1oncecall.the initialiser of _	0	0	0
+h1oncecall	h1oncecall.the initialiser of table	0	0	0
+h1oncecall	h1oncecall.third	1	46	0
+h1pair	fmt.Sprint	1	3498	0
+h1pair	h1pair.buildTable	2	66	0
+h1pair	h1pair.the initialiser of _	0	0	0
+h1pair	h1pair.the initialiser of table	0	0	0
+h1pair	h1pair.third	1	46	0
+h1privaddr	h1privaddr.buildTable	2	66	0
+h1privaddr	h1privaddr.the initialiser of _	0	0	0
+h1privaddr	h1privaddr.the initialiser of table	0	0	0
+h1privaddr	h1privaddr.third	1	46	0
+h1reflectelem	h1reflectelem.buildTable	2	66	0
+h1reflectelem	h1reflectelem.the initialiser of _	0	0	0
+h1reflectelem	h1reflectelem.the initialiser of hookType	0	0	0
+h1reflectelem	h1reflectelem.the initialiser of table	0	0	0
+h1reflectelem	h1reflectelem.third	1	46	0
+h1reflectembed	h1reflectembed.buildTable	2	66	0
+h1reflectembed	h1reflectembed.the initialiser of _	0	0	0
+h1reflectembed	h1reflectembed.the initialiser of table	0	0	0
+h1reflectembed	h1reflectembed.third	1	46	0
+h1reflectimpl	h1reflectimpl.buildTable	2	66	0
+h1reflectimpl	h1reflectimpl.the initialiser of _	0	0	0
+h1reflectimpl	h1reflectimpl.the initialiser of table	0	0	0
+h1reflectimpl	h1reflectimpl.third	1	46	0
+h1reflectrecv	h1reflectrecv.buildTable	2	66	0
+h1reflectrecv	h1reflectrecv.the initialiser of _	0	0	0
+h1reflectrecv	h1reflectrecv.the initialiser of hookType	0	0	0
+h1reflectrecv	h1reflectrecv.the initialiser of table	0	0	0
+h1reflectrecv	h1reflectrecv.third	1	46	0
+h1reliedp	h1reliedp.Third	3	592	0
+h1reliedp	h1reliedp.buildTable	2	66	0
+h1reliedp	h1reliedp.the initialiser of _	0	0	0
+h1reliedp	h1reliedp.the initialiser of table	0	0	0
+h1typednil	fmt.Sprintf	1	4468	0
+h1typednil	h1typednil.buildTable	2	66	0
+h1typednil	h1typednil.the initialiser of _	0	0	0
+h1typednil	h1typednil.the initialiser of table	0	0	0
+h1typednil	h1typednil.third	1	46	0
+h1zeroarr	h1zeroarr.buildTable	2	66	0
+h1zeroarr	h1zeroarr.the initialiser of _	0	0	0
+h1zeroarr	h1zeroarr.the initialiser of table	0	0	0
+h1zeroarr	h1zeroarr.third	1	46	0
+h1zeroarrfunc	h1zeroarrfunc.buildTable	2	66	0
+h1zeroarrfunc	h1zeroarrfunc.the initialiser of _	0	0	0
+h1zeroarrfunc	h1zeroarrfunc.the initialiser of table	0	0	0
+h1zeroarrfunc	h1zeroarrfunc.third	1	46	0
 handlers	(*handlers.Keeper).KeepFlush	4	1993	0
 handlers	(*handlers.Server).KeepAny	4	1993	0
 handlers	(*handlers.Server).KeepCallback	4	1993	0

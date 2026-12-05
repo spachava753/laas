@@ -181,8 +181,12 @@ func (pv *pkgVerifier) checkVarGroups() {
 		initialised := func(variable *types.Var) bool {
 			return slices.ContainsFunc(pv.info.InitOrder, func(init *types.Initializer) bool { return slices.Contains(init.Lhs, variable) })
 		}
-		if pv.hidden != "" && slices.ContainsFunc(g.vars, initialised) {
-			refuse("%s while the variables of the package are initialised, which may run a function that assumes the invariant before it holds", pv.hidden)
+		if slices.ContainsFunc(g.vars, initialised) {
+			if pv.hidden != "" {
+				refuse("%s while the variables of the package are initialised, which may run a function that assumes the invariant before it holds", pv.hidden)
+			} else if g.refused == "" {
+				pv.rely(pv.hiddenRelied)
+			}
 		}
 	}
 }

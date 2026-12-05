@@ -365,6 +365,9 @@ func (v *fnVerifier) sentinelTerm(sink *state, variable *types.Var) (*logic.Term
 		return nil, why
 	}
 	v.rely(r.keys)
+	if variable.Pkg() == v.pass.Pkg {
+		v.rely(v.hiddenRelied)
+	}
 	info := r.info
 	sentinel := logic.Const(sentinelName+errorKey(r.final), logic.Err)
 	if info.Kind != stableMade {

@@ -849,6 +849,9 @@ type pkgVerifier struct {
 	returnedBy   map[string]returned
 	fixedOf      map[*types.Package]*fixedFact
 	hidden       string
+	hiddenDone   bool
+	hiddenFound  string
+	hiddenRelied []string
 	reliedValues map[string]bool
 	// namedByContract caches the package-level variables each contract
 	// names; see contractVariables.

@@ -137,6 +137,7 @@ var mainCorpus = []string{
 	"chainstats", "chainhandler", "chainapp", "chainreport", "chainclash", "assignedlib", "assignedclient", "globalsvalues", "trustedwrites", "trustedwritesclient", "reachlib", "reachclient", "guidestats", "guidehandler", "dynlib", "dynhook", "dyniface", "varinv", "varinvbad", "letoutq", "letoutp", "letoutmain", "exportedp", "exportedmain", "exportedp2", "exportedmain2", "closedq", "isolatedq", "isolatedg", "lockgroup", "lockgroupbad", "lockgrouprw", "mustcompile", "initvalues", "loggervar", "hiddenlookq", "hiddenlook", "typeonlylib", "typeonlyclient", "keepsvars", "guidelocks", "initcallslib", "initcallsclient", "initcalls", "readerbad", "pathstore", "madehere", "varcodelib", "varcode", "boxed", "boxedlib", "boxedclient", "closed", "typederrors", "typederrorsclient", "typederrorsbad", "typedowns", "runsclaims", "typederrorspos", "ptrstates", "ptrlib", "dynheld", "dynifaces", "dyneq", "optional", "optionalio", "arrays", "arraystructs", "copies", "tables", "tablesclient",
 	"exits", "exitsmain", "exitsbad", "exitslib", "exitsref", "exitsrefok", "guidemain", "ownstorage", "exitsinit", "ptrbase", "ptrvals", "ptrvalsbad", "ptrvalslib", "ptrvalsclient", "labels", "labelsbad", "unseen", "unseenout", "recclosures", "recclosuresbad", "sourcecalls", "sourcecallsbad", "sourcecallslib", "sourcecallsclient", "sorts", "runinv", "multiarg",
 	"s0origin", "s0earlylib", "s0earlyclient", "s0inertq", "s0inert", "s0inertok",
+	"h1helper", "h1ok", "h1zeroarr", "h1zeroarrfunc", "h1reflectrecv", "h1reflectelem", "h1reflectembed", "h1reflectimpl", "h1methodexpr", "h1oncecall", "h1privaddr", "h1deferres", "h1typednil", "h1pair", "h1nonhomemade", "h1foreignerr", "h1reliedlib", "h1reliedp",
 }
 
 func TestAnalyzer(t *testing.T) {
@@ -179,7 +180,7 @@ func TestAnalyzer(t *testing.T) {
 	// it alone: a dependency that changes an error variable is reported in
 	// every package built with both it and a proof that relies on the
 	// variable.
-	for _, root := range []string{"gonelib", "gonemid", "goneroot", "gonereader", "wrapsp", "wrapsmid", "wrapsroot", "linkedlib", "linkedpull", "linkedroot", "linkedasm", "linkedpullnear"} {
+	for _, root := range []string{"gonelib", "gonemid", "goneroot", "gonereader", "wrapsp", "wrapsmid", "wrapsroot", "linkedlib", "linkedpull", "linkedroot", "linkedasm", "linkedpullnear", "h1reliedmain"} {
 		t.Run("reports a changed error variable in "+root, func(t *testing.T) {
 			parallel(t)
 			runCorpus(t, newAnalyzer(), root)

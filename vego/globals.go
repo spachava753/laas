@@ -955,6 +955,7 @@ func (v *fnVerifier) fixedValue(sink *state, variable *types.Var) (value, string
 	if why != "" {
 		return nil, why
 	}
+	initialised := known.Kind != knownZero
 	keys := []string{errorKey(variable)}
 	// A variable that holds the value of another fixed variable is that
 	// value; one that held the value of a variable that changes holds
@@ -980,6 +981,9 @@ func (v *fnVerifier) fixedValue(sink *state, variable *types.Var) (value, string
 	for _, key := range keys {
 		v.reliedKeys[key] = true
 		v.reliedValues[key] = true
+	}
+	if variable.Pkg() == v.pass.Pkg && initialised {
+		v.rely(v.hiddenRelied)
 	}
 	leaves := mustLayout(variable.Type())
 	val := make(value, len(leaves))
