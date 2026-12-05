@@ -1,8 +1,10 @@
 package vego
 
 import (
+	"fmt"
 	"go/types"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -206,7 +208,7 @@ func fmtBound(spec fmtSpec, operands []fmtOperand) fmtSize {
 			weight, whole = fmtLinear{}, true
 		case opType:
 			// %T prints reflect.TypeOf(arg).String() padded by spec.width.
-			if op.t == nil || isIface(op.t) || isError(op.t) {
+			if op.t == nil || types.IsInterface(op.t) {
 				weight, whole = fmtLinear{c: spec.width + spec.precision + fmtTypeName(op.t) + 64}, false
 			} else {
 				weight, whole = fmtLinear{c: spec.width + fmtTypeName(op.t)}, true
@@ -279,14 +281,154 @@ func (z fmtSize) suggest(room int64) int64 {
 
 // fmtTypeName bounds how many bytes fmt writes for the name of a type, which
 // %T, %#v, and the wrappers of bad verbs and extra operands print: the
-// spelling go/types gives it with the names of packages, twice over, which
-// covers the spaces reflect adds and the quoting of tags.
+// unaliased spelling (matching Go runtime erasure of type aliases) twice over,
+// which covers the spaces reflect adds and the quoting of tags.
 func fmtTypeName(t types.Type) int64 {
 	if t == nil {
 		return 16
 	}
-	name := types.TypeString(t, func(p *types.Package) string { return p.Name() })
-	return int64(2*len(name) + 16)
+	var buf strings.Builder
+	writeUnaliasedType(&buf, t, false)
+	return int64(2*buf.Len() + 16)
+}
+
+// writeUnaliasedType writes t with every type alias deeply resolved so the
+// resulting length upper-bounds reflect.Type.String() (which erases aliases).
+// fullPkg switches named types to full import paths inside generic type
+// arguments and unexported anonymous struct fields, matching reflect.
+func writeUnaliasedType(buf *strings.Builder, t types.Type, fullPkg bool) {
+	switch u := types.Unalias(t).(type) {
+	case *types.Basic:
+		buf.WriteString(u.Name())
+	case *types.Named:
+		if pkg := u.Obj().Pkg(); pkg != nil {
+			if fullPkg {
+				buf.WriteString(pkg.Path())
+			} else {
+				buf.WriteString(pkg.Name())
+			}
+			buf.WriteByte('.')
+		}
+		buf.WriteString(u.Obj().Name())
+		if args := u.TypeArgs(); args != nil && args.Len() > 0 {
+			buf.WriteByte('[')
+			for i := range args.Len() {
+				if i > 0 {
+					buf.WriteString(", ")
+				}
+				writeUnaliasedType(buf, args.At(i), true)
+			}
+			buf.WriteByte(']')
+		}
+	case *types.Pointer:
+		buf.WriteByte('*')
+		writeUnaliasedType(buf, u.Elem(), fullPkg)
+	case *types.Slice:
+		buf.WriteString("[]")
+		writeUnaliasedType(buf, u.Elem(), fullPkg)
+	case *types.Array:
+		fmt.Fprintf(buf, "[%d]", u.Len())
+		writeUnaliasedType(buf, u.Elem(), fullPkg)
+	case *types.Map:
+		buf.WriteString("map[")
+		writeUnaliasedType(buf, u.Key(), fullPkg)
+		buf.WriteByte(']')
+		writeUnaliasedType(buf, u.Elem(), fullPkg)
+	case *types.Chan:
+		switch u.Dir() {
+		case types.SendOnly:
+			buf.WriteString("chan<- ")
+		case types.RecvOnly:
+			buf.WriteString("<-chan ")
+		default:
+			buf.WriteString("chan ")
+		}
+		writeUnaliasedType(buf, u.Elem(), fullPkg)
+	case *types.Struct:
+		buf.WriteString("struct { ")
+		for i := range u.NumFields() {
+			if i > 0 {
+				buf.WriteString("; ")
+			}
+			f := u.Field(i)
+			if !f.Embedded() {
+				if !f.Exported() && f.Pkg() != nil {
+					buf.WriteString(f.Pkg().Path())
+					buf.WriteByte('.')
+				}
+				buf.WriteString(f.Name())
+				buf.WriteByte(' ')
+			}
+			writeUnaliasedType(buf, f.Type(), fullPkg)
+			if tag := u.Tag(i); tag != "" {
+				buf.WriteByte(' ')
+				buf.WriteString(strconv.Quote(tag))
+			}
+		}
+		buf.WriteString(" }")
+	case *types.Signature:
+		buf.WriteString("func")
+		writeUnaliasedSigBody(buf, u, fullPkg)
+	case *types.Interface:
+		buf.WriteString("interface { ")
+		first := true
+		for i := range u.NumExplicitMethods() {
+			if !first {
+				buf.WriteString("; ")
+			}
+			first = false
+			m := u.ExplicitMethod(i)
+			buf.WriteString(m.Name())
+			if sig, ok := m.Type().(*types.Signature); ok {
+				writeUnaliasedSigBody(buf, sig, fullPkg)
+			}
+		}
+		for i := range u.NumEmbeddeds() {
+			if !first {
+				buf.WriteString("; ")
+			}
+			first = false
+			writeUnaliasedType(buf, u.EmbeddedType(i), fullPkg)
+		}
+		buf.WriteString(" }")
+	case *types.TypeParam:
+		buf.WriteString(u.Obj().Name())
+	default:
+		buf.WriteString(types.TypeString(u, func(p *types.Package) string { return p.Path() }))
+	}
+}
+
+func writeUnaliasedSigBody(buf *strings.Builder, sig *types.Signature, fullPkg bool) {
+	buf.WriteByte('(')
+	params := sig.Params()
+	for i := range params.Len() {
+		if i > 0 {
+			buf.WriteString(", ")
+		}
+		pt := params.At(i).Type()
+		if sig.Variadic() && i == params.Len()-1 {
+			buf.WriteString("...")
+			if sl, ok := types.Unalias(pt).(*types.Slice); ok {
+				pt = sl.Elem()
+			}
+		}
+		writeUnaliasedType(buf, pt, fullPkg)
+	}
+	buf.WriteByte(')')
+	res := sig.Results()
+	if res.Len() == 1 {
+		buf.WriteByte(' ')
+		writeUnaliasedType(buf, res.At(0).Type(), fullPkg)
+	} else if res.Len() > 1 {
+		buf.WriteString(" (")
+		for i := range res.Len() {
+			if i > 0 {
+				buf.WriteString(", ")
+			}
+			writeUnaliasedType(buf, res.At(i).Type(), fullPkg)
+		}
+		buf.WriteByte(')')
+	}
 }
 
 // fmtWeight bounds what fmt writes for one value of a type under the widest

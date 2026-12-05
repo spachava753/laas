@@ -2305,6 +2305,7 @@ formatting	(formatting.Loop).String	4	10289	0
 formatting	(formatting.PosInt).String	1	163	0
 formatting	(formatting.PosText).String	1	403	0
 formatting	(formatting.Tally).String	5	1887	0
+formatting	(formatting.ValStr).String	1	111	0
 formatting	(time.Duration).String	1	1192	0
 formatting	fmt.Fprintf	5	14186	0
 formatting	fmt.Fprintln	5	11289	0
@@ -2314,6 +2315,8 @@ formatting	fmt.Println	3	11344	0
 formatting	fmt.Sprint	1	3498	0
 formatting	fmt.Sprintf	1	4468	0
 formatting	fmt.Sprintln	1	3498	0
+formatting	formatting.AliasTypeFalseBound	5	17829	0
+formatting	formatting.AliasTypeRelogs	7	30279	0
 formatting	formatting.ArrayPtrStringer	1	710	0
 formatting	formatting.BoundedAsSuggested	4	21171	0
 formatting	formatting.BoxableStringerBadPre	6	19405	0
@@ -2329,6 +2332,7 @@ formatting	formatting.EmbeddedPointerBadVerb	1	230	0
 formatting	formatting.EmbeddedPointersSafe	14	293340	4
 formatting	formatting.EmbeddedUnexportedCallsExported	1	111	0
 formatting	formatting.ErrorfSpread	1	521	0
+formatting	formatting.FormatNonConstPtrValStr	5	19189	0
 formatting	formatting.Formats	14	279889	4
 formatting	formatting.FormatsAny	1	497	0
 formatting	formatting.FormatsMap	1	138	0
@@ -2343,6 +2347,8 @@ formatting	formatting.Found	3	2069	0
 formatting	formatting.GoStringerSafeVerbs	9	146798	2
 formatting	formatting.GoStringerSharpV	1	111	0
 formatting	formatting.Greets	26	67071	0
+formatting	formatting.HoldsGoStrSafe	7	66194	0
+formatting	formatting.HoldsGoStrSharpV	1	111	0
 formatting	formatting.HoldsRecNodeV	1	182	0
 formatting	formatting.Joins	15	60428	4
 formatting	formatting.JoinsAnything	8	47219	1
@@ -2360,6 +2366,10 @@ formatting	formatting.LogsWithLongPrefix	5	18961	0
 formatting	formatting.MakeShout	1	46	0
 formatting	formatting.MakesShow	4	10297	0
 formatting	formatting.MakesShowNamed	1	46	0
+formatting	formatting.NamedPtrBigBounded	4	20890	0
+formatting	formatting.NamedPtrBigFalseBound	5	22935	0
+formatting	formatting.NamedPtrBigUnbounded	8	23389	0
+formatting	formatting.NamedPtrValStrRefused	1	182	0
 formatting	formatting.NonFormatterFormat	12	176340	2
 formatting	formatting.NonStringableVerbs	11	354221	4
 formatting	formatting.NonStructPointers	14	430535	4

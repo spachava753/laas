@@ -153,6 +153,34 @@ type UnvouchedErr struct{ Code int }
 
 func (e UnvouchedErr) Error() string { return "unvouched" }
 
+// BigStruct and NamedPtrBig test defined pointer dereferencing (S1-1).
+type BigStruct struct {
+	S string
+}
+
+type NamedPtrBig *BigStruct
+
+// LongAnonAlias tests deep alias unaliasing in fmtTypeName (S1-2).
+type LongAnonAlias = struct {
+	VeryLongFieldName01, VeryLongFieldName02, VeryLongFieldName03, VeryLongFieldName04, VeryLongFieldName05 int
+	VeryLongFieldName06, VeryLongFieldName07, VeryLongFieldName08, VeryLongFieldName09, VeryLongFieldName10 int
+}
+
+// ValStr and NamedPtrValStr test unnamed vs defined pointer to value-receiver Stringer (S1-3).
+type ValStr struct {
+	N int
+}
+
+// @Ensures True
+func (v ValStr) String() (s string) { return "v" }
+
+type NamedPtrValStr *ValStr
+
+// HoldsGoStr nests a GoStringer inside a plain struct (S1-5).
+type HoldsGoStr struct {
+	G GoStr
+}
+
 // ---------------------------------------------------------------------------
 // Ordinary user programs (all verify; two of everything in both orders)
 // ---------------------------------------------------------------------------
@@ -295,6 +323,39 @@ func StickyROField(p1, p2 PrivStr) (s string) {
 func StarOperands(w int, c Celsius, x int) (s string) {
 	s = fmt.Sprintf("%*d %.*d", w, x, c, x)
 	s = fmt.Sprintf("%.*d %*d", c, x, w, x)
+	return s
+}
+
+// S1-1: Defined pointer to a struct with bounded string field verifies.
+//
+// @Requires p != nil And |p.S| <= 100
+// @Ensures True
+func NamedPtrBigBounded(p NamedPtrBig) (out string) {
+	return fmt.Sprintf("%v", p)
+}
+
+// S1-2: Concrete %T on a type alias has a complete bound (deeply unaliased).
+//
+// @Ensures True
+func AliasTypeRelogs(a LongAnonAlias) {
+	msg := fmt.Sprintf("%T", a)
+	log.Println(msg)
+}
+
+// S1-3: Non-constant format on unnamed *ValStr verifies (d129e01 parity).
+//
+// @Requires |f| <= 10 And p != nil
+// @Ensures True
+func FormatNonConstPtrValStr(f string, p *ValStr) (s string) {
+	return fmt.Sprintf(f, p)
+}
+
+// S1-5: Nested GoStringer under non-%#v verbs verifies in both orders.
+//
+// @Ensures True
+func HoldsGoStrSafe(h1, h2 HoldsGoStr) (s string) {
+	s = fmt.Sprintf("%v %d", h1, h2)
+	s = fmt.Sprintf("%d %v", h2, h1)
 	return s
 }
 
@@ -462,4 +523,41 @@ func RelogsInterfaceTypeUnchecked(a any) {
 // @Ensures True
 func ProjectWrapperPercentW(c Celsius) {
 	Logf("%w", c) // want `vego:\ cannot\ verify\ ProjectWrapperPercentW:\ Logf\ formats\ c,\ and\ fmt\ would\ call\ \(formatting\.Celsius\)\.String,\ which\ has\ no\ contract`
+}
+
+// S1-1: Defined pointer to struct with unbounded string must fail allocation
+// and must not prove a false length bound.
+//
+// @Requires p != nil And |p.S| <= 1000
+// @Ensures |out| <= 500
+func NamedPtrBigFalseBound(p NamedPtrBig) (out string) {
+	return fmt.Sprintf("%v", p) // want `vego:\ postcondition\ may\ not\ hold:\ \|out\|\ <=\ 500`
+}
+
+// @Ensures True
+func NamedPtrBigUnbounded(p NamedPtrBig) (out string) {
+	return fmt.Sprintf("%v", p) // want `vego:\ what\ Sprintf\ builds\ from\ what\ it\ formats\ may\ be\ more\ than\ can\ be\ allocated`
+}
+
+// S1-2: Type alias erases at runtime, so %T must not prove a bound smaller
+// than the expanded struct type name (259 bytes).
+//
+// @Ensures |out| <= 170
+func AliasTypeFalseBound(a LongAnonAlias) (out string) {
+	return fmt.Sprintf("%T", a) // want `vego:\ postcondition\ may\ not\ hold:\ \|out\|\ <=\ 170`
+}
+
+// S1-3: Defined pointer to value-receiver Stringer calls ValStr.String() at
+// depth 1 and must be refused.
+//
+// @Ensures True
+func NamedPtrValStrRefused(p NamedPtrValStr) (s string) {
+	return fmt.Sprintf("%v", p) // want `vego:\ cannot\ verify\ NamedPtrValStrRefused:\ Sprintf\ formats\ p,\ a\ value\ of\ type\ formatting\.NamedPtrValStr,\ and\ that\ may\ run\ code\ nobody\ has\ checked:\ formatting\.ValStr\ has\ a\ method\ String`
+}
+
+// S1-5: Nested GoStringer under %#v calls GoStr.GoString() and must be refused.
+//
+// @Ensures True
+func HoldsGoStrSharpV(h HoldsGoStr) (s string) {
+	return fmt.Sprintf("%#v", h) // want `vego:\ cannot\ verify\ HoldsGoStrSharpV:\ Sprintf\ formats\ h,\ a\ value\ of\ type\ formatting\.HoldsGoStr,\ and\ that\ may\ run\ code\ nobody\ has\ checked:\ formatting\.GoStr\ has\ a\ method\ GoString`
 }

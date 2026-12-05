@@ -488,7 +488,12 @@ func plainWalkReason(t types.Type, depth int, stickyRO, skipSelf, safePtrVerbs b
 			}
 			visiting[t] = true
 			defer delete(visiting, t)
-			return plainWalkReason(u.Elem(), 1, false, false, safePtrVerbs, active, visiting)
+			// For an unnamed pointer *S, MethodSet(S) is a subset of MethodSet(*S),
+			// so depth-0 handleMethods already checked all value-receiver methods of S.
+			// For a defined pointer type (type NamedPtr *S), MethodSet(NamedPtr) is
+			// empty and fmt DOES call S's methods at depth 1 (S1-3).
+			_, isUnnamedPtr := types.Unalias(t).(*types.Pointer)
+			return plainWalkReason(u.Elem(), 1, false, isUnnamedPtr, safePtrVerbs, active, visiting)
 		}
 		if isNonDerefPointee(u.Elem()) {
 			return ""
@@ -575,7 +580,7 @@ func classifyFormatArg(t types.Type, ov operandVerbs, wrapErrs bool) formatPlan 
 	if isReflectValueType(t) {
 		return formatPlan{why: "reflect.Value is unwrapped by fmt, which may run methods of the value it holds"}
 	}
-	if isIface(t) {
+	if types.IsInterface(t) {
 		return formatPlan{why: fmt.Sprintf("%s is an interface, which can hold a value with methods that fmt would call", t)}
 	}
 	// Concrete non-reflect.Value type.
@@ -663,8 +668,8 @@ func classifyFormatArg(t types.Type, ov operandVerbs, wrapErrs bool) formatPlan 
 		if !ok || isIfaceMethod(method) {
 			return formatPlan{why: fmt.Sprintf("%s inherits %s from an embedded interface, which can hold arbitrary code", t, methodName)}
 		}
-		_, isPointer := types.Unalias(t).(*types.Pointer)
-		_, pointerReceiver := method.Type().(*types.Signature).Recv().Type().(*types.Pointer)
+		_, isPointer := t.Underlying().(*types.Pointer)
+		_, pointerReceiver := types.Unalias(method.Type().(*types.Signature).Recv().Type()).(*types.Pointer)
 		deref := isPointer && !pointerReceiver
 		if deref {
 			obj, ok := pointee(t)
@@ -692,12 +697,12 @@ func classifyFormatArg(t types.Type, ov operandVerbs, wrapErrs bool) formatPlan 
 	}
 	if callsMethod && walksValue {
 		// Unknown verb on a plain Stringer/Error: may call method or walk plain value.
-		ptr, isPointer := types.Unalias(t).(*types.Pointer)
+		ptr, isPointer := t.Underlying().(*types.Pointer)
 		ptrDeref := isPointer && isStructType(ptr.Elem())
 		return formatPlan{kind: opPlain, call: call, hasW: hasW, walk: true, ptrDeref: ptrDeref}
 	}
 	// walksValue && !callsMethod.
-	if ptr, isPointer := types.Unalias(t).(*types.Pointer); isPointer {
+	if ptr, isPointer := t.Underlying().(*types.Pointer); isPointer {
 		if _, isStruct := ptr.Elem().Underlying().(*types.Struct); isStruct {
 			return formatPlan{kind: opPlain, hasW: hasW, walk: true, ptrDeref: true}
 		}
@@ -1035,7 +1040,7 @@ func (v *fnVerifier) formatted(st *state, e ast.Expr, held value, ov operandVerb
 		return fmtOperand{t: types.Typ[types.UntypedNil]}
 	}
 	if plan.ptrDeref {
-		pointer := types.Unalias(t).(*types.Pointer)
+		pointer := t.Underlying().(*types.Pointer)
 		// fmt prints what the pointer points to, or <nil>, as it is now.
 		var object value
 		v.quietly(func() { object = v.pointedIn(st, st.mem, pointer.Elem(), held) })

@@ -688,10 +688,44 @@ func TestVerbSemantics(t *testing.T) {
 				t.Errorf("%q wrote %d bytes > bound %d", tc.format, len(out), bound)
 			}
 		}
-		// %T on interface must have complete == false (Q1 Option a).
+		// %T on interface must have complete == false (Q1 Option a), including
+		// interfaces embedding error (S1-4).
 		szIface := fmtBound(constantSpec("%T"), []fmtOperand{{kind: opType, t: types.Universe.Lookup("any").Type()}})
 		if szIface.complete {
 			t.Error("type verb on interface must not be complete")
+		}
+		customErrPkg := types.NewPackage("example.com/netlike", "netlike")
+		customErrObj := types.NewTypeName(token.NoPos, customErrPkg, "NetErr", nil)
+		customErrIface := types.NewInterfaceType(
+			[]*types.Func{types.NewFunc(token.NoPos, customErrPkg, "Timeout",
+				types.NewSignatureType(nil, nil, nil, nil, types.NewTuple(types.NewVar(token.NoPos, nil, "", types.Typ[types.Bool])), false))},
+			[]types.Type{types.Universe.Lookup("error").Type()},
+		).Complete()
+		customErrType := types.NewNamed(customErrObj, customErrIface, nil)
+		if szErr := fmtBound(constantSpec("%T"), []fmtOperand{{kind: opType, t: customErrType}}); szErr.complete {
+			t.Error("type verb on error-embedding interface must not be complete (S1-4)")
+		}
+
+		// S1-2: Type aliases erase at runtime; fmtTypeName must bound expanded reflect name.
+		type LongAlias = struct {
+			VeryLongFieldName01, VeryLongFieldName02, VeryLongFieldName03, VeryLongFieldName04, VeryLongFieldName05 int
+			VeryLongFieldName06, VeryLongFieldName07, VeryLongFieldName08, VeryLongFieldName09, VeryLongFieldName10 int
+		}
+		liveAliasOut := fmt.Sprintf("%T", LongAlias{})
+		longFields := make([]*types.Var, 10)
+		for i := range 10 {
+			longFields[i] = types.NewField(token.NoPos, customErrPkg, fmt.Sprintf("VeryLongFieldName%02d", i+1), types.Typ[types.Int], false)
+		}
+		aliasRHS := types.NewStruct(longFields, nil)
+		aliasObj := types.NewTypeName(token.NoPos, customErrPkg, "A", nil)
+		aliasType := types.NewAlias(aliasObj, aliasRHS)
+		if bound := fmtTypeName(aliasType); int64(len(liveAliasOut)) > bound {
+			t.Errorf("fmtTypeName(%s) = %d < live reflect name len %d (%q)", aliasType, bound, len(liveAliasOut), liveAliasOut)
+		}
+		// Pointer and slice of alias must also expand.
+		liveSliceOut := fmt.Sprintf("%T", []LongAlias(nil))
+		if bound := fmtTypeName(types.NewSlice(aliasType)); int64(len(liveSliceOut)) > bound {
+			t.Errorf("fmtTypeName([]A) = %d < live reflect name len %d", bound, len(liveSliceOut))
 		}
 	})
 
@@ -816,6 +850,64 @@ func TestVerbSemantics(t *testing.T) {
 		// %p on interface any must be refused (badVerb calls String on dynamic value).
 		if p := classifyFormatArg(types.Universe.Lookup("any").Type(), operandVerbs{known: true, uses: []verbUse{{verb: 'p'}}}, false); p.why == "" {
 			t.Error("classifyFormatArg accepted verb p on any")
+		}
+
+		// S1-1: Defined pointer to struct must set ptrDeref=true.
+		bigStructObj := types.NewTypeName(token.NoPos, demoPkg, "BigStruct", nil)
+		bigStructType := types.NewNamed(bigStructObj, types.NewStruct([]*types.Var{
+			types.NewField(token.NoPos, demoPkg, "S", types.Typ[types.String], false),
+		}, nil), nil)
+		namedPtrObj := types.NewTypeName(token.NoPos, demoPkg, "NamedPtrBig", nil)
+		namedPtrType := types.NewNamed(namedPtrObj, types.NewPointer(bigStructType), nil)
+		if p := classifyFormatArg(namedPtrType, operandVerbs{known: true, uses: []verbUse{{verb: 'v'}}}, false); p.why != "" || !p.ptrDeref {
+			t.Errorf("classifyFormatArg on NamedPtrBig must set ptrDeref=true, got %+v", p)
+		}
+
+		// S1-3: Unnamed *ValStr with unknown format verifies (calls String + walks ValStr);
+		// defined pointer NamedPtrValStr must be refused (fmt calls ValStr.String at depth 1).
+		valStrObj := types.NewTypeName(token.NoPos, demoPkg, "ValStr", nil)
+		valStrType := types.NewNamed(valStrObj, types.NewStruct([]*types.Var{
+			types.NewField(token.NoPos, demoPkg, "N", types.Typ[types.Int], false),
+		}, nil), nil)
+		valStrType.AddMethod(types.NewFunc(token.NoPos, demoPkg, "String",
+			types.NewSignatureType(types.NewVar(token.NoPos, demoPkg, "v", valStrType), nil, nil, nil,
+				types.NewTuple(types.NewVar(token.NoPos, nil, "", types.Typ[types.String])), false)))
+		if p := classifyFormatArg(types.NewPointer(valStrType), operandVerbs{}, false); p.why != "" || p.call == nil || !p.ptrDeref {
+			t.Errorf("classifyFormatArg on unnamed *ValStr with unknown format failed: %+v", p)
+		}
+		namedPtrValStrObj := types.NewTypeName(token.NoPos, demoPkg, "NamedPtrValStr", nil)
+		namedPtrValStrType := types.NewNamed(namedPtrValStrObj, types.NewPointer(valStrType), nil)
+		if p := classifyFormatArg(namedPtrValStrType, operandVerbs{known: true, uses: []verbUse{{verb: 'v'}}}, false); p.why == "" {
+			t.Error("classifyFormatArg accepted defined pointer NamedPtrValStr (S1-3)")
+		}
+
+		// S1-4: Interface embedding error must be refused as interface (not concrete).
+		netErrObj := types.NewTypeName(token.NoPos, demoPkg, "NetErr", nil)
+		netErrIface := types.NewInterfaceType(
+			[]*types.Func{types.NewFunc(token.NoPos, demoPkg, "Timeout",
+				types.NewSignatureType(nil, nil, nil, nil, types.NewTuple(types.NewVar(token.NoPos, nil, "", types.Typ[types.Bool])), false))},
+			[]types.Type{types.Universe.Lookup("error").Type()},
+		).Complete()
+		netErrType := types.NewNamed(netErrObj, netErrIface, nil)
+		if p := classifyFormatArg(netErrType, operandVerbs{known: true, uses: []verbUse{{verb: 'v'}}}, false); p.why == "" {
+			t.Error("classifyFormatArg accepted error-embedding interface NetErr under verb v (S1-4)")
+		}
+
+		// S1-5: Nested GoStringer inside struct must be refused under %#v and accepted under %v.
+		goStrObj := types.NewTypeName(token.NoPos, demoPkg, "GoStr", nil)
+		goStrType := types.NewNamed(goStrObj, types.Typ[types.Int], nil)
+		goStrType.AddMethod(types.NewFunc(token.NoPos, demoPkg, "GoString",
+			types.NewSignatureType(types.NewVar(token.NoPos, demoPkg, "g", goStrType), nil, nil, nil,
+				types.NewTuple(types.NewVar(token.NoPos, nil, "", types.Typ[types.String])), false)))
+		holdsGoStrObj := types.NewTypeName(token.NoPos, demoPkg, "HoldsGoStr", nil)
+		holdsGoStrType := types.NewNamed(holdsGoStrObj, types.NewStruct([]*types.Var{
+			types.NewField(token.NoPos, demoPkg, "G", goStrType, false),
+		}, nil), nil)
+		if p := classifyFormatArg(holdsGoStrType, operandVerbs{known: true, uses: []verbUse{{verb: 'v', sharpV: true}}}, false); p.why == "" {
+			t.Error("classifyFormatArg accepted nested GoStringer under sharp v (S1-5)")
+		}
+		if p := classifyFormatArg(holdsGoStrType, operandVerbs{known: true, uses: []verbUse{{verb: 'v'}}}, false); p.why != "" {
+			t.Errorf("classifyFormatArg rejected nested GoStringer under plain v: %s", p.why)
 		}
 	})
 }
