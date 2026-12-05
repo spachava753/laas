@@ -1003,27 +1003,45 @@ func (v *fnVerifier) rawMember(mem memory, ptr value, t types.Type, index int) (
 	return out, field.Type(), true
 }
 
-// ownerFootprintAt states that a cell lies in what the struct a pointer to
-// an owner points to owns, read in some memory: the stretch of an owned
-// slice, an owned map, an owned struct with what it owns, the row of an
-// owned interface value and the states of what it holds, and the same of
-// the owners it holds by value.
-func (v *fnVerifier) ownerFootprintAt(sink *state, mem memory, ptr value, t types.Type, alloc *logic.Term, pos spans.Byte, seen map[types.Type]bool) (*logic.Term, []*logic.Term) {
+// footprintKind distinguishes the shapes of pre-fetched owned or immutable
+// fields carried in a footprintNode.
+type footprintKind int
+
+const (
+	fpSlice footprintKind = iota
+	fpMap
+	fpIface
+	fpPtr
+)
+
+// footprintNode holds a field value read eagerly at conversion or store time
+// so the closure that tests a cell inside rowAt never reads memory directly
+// or mutates any verifier state.
+type footprintNode struct {
+	kind   footprintKind
+	val    value
+	typ    types.Type
+	span   spans.Span
+	source bool
+	owned  []footprintNode
+}
+
+// collectOwnerFootprint eagerly reads what the struct a pointer to an owner
+// points to owns in mem, emitting epoch, layer, struct, and type facts into
+// sink when sink is non-nil.
+func (v *fnVerifier) collectOwnerFootprint(sink *state, mem memory, ptr value, t types.Type, seen map[types.Type]bool) []footprintNode {
 	object, isPointer := pointee(t)
 	if !isPointer || seen[object] {
-		return logic.False(), nil
+		return nil
 	}
 	seen[object] = true
 	defer delete(seen, object)
-	var cases, facts []*logic.Term
+	var nodes []footprintNode
 	for _, field := range v.inlineOwners(object) {
-		inner, more := v.ownerFootprintAt(sink, mem, field.at(ptr), field.ptr, alloc, pos, seen)
-		cases, facts = append(cases, inner), append(facts, more...)
+		nodes = append(nodes, v.collectOwnerFootprint(sink, mem, field.at(ptr), field.ptr, seen)...)
 	}
+	source := len(sourceOwnedFields(object)) > 0
 	for _, index := range ownedFieldsOf(object) {
-		// Read as the method's own targets read it, where a state is at
-		// hand outside an expression (the method check); raw, inside one
-		// (a row asked about where it is defined, at a conversion).
 		var val value
 		var ft types.Type
 		var ok bool
@@ -1035,34 +1053,64 @@ func (v *fnVerifier) ownerFootprintAt(sink *state, mem memory, ptr value, t type
 		if !ok {
 			continue
 		}
-		in, more := v.valueFootprintAt(sink, mem, val, ft, alloc, pos, seen, len(sourceOwnedFields(object)) > 0)
-		cases, facts = append(cases, in), append(facts, more...)
+		nodes = append(nodes, v.collectValueFootprint(sink, mem, val, ft, seen, source))
+	}
+	return nodes
+}
+
+// collectValueFootprint builds a footprintNode for a value of an owned field's
+// type, eagerly reading any nested owned fields in mem.
+func (v *fnVerifier) collectValueFootprint(sink *state, mem memory, val value, ft types.Type, seen map[types.Type]bool, source bool) footprintNode {
+	switch {
+	case isSlice(ft):
+		return footprintNode{kind: fpSlice, val: val, typ: ft, span: v.extent(val, ft)}
+	case isMap(ft):
+		return footprintNode{kind: fpMap, val: val, typ: ft}
+	case isIface(ft):
+		return footprintNode{kind: fpIface, val: val, typ: ft, source: source}
+	}
+	return footprintNode{
+		kind:  fpPtr,
+		val:   val,
+		typ:   ft,
+		span:  v.extent(val, ft),
+		owned: v.collectOwnerFootprint(sink, mem, val, ft, seen),
+	}
+}
+
+// evalFootprintNodes states that a cell lies in any of the pre-fetched
+// footprint nodes, without reading memory or mutating any state.
+func (v *fnVerifier) evalFootprintNodes(mem memory, nodes []footprintNode, alloc *logic.Term, pos spans.Byte) (*logic.Term, []*logic.Term) {
+	var cases, facts []*logic.Term
+	for _, node := range nodes {
+		in, more := v.evalFootprintNode(mem, node, alloc, pos)
+		cases = append(cases, in)
+		facts = append(facts, more...)
 	}
 	return logic.Or(cases...), facts
 }
 
-// valueFootprintAt states that a cell lies in what a value of an owned
-// field's type refers to, as a footprint holds it: a slice's stretch, a
-// map, a struct with what it owns, an interface value's row and (for a
-// source owner or a stateful interface, matching ownedParts) the states of
-// what it holds.
-func (v *fnVerifier) valueFootprintAt(sink *state, mem memory, val value, ft types.Type, alloc *logic.Term, pos spans.Byte, seen map[types.Type]bool, source bool) (*logic.Term, []*logic.Term) {
-	switch {
-	case isSlice(ft):
-		return logic.And(logic.Lt(logic.IntLit(0), val[3]), logic.Eq(alloc, val[0]), v.extent(val, ft).HoldsByte(pos)), nil
-	case isMap(ft):
-		return logic.And(logic.Not(isNilRef(val)), logic.Eq(alloc, val[0]), logic.Eq(pos.Term(), logic.IntLit(0))), nil
-	case isIface(ft):
-		inRow, facts := v.rowAt(mem.region(footprintRegion, footprintSort), home(val[0]), alloc, pos)
-		if v.hasStates(ft) || source {
+// evalFootprintNode states that a cell lies in what a pre-fetched footprintNode
+// refers to: a slice's stretch, a map, a struct with what it owns, or an
+// interface value's row and (for a source owner or a stateful interface, matching
+// ownedParts) the states of what it holds.
+func (v *fnVerifier) evalFootprintNode(mem memory, node footprintNode, alloc *logic.Term, pos spans.Byte) (*logic.Term, []*logic.Term) {
+	switch node.kind {
+	case fpSlice:
+		return logic.And(logic.Lt(logic.IntLit(0), node.val[3]), logic.Eq(alloc, node.val[0]), node.span.HoldsByte(pos)), nil
+	case fpMap:
+		return logic.And(logic.Not(isNilRef(node.val)), logic.Eq(alloc, node.val[0]), logic.Eq(pos.Term(), logic.IntLit(0))), nil
+	case fpIface:
+		inRow, facts := v.rowAt(mem.region(footprintRegion, footprintSort), home(node.val[0]), alloc, pos)
+		if v.hasStates(node.typ) || node.source {
 			// The states of what it holds lie at their own key (S0b of F34).
-			inRow = logic.Or(inRow, logic.Eq(alloc, skey(val[0])))
+			inRow = logic.Or(inRow, logic.Eq(alloc, skey(node.val[0])))
 		}
-		return logic.And(logic.Not(isNilRef(val)), inRow), facts
+		return logic.And(logic.Not(isNilRef(node.val)), inRow), facts
 	}
-	inStruct := logic.And(logic.Eq(alloc, val[0]), v.extent(val, ft).HoldsByte(pos))
-	owned, facts := v.ownerFootprintAt(sink, mem, val, ft, alloc, pos, seen)
-	return logic.And(logic.Not(isNilRef(val)), logic.Or(inStruct, owned)), facts
+	inStruct := logic.And(logic.Eq(alloc, node.val[0]), node.span.HoldsByte(pos))
+	owned, facts := v.evalFootprintNodes(mem, node.owned, alloc, pos)
+	return logic.And(logic.Not(isNilRef(node.val)), logic.Or(inStruct, owned)), facts
 }
 
 // followStore leaves, after the function has converted an owner, a layer
@@ -1077,9 +1125,13 @@ func (v *fnVerifier) followStore(st *state, lv lvalue, val value) {
 		return
 	}
 	snapshot, ft := maps.Clone(st.mem), lv.typ
+	var node footprintNode
+	v.quietly(func() {
+		node = v.collectValueFootprint(st, snapshot, val, ft, map[types.Type]bool{}, true)
+	})
 	follow := &followLayer{ref: lv.ref, pos: spans.ByteOf(lv.cells[0].region(), lv.cells[0].start(lv.at)),
 		stored: func(alloc *logic.Term, pos spans.Byte) (*logic.Term, []*logic.Term) {
-			return v.valueFootprintAt(nil, snapshot, val, ft, alloc, pos, map[types.Type]bool{}, true)
+			return v.evalFootprintNode(snapshot, node, alloc, pos)
 		}}
 	next := v.fresh("mem'"+footprintRegion, footprintSort)
 	v.layers[next.Name] = &layer{prev: st.mem.region(footprintRegion, footprintSort), key: footprintRegion, growth: true, follows: follow}

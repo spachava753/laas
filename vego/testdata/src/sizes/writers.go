@@ -94,3 +94,104 @@ func Formatted(n int) (r string) {
 	r = b.String()
 	return r
 }
+
+type seqWrap struct {
+	w io.Writer
+}
+
+// @Requires s != nil And s.w != nil
+// @Modifies s.w
+// @Ensures 0 <= n <= |p|
+// @Ensures err = nil -> n = |p|
+func (s *seqWrap) Write(p []byte) (n int, err error) {
+	return s.w.Write(p)
+}
+
+// Two fresh *bufio.Writer wrappers converted sequentially across footprint
+// epochs, in both orders (regression for eager field collection at conversion).
+//
+// @Ensures ok
+func TwoFreshBufioBothOrders() (ok bool) {
+	var buf1, buf2 bytes.Buffer
+	b1 := bufio.NewWriter(&buf1)
+	b2 := bufio.NewWriter(&buf2)
+	if err := emit(b1, "a"); err != nil {
+		return true
+	}
+	if err := emit(b2, "b"); err != nil {
+		return true
+	}
+	if _, err := fmt.Fprintf(b2, "x"); err != nil {
+		return true
+	}
+	if err := emit(b1, "y"); err != nil {
+		return true
+	}
+	return true
+}
+
+// TwoFreshBufioReverse writes b2 before b1, then b1 before b2.
+//
+// @Ensures ok
+func TwoFreshBufioReverse() (ok bool) {
+	var buf1, buf2 bytes.Buffer
+	b1 := bufio.NewWriter(&buf1)
+	b2 := bufio.NewWriter(&buf2)
+	if err := emit(b2, "b"); err != nil {
+		return true
+	}
+	if err := emit(b1, "a"); err != nil {
+		return true
+	}
+	if _, err := fmt.Fprintf(b1, "x"); err != nil {
+		return true
+	}
+	if err := emit(b2, "y"); err != nil {
+		return true
+	}
+	return true
+}
+
+// TwoFreshBuffersSequential converts two fresh bytes.Buffer values sequentially
+// across footprint epochs in both orders.
+//
+// @Ensures True
+func TwoFreshBuffersSequential() (r string, err error) {
+	var buf1, buf2 bytes.Buffer
+	if err = emit(&buf1, "a"); err != nil {
+		return "", err
+	}
+	if err = emit(&buf2, "b"); err != nil {
+		return "", err
+	}
+	if err = emit(&buf2, "c"); err != nil {
+		return "", err
+	}
+	if err = emit(&buf1, "d"); err != nil {
+		return "", err
+	}
+	return buf1.String() + buf2.String(), nil
+}
+
+// TwoFreshDecoratorsSequential converts two unexported pointer-receiver
+// decorators sequentially across footprint epochs in both orders.
+//
+// @Ensures True
+func TwoFreshDecoratorsSequential() (r string, err error) {
+	var buf1, buf2 bytes.Buffer
+	w1 := &seqWrap{w: &buf1}
+	w2 := &seqWrap{w: &buf2}
+	if err = emit(w1, "a"); err != nil {
+		return "", err
+	}
+	if err = emit(w2, "b"); err != nil {
+		return "", err
+	}
+	if err = emit(w2, "c"); err != nil {
+		return "", err
+	}
+	if err = emit(w1, "d"); err != nil {
+		return "", err
+	}
+	return buf1.String() + buf2.String(), nil
+}

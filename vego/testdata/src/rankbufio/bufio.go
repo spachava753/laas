@@ -223,3 +223,55 @@ func ThroughIdentityUsedLocally(w io.Writer) (err error) {
 	}
 	return bw.Flush()
 }
+
+// TwoBufiosSequential converts two *bufio.Writer wrappers over two io.Writer
+// parameters sequentially across footprint epochs in both orders.
+//
+// @Requires w1 != nil And w2 != nil
+// @Modifies w1, w2
+// @Ensures True
+func TwoBufiosSequential(w1, w2 io.Writer) (err error) {
+	b1 := bufio.NewWriter(w1)
+	if err = localWrite(b1); err != nil {
+		return err
+	}
+	if err = b1.Flush(); err != nil {
+		return err
+	}
+	b2 := bufio.NewWriter(w2)
+	if err = localWrite(b2); err != nil {
+		return err
+	}
+	if _, err = fmt.Fprintf(b2, "x"); err != nil {
+		return err
+	}
+	if err = b2.Flush(); err != nil {
+		return err
+	}
+	b1b := bufio.NewWriter(w1)
+	if err = localWrite(b1b); err != nil {
+		return err
+	}
+	return b1b.Flush()
+}
+
+// TwoBufiosSameParamSequential converts two *bufio.Writer wrappers over the
+// same writer sequentially across footprint epochs.
+//
+// @Requires w != nil
+// @Modifies w
+// @Ensures True
+func TwoBufiosSameParamSequential(w io.Writer) (err error) {
+	b1 := bufio.NewWriter(w)
+	if err = localWrite(b1); err != nil {
+		return err
+	}
+	if err = b1.Flush(); err != nil {
+		return err
+	}
+	b2 := bufio.NewWriter(w)
+	if err = localWrite(b2); err != nil {
+		return err
+	}
+	return b2.Flush()
+}

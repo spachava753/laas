@@ -212,6 +212,11 @@ type fnVerifier struct {
 	// can escape to Reset or copy *bw.
 	convertedBufios     []value
 	convertedBufioTypes []types.Type
+	// convertedImmutables are pointers to unexported structs with Rule-3
+	// immutable interface fields converted to an interface (D5 of F44), whose
+	// immutable fields cannot be overwritten by any code across footprint calls.
+	convertedImmutables     []value
+	convertedImmutableTypes []types.Type
 	ranged              map[ast.Expr]*ast.RangeStmt
 	// joins holds, by the name of the constant that stands for it, each
 	// region a join of the ends of a function literal made.

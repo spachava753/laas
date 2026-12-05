@@ -1101,6 +1101,11 @@ func (v *fnVerifier) apply(call *ast.CallExpr, fn *funcInfo, args map[*types.Var
 				st.assume(logic.Implies(logic.And(guard...), logic.Implies(logic.Ne(bw[0], logic.RefLit(0)), readyTerm)))
 			}
 		}
+		for i, ptr := range v.convertedImmutables {
+			if keep := v.immutableFieldsKept(st, before, st.mem, ptr, v.convertedImmutableTypes[i], map[types.Type]bool{}); keep != nil {
+				st.assume(logic.Implies(logic.And(guard...), logic.Implies(logic.Ne(ptr[0], logic.RefLit(0)), keep)))
+			}
+		}
 	}
 	// A footprint the call grew holds only what exists after it.
 	for _, grown := range v.growing {

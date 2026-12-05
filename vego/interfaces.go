@@ -279,12 +279,25 @@ func (v *fnVerifier) interfaceValue(e ast.Expr, want types.Type, st *state, guar
 				memory: fmt.Sprintf("a %s converted to %s, whose method for %s is code of another module that nobody verified, so nothing is known of what it writes", v.shown(from), v.shown(want), v.unseenTitle(from, want)),
 				remedy: "hand the value only to functions whose contracts do not write it"}
 		} else if behind != nil {
-			defines = v.structuralFootprint(nil, maps.Clone(st.mem), converted, from)
+			defines = v.structuralFootprint(st, maps.Clone(st.mem), converted, from)
 			if v.ownsMemory(from) {
 				v.convertsOwner = true
 				if _, isPointer := pointee(from); isPointer {
 					v.convertedOwners = append(v.convertedOwners, converted)
 					v.convertedOwnerTypes = append(v.convertedOwnerTypes, from)
+				}
+			}
+			if object, isPointer := pointee(from); isPointer && (len(v.pkgVerifier.immutableIfaceFields(object)) > 0 || len(v.pkgVerifier.immutableInlineStructs(object)) > 0) {
+				dup := false
+				for j, prev := range v.convertedImmutables {
+					if prev[0] == converted[0] && prev[1] == converted[1] && types.Identical(v.convertedImmutableTypes[j], from) {
+						dup = true
+						break
+					}
+				}
+				if !dup {
+					v.convertedImmutables = append(v.convertedImmutables, converted)
+					v.convertedImmutableTypes = append(v.convertedImmutableTypes, from)
 				}
 			}
 			// A box is no struct value of its byte size: it may be an

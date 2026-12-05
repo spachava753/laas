@@ -5,6 +5,7 @@
 package sizesbad
 
 import (
+	"bufio"
 	"bytes"
 	"io"
 	"slices"
@@ -314,4 +315,97 @@ func ReadAfterConversion(s string) (err error) {
 	lines := strings.SplitAfter(b.String(), "\n")
 	short(lines) // want `vego: precondition of short may not hold: Forall i in \[0, \|l\|\) : \|l\[i\]\| <= 100`
 	return err
+}
+
+type badSeqWrap struct {
+	w io.Writer
+}
+
+// @Requires s != nil And s.w != nil
+// @Modifies s.w
+// @Ensures 0 <= n <= |p|
+// @Ensures err = nil -> n = |p|
+func (s *badSeqWrap) Write(p []byte) (n int, err error) {
+	return s.w.Write(p)
+}
+
+// Non-fresh second buffer parameter is not listed in Modifies and must fail.
+//
+// @Requires b1 != nil And b2 != nil
+// @Modifies b1
+// @Ensures True
+func TwoBuffersUnlistedSecond(b1, b2 *bytes.Buffer) (err error) {
+	if err = emit(b1, "a"); err != nil {
+		return err
+	}
+	return emit(b2, "b") // want `emit may modify the footprint of b2, which TwoBuffersUnlistedSecond may not modify`
+}
+
+// Two *bytes.Buffer parameters may alias; writing through b1 invalidates |b2|.
+//
+// @Requires b1 != nil And b2 != nil And |b2| = 0
+// @Modifies b1, b2
+// @Ensures True
+func AliasedBuffersLength(b1, b2 *bytes.Buffer) (r int) {
+	_ = emit(b1, "a")
+	// @Assert |b2| = 0 // want `vego: assertion may not hold: \|b2\| = 0`
+	return b2.Len()
+}
+
+// Non-fresh second decorator parameter is not listed in Modifies and must fail.
+//
+// @Requires w1 != nil And w2 != nil
+// @Modifies w1
+// @Ensures True
+func TwoDecoratorsUnlistedSecond(w1, w2 io.Writer) (err error) {
+	d1 := &badSeqWrap{w: w1}
+	d2 := &badSeqWrap{w: w2}
+	if err = emit(d1, "a"); err != nil {
+		return err
+	}
+	return emit(d2, "b") // want `emit may modify the footprint of d2, which TwoDecoratorsUnlistedSecond may not modify`
+}
+
+// Two decorators wrapping the same unlisted writer must still be rejected.
+//
+// @Requires w != nil
+// @Ensures True
+func TwoDecoratorsSameUnlisted(w io.Writer) (err error) {
+	d1 := &badSeqWrap{w: w}
+	d2 := &badSeqWrap{w: w}
+	if err = emit(d1, "a"); err != nil { // want `emit may modify the footprint of d1, which TwoDecoratorsSameUnlisted may not modify`
+		return err
+	}
+	return emit(d2, "b") // want `emit may modify the footprint of d2, which TwoDecoratorsSameUnlisted may not modify`
+}
+
+// Two *bufio.Writer wrappers over two parameters where only w1 is in Modifies
+// must still reject writing b2.
+//
+// @Requires w1 != nil And w2 != nil
+// @Modifies w1
+// @Ensures True
+func TwoBufiosUnlistedSecond(w1, w2 io.Writer) (err error) {
+	b1 := bufio.NewWriter(w1)
+	if err = emit(b1, "a"); err != nil {
+		return err
+	}
+	b2 := bufio.NewWriter(w2)
+	return emit(b2, "b") // want `emit may modify the footprint of b2, which TwoBufiosUnlistedSecond may not modify`
+}
+
+// Two *bufio.Writer wrappers created up front over arbitrary io.Writer
+// parameters may alias: w2 may already be a *bufio.Writer and w1.Write may
+// Reset it, so writing b1 must invalidate ready(b2) and b2's footprint.
+//
+// @Requires w1 != nil And w2 != nil
+// @Modifies w1, w2
+// @Ensures True
+func TwoBufiosMayAliasUnverified(w1, w2 io.Writer) (err error) {
+	b1 := bufio.NewWriter(w1)
+	b2 := bufio.NewWriter(w2)
+	if err = emit(b1, "a"); err != nil {
+		return err
+	}
+	return emit(b2, "b") // want `converting b2 to io.Writer requires ready\(b2\)` `emit may modify the footprint of b2, which TwoBufiosMayAliasUnverified may not modify`
 }

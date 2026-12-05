@@ -1586,17 +1586,26 @@ func (v *fnVerifier) structuralFootprint(sink *state, mem memory, val value, t t
 	hasOwned := v.ownsMemory(t)
 	hasImmut := len(v.pkgVerifier.immutableIfaceFields(object)) > 0 || len(v.pkgVerifier.immutableInlineStructs(object)) > 0
 	if hasOwned || hasImmut {
+		var owned, immut []footprintNode
+		v.quietly(func() {
+			if hasOwned {
+				owned = v.collectOwnerFootprint(sink, mem, val, t, map[types.Type]bool{})
+			}
+			if hasImmut {
+				immut = v.collectImmutableIfaceFootprint(sink, mem, val, t, map[types.Type]bool{})
+			}
+		})
 		return func(alloc *logic.Term, pos spans.Byte) (*logic.Term, []*logic.Term) {
 			parts := []*logic.Term{logic.And(logic.Eq(alloc, val[0]), extent.HoldsByte(pos))}
 			var facts []*logic.Term
-			if hasOwned {
-				owned, more := v.ownerFootprintAt(sink, mem, val, t, alloc, pos, map[types.Type]bool{})
-				parts = append(parts, owned)
+			if len(owned) > 0 {
+				in, more := v.evalFootprintNodes(mem, owned, alloc, pos)
+				parts = append(parts, in)
 				facts = append(facts, more...)
 			}
-			if hasImmut {
-				immut, more := v.immutableIfaceFootprintAt(sink, mem, val, t, alloc, pos, map[types.Type]bool{})
-				parts = append(parts, immut)
+			if len(immut) > 0 {
+				in, more := v.evalFootprintNodes(mem, immut, alloc, pos)
+				parts = append(parts, in)
 				facts = append(facts, more...)
 			}
 			return logic.And(logic.Not(isNilRef(val)), logic.Or(parts...)), facts
@@ -1607,35 +1616,19 @@ func (v *fnVerifier) structuralFootprint(sink *state, mem memory, val value, t t
 	}
 }
 
-// immutableIfaceFieldFootprintAt states that a cell lies in the footprint (and
-// states, when ft has declared states) of an immutable or frozen interface
-// field fval of type ft (D5, F7). Stateless interfaces such as io.Writer omit
-// skey(fval) so fresh(r, w) holds; methods that actually write states are
-// caught because keepUnassigned only drops besideFootprint state targets when
-// mayWriteStates is false.
-func (v *fnVerifier) immutableIfaceFieldFootprintAt(mem memory, fval value, ft types.Type, alloc *logic.Term, pos spans.Byte) (*logic.Term, []*logic.Term) {
-	inRow, facts := v.rowAt(mem.region(footprintRegion, footprintSort), home(fval[0]), alloc, pos)
-	if v.hasStates(ft) {
-		inRow = logic.Or(inRow, logic.Eq(alloc, skey(fval[0])))
-	}
-	return logic.And(logic.Not(isNilRef(fval)), inRow), facts
-}
-
-// immutableIfaceFootprintAt states that a cell lies in the footprint or states
-// of a Rule-3-immutable interface field of the struct ptr points to (D5).
-// Each interface field is guarded by fieldVal != nil; the caller guards with
-// ptr != nil.
-func (v *fnVerifier) immutableIfaceFootprintAt(sink *state, mem memory, ptr value, t types.Type, alloc *logic.Term, pos spans.Byte, seen map[types.Type]bool) (*logic.Term, []*logic.Term) {
+// collectImmutableIfaceFootprint eagerly reads every Rule-3-immutable
+// interface field of the struct ptr points to in mem (D5), emitting epoch,
+// layer, struct, and type facts into sink when sink is non-nil.
+func (v *fnVerifier) collectImmutableIfaceFootprint(sink *state, mem memory, ptr value, t types.Type, seen map[types.Type]bool) []footprintNode {
 	object, isPointer := pointee(t)
 	if !isPointer || seen[object] {
-		return logic.False(), nil
+		return nil
 	}
 	seen[object] = true
 	defer delete(seen, object)
-	var cases, facts []*logic.Term
+	var nodes []footprintNode
 	for _, field := range v.pkgVerifier.immutableInlineStructs(object) {
-		inner, more := v.immutableIfaceFootprintAt(sink, mem, field.at(ptr), field.ptr, alloc, pos, seen)
-		cases, facts = append(cases, inner), append(facts, more...)
+		nodes = append(nodes, v.collectImmutableIfaceFootprint(sink, mem, field.at(ptr), field.ptr, seen)...)
 	}
 	for _, index := range v.pkgVerifier.immutableIfaceFields(object) {
 		var fval value
@@ -1649,10 +1642,44 @@ func (v *fnVerifier) immutableIfaceFootprintAt(sink *state, mem memory, ptr valu
 		if !ok {
 			continue
 		}
-		in, more := v.immutableIfaceFieldFootprintAt(mem, fval, ft, alloc, pos)
-		cases, facts = append(cases, in), append(facts, more...)
+		nodes = append(nodes, footprintNode{kind: fpIface, val: fval, typ: ft, source: false})
 	}
-	return logic.Or(cases...), facts
+	return nodes
+}
+
+// immutableFieldsKept states that every Rule-3-immutable interface field of
+// the struct ptr points to holds the same value in after as in before (D5).
+// Rule 3 proves no code in the program can overwrite these fields after
+// construction, so a footprint write that covers *ptr leaves them unchanged.
+func (v *fnVerifier) immutableFieldsKept(st *state, before, after memory, ptr value, t types.Type, seen map[types.Type]bool) *logic.Term {
+	object, isPointer := pointee(t)
+	if !isPointer || seen[object] {
+		return nil
+	}
+	seen[object] = true
+	defer delete(seen, object)
+	var eqs []*logic.Term
+	v.quietly(func() {
+		for _, field := range v.pkgVerifier.immutableInlineStructs(object) {
+			if inner := v.immutableFieldsKept(st, before, after, field.at(ptr), field.ptr, seen); inner != nil {
+				eqs = append(eqs, inner)
+			}
+		}
+		for _, index := range v.pkgVerifier.immutableIfaceFields(object) {
+			bval, _, bok := v.member(st, before, ptr, t, index)
+			aval, _, aok := v.member(st, after, ptr, t, index)
+			if !bok || !aok || len(bval) != len(aval) {
+				continue
+			}
+			for k := range bval {
+				eqs = append(eqs, logic.Eq(aval[k], bval[k]))
+			}
+		}
+	})
+	if len(eqs) == 0 {
+		return nil
+	}
+	return logic.And(eqs...)
 }
 
 // structValueIfaceFootprintAt states that a cell lies in the footprint or states
@@ -1671,7 +1698,7 @@ func (v *fnVerifier) structValueIfaceFootprintAt(sink *state, mem memory, val va
 		}
 		fval := val[lo:hi]
 		if isIface(ft) {
-			in, more := v.immutableIfaceFieldFootprintAt(mem, fval, ft, alloc, pos)
+			in, more := v.evalFootprintNode(mem, footprintNode{kind: fpIface, val: fval, typ: ft, source: false}, alloc, pos)
 			cases, facts = append(cases, in), append(facts, more...)
 		} else if _, isStruct := ft.Underlying().(*types.Struct); isStruct && structValueHasIfaceFields(ft) {
 			in, more := v.structValueIfaceFootprintAt(sink, mem, fval, ft, alloc, pos)
