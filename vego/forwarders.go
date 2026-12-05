@@ -70,7 +70,7 @@ func (pv *pkgVerifier) fmtForwarders() map[*types.Func]*fmtForwarder {
 			continue
 		}
 		obj := fn.obj
-		if obj == nil || obj.Exported() || isGeneric(obj) || pv.entryFor(obj.FullName()) != nil {
+		if obj == nil || obj.Exported() || (fn.annotated() && !fn.censusMade) || isGeneric(obj) || pv.entryFor(obj.FullName()) != nil {
 			continue
 		}
 		if linknamed[obj.Name()] {
@@ -375,10 +375,10 @@ func (pv *pkgVerifier) pkgLinknameNames() map[string]bool {
 	for _, file := range pv.pass.Files {
 		for _, group := range file.Comments {
 			for _, c := range group.List {
-				if !strings.HasPrefix(c.Text, "//go:linkname ") {
+				if !strings.HasPrefix(c.Text, "//go:linkname ") && !strings.HasPrefix(c.Text, "//go:linkname\t") {
 					continue
 				}
-				fields := strings.Fields(strings.TrimPrefix(c.Text, "//go:linkname "))
+				fields := strings.Fields(strings.TrimPrefix(c.Text, "//go:linkname"))
 				if len(fields) == 0 {
 					continue
 				}
@@ -544,7 +544,11 @@ func (pv *pkgVerifier) matchForwardSite(call *ast.CallExpr, argsParam *types.Var
 				continue
 			}
 			if isString(b.param.Type()) && types.Identical(b.param.Type(), types.Typ[types.String]) {
-				fmtExpr = b.expr
+				if fmtExpr != nil {
+					otherFmt = true
+				} else {
+					fmtExpr = b.expr
+				}
 				continue
 			}
 			if isAnyParam(sig, b.param) && b.spread {

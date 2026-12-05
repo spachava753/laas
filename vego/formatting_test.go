@@ -1437,6 +1437,19 @@ func (l *lexer) escMethodVal(format string, args ...any) string {
 	return fmt.Sprintf(format, args...)
 }
 
+func (l *lexer) directMethodExpr(format string, args ...any) string {
+	return fmt.Sprintf(format, args...)
+}
+
+func callDirectMethodExpr(l *lexer) string {
+	return (*lexer).directMethodExpr(l, "%d", 1)
+}
+
+// @Ensures True
+func annFwd(format string, args ...any) (s string) {
+	return fmt.Sprintf(format, args...)
+}
+
 func takeMethodVal(l *lexer) func(string, ...any) string {
 	return l.escMethodVal
 }
@@ -1547,6 +1560,27 @@ func CallExtWrap(w *fmtcycleslib.Wrapper) string {
 func CallDisqExported(n int) string {
 	return ExportedErrorf("%d", n)
 }
+
+// S3-2: Verified caller calling a forwarder with concrete *Tok must still get
+// catchPanic targets (e.g. (*MyErr).Error) because checkFormattable does not
+// run on forwarder call sites.
+//
+// @Ensures True
+func VerifiedCallsFwd(tok *Tok) (s string) {
+	return errorf("%v", tok)
+}
+
+// S3-1: Generic pointers *T, Wrap[T]{P *T}, and []*T must not bypass
+// formatTargetsFor, plainWalkReason, rank, or findValueCallers.
+type GenWrap[T any] struct {
+	P *T
+}
+
+func GenPtrFwd[T any](p *T) string         { return errorf("%v", p) }
+func GenPtrDirect[T any](p *T) string      { return fmt.Sprintf("%v", p) }
+func GenWrapFwd[T any](w GenWrap[T]) string { return errorf("%v", w) }
+func GenWrapDirect[T any](w GenWrap[T]) string { return fmt.Sprintf("%v", w) }
+func GenSlicePtrDirect[T any](xs []*T) string { return fmt.Sprintf("%v", xs) }
 `
 	fset := token.NewFileSet()
 	extFile, err := parser.ParseFile(fset, "fmtcycleslib.go", extSrc, parser.ParseComments)
@@ -1689,6 +1723,7 @@ func CallDisqExported(n int) string {
 		}
 		disqualified := []string{
 			"ExportedErrorf", "escFunc", "(*lexer).escMethodExpr", "(*lexer).escMethodVal",
+			"(*lexer).directMethodExpr", "annFwd",
 			"(*lexer).ifaceErr", "(*lexer).unionErr", "litCap", "mutArgs", "idxArgs",
 			"cycA", "cycB", "linkErr", "dupArgs", "chainDisq",
 		}
@@ -1765,6 +1800,27 @@ func CallDisqExported(n int) string {
 		}
 		if isBounded("CallDisqExported") {
 			t.Error("CallDisqExported must be rank-unbounded through disqualified ExportedErrorf")
+		}
+		// S3-2: VerifiedCallsFwd must receive catchPanic targets (MyErr.Error).
+		if !hasTarget(nodeOf("VerifiedCallsFwd"), myErr) {
+			t.Error("VerifiedCallsFwd must include catchPanic target (*MyErr).Error (S3-2)")
+		}
+		// S3-1: Generic pointer operands (*T, GenWrap[T]{P *T}, []*T) via both
+		// direct fmt.Sprintf and forwarders must emit (*Tok).String, be
+		// rank-unbounded, and set mayCallValues=true.
+		for _, name := range []string{
+			"GenPtrFwd", "GenPtrDirect", "GenWrapFwd", "GenWrapDirect", "GenSlicePtrDirect",
+		} {
+			n := nodeOf(name)
+			if !hasTarget(n, tokStr) {
+				t.Errorf("%s must have edge to (*Tok).String (S3-1)", name)
+			}
+			if isBounded(name) {
+				t.Errorf("%s must be rank-unbounded (S3-1)", name)
+			}
+			if !pv.mayCallValues(n.fn.obj) {
+				t.Errorf("%s must have mayCallValues=true (S3-1)", name)
+			}
 		}
 	})
 

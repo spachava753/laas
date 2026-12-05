@@ -500,6 +500,9 @@ func plainWalkReason(t types.Type, depth int, stickyRO, skipSelf, safePtrVerbs b
 		}
 		return ""
 	case *types.Pointer:
+		if _, isTP := types.Unalias(u.Elem()).(*types.TypeParam); isTP {
+			return fmt.Sprintf("%s points to a type parameter, which may have methods that fmt would call", t)
+		}
 		if depth > 0 {
 			if safePtrVerbs || isNonDerefPointee(u.Elem()) {
 				// fmt/print.go:905 skips dereferencing at depth > 0, and

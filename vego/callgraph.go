@@ -816,6 +816,13 @@ func (pv *pkgVerifier) formatTargetsFor(t types.Type, depth int, stickyRO, skipS
 	}
 	switch u := t.Underlying().(type) {
 	case *types.Pointer:
+		if _, isTP := types.Unalias(u.Elem()).(*types.TypeParam); isTP {
+			// A pointer to a type parameter (*T) may instantiate to a concrete
+			// pointer with pointer-receiver fmt methods at any depth (S3-1).
+			res.nodes = append(res.nodes, pv.fmtMethodsMatching(active, false)...)
+			res.hitInterface = true
+			return res
+		}
 		if depth > 0 && (safePtrVerbs || isNonDerefPointee(u.Elem())) {
 			// fmt/print.go:905 skips dereferencing at depth > 0 (method set of
 			// the pointer itself was already checked above).
@@ -1270,7 +1277,10 @@ func (pv *pkgVerifier) walkBody(node *callNode, body *ast.BlockStmt) {
 						anyHandsCode := false
 						for i, fArg := range fOps {
 							eo := pv.errorOriginAtCall(fArg, verifiedNode)
-							fo := pv.analyzeFormatOperand(fArg, fOvs[i], fWrapErrs, fSpread, verifiedNode, true, eo)
+							// Forwarder call sites are never checked by checkFormattable,
+							// so pass verifiedNode=false to keep catchPanic targets and
+							// disable verified-only short-circuits (S3-2).
+							fo := pv.analyzeFormatOperand(fArg, fOvs[i], fWrapErrs, fSpread, false, true, eo)
 							anyHandsCode = anyHandsCode || fo.handsCode
 							if verifiedNode && len(fo.relyKeys) > 0 {
 								pv.rely(fo.relyKeys)

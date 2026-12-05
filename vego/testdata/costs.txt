@@ -1935,6 +1935,10 @@ fmtcyclesbad	(*fmtcyclesbad.LoopBox).String	5	4940	0
 fmtcyclesbad	(*fmtcyclesbad.LoopEmb).String	5	4940	0
 fmtcyclesbad	(*fmtcyclesbad.LoopFwdSpread).String	5	4940	0
 fmtcyclesbad	(*fmtcyclesbad.LoopFwdTok).String	5	4940	0
+fmtcyclesbad	(*fmtcyclesbad.LoopGenPtrDirect).String	5	4940	0
+fmtcyclesbad	(*fmtcyclesbad.LoopGenPtrFwd).String	5	4940	0
+fmtcyclesbad	(*fmtcyclesbad.LoopGenWrap).String	5	4940	0
+fmtcyclesbad	(*fmtcyclesbad.LoopGenWrapFwd).String	5	4940	0
 fmtcyclesbad	(*fmtcyclesbad.LoopIfaceFwd).String	5	4940	0
 fmtcyclesbad	(*fmtcyclesbad.LoopMutFmt).String	5	4940	0
 fmtcyclesbad	(*fmtcyclesbad.LoopPromIface).String	5	4940	0
@@ -1950,6 +1954,10 @@ fmtcyclesbad	fmtcyclesbad.RunnerEmb.RunEmb	3	255	0
 fmtcyclesbad	fmtcyclesbad.RunnerFmt.RunFmt	3	255	0
 fmtcyclesbad	fmtcyclesbad.RunnerFwdSpread.RunFwdSpread	3	255	0
 fmtcyclesbad	fmtcyclesbad.RunnerFwdTok.RunFwdTok	3	255	0
+fmtcyclesbad	fmtcyclesbad.RunnerGenPtr.RunGenPtr	3	255	0
+fmtcyclesbad	fmtcyclesbad.RunnerGenPtrFwd.RunGenPtrFwd	3	255	0
+fmtcyclesbad	fmtcyclesbad.RunnerGenWrap.RunGenWrap	3	255	0
+fmtcyclesbad	fmtcyclesbad.RunnerGenWrapFwd.RunGenWrapFwd	3	255	0
 fmtcyclesbad	fmtcyclesbad.RunnerIfaceFwd.RunIfaceFwd	3	255	0
 fmtcyclesbad	fmtcyclesbad.RunnerMutFmt.RunMutFmt	3	255	0
 fmtcyclesbad	fmtcyclesbad.RunnerPanic.RunPanic	3	255	0

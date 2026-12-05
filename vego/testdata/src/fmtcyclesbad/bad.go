@@ -318,3 +318,97 @@ func (l *LoopMutFmt) String() (s string) {
 	l.R.RunMutFmt() // want `vego:\ this\ call\ may\ not\ end:.*UnvMutFmt\.RunMutFmt formats with mutFmtFwd\("%T", u\.A\).*which may run \(\*LoopMutFmt\)\.String`
 	return "mutfmt"
 }
+
+// A14 (S3-1): Pointer to a type parameter (*T) formatted directly or via a
+// forwarder invokes pointer-receiver String() on the instantiated concrete type.
+type RunnerGenPtr interface {
+	// @Ensures True
+	RunGenPtr()
+}
+
+func genPtrDirect[T any](p *T) string {
+	return fmt.Sprintf("%v", p)
+}
+
+func genPtrFwd[T any](p *T) string {
+	return fwdErr("%v", p)
+}
+
+type UnvGenPtrDirect struct{ L *LoopGenPtrDirect }
+
+func (u UnvGenPtrDirect) RunGenPtr() { _ = genPtrDirect(u.L) }
+
+type LoopGenPtrDirect struct{ R RunnerGenPtr }
+
+// @Requires l != nil And l.R != nil
+// @Ensures True
+func (l *LoopGenPtrDirect) String() (s string) {
+	l.R.RunGenPtr() // want `vego:\ this\ call\ may\ not\ end:.*genPtrDirect.*\(\*LoopGenPtrDirect\)\.String`
+	return "genptrdirect"
+}
+
+type RunnerGenPtrFwd interface {
+	// @Ensures True
+	RunGenPtrFwd()
+}
+
+type UnvGenPtrFwd struct{ L *LoopGenPtrFwd }
+
+func (u UnvGenPtrFwd) RunGenPtrFwd() { _ = genPtrFwd(u.L) }
+
+type LoopGenPtrFwd struct{ R RunnerGenPtrFwd }
+
+// @Requires l != nil And l.R != nil
+// @Ensures True
+func (l *LoopGenPtrFwd) String() (s string) {
+	l.R.RunGenPtrFwd() // want `vego:\ this\ call\ may\ not\ end:.*genPtrFwd.*\(\*LoopGenPtrFwd\)\.String`
+	return "genptrfwd"
+}
+
+// A15 (S3-1): Struct holding *T (GenWrap[T]{P *T}) at depth > 0 also invokes
+// pointer-receiver String() before fmt skips dereferencing at depth > 0.
+type GenWrap[T any] struct{ P *T }
+
+func genWrapDirect[T any](w GenWrap[T]) string {
+	return fmt.Sprintf("%v", w)
+}
+
+func genWrapFwd[T any](w GenWrap[T]) string {
+	return fwdErr("%v", w)
+}
+
+type RunnerGenWrap interface {
+	// @Ensures True
+	RunGenWrap()
+}
+
+type UnvGenWrap struct{ L *LoopGenWrap }
+
+func (u UnvGenWrap) RunGenWrap() { _ = genWrapDirect(GenWrap[LoopGenWrap]{P: u.L}) }
+
+type LoopGenWrap struct{ R RunnerGenWrap }
+
+// @Requires l != nil And l.R != nil
+// @Ensures True
+func (l *LoopGenWrap) String() (s string) {
+	l.R.RunGenWrap() // want `vego:\ this\ call\ may\ not\ end:.*genWrapDirect.*\(\*LoopGenWrap\)\.String`
+	return "genwrap"
+}
+
+type RunnerGenWrapFwd interface {
+	// @Ensures True
+	RunGenWrapFwd()
+}
+
+type UnvGenWrapFwd struct{ L *LoopGenWrapFwd }
+
+func (u UnvGenWrapFwd) RunGenWrapFwd() { _ = genWrapFwd(GenWrap[LoopGenWrapFwd]{P: u.L}) }
+
+type LoopGenWrapFwd struct{ R RunnerGenWrapFwd }
+
+// @Requires l != nil And l.R != nil
+// @Ensures True
+func (l *LoopGenWrapFwd) String() (s string) {
+	l.R.RunGenWrapFwd() // want `vego:\ this\ call\ may\ not\ end:.*genWrapFwd.*\(\*LoopGenWrapFwd\)\.String`
+	return "genwrapfwd"
+}
