@@ -6326,6 +6326,13 @@ rankbufiobad	rankbufiobad.ConvertToResetIface	4	21159	0
 rankbufiobad	rankbufiobad.ConvertToStatefulIface	4	21159	0
 rankbufiobad	rankbufiobad.ConvertZero	1	46	0
 rankbufiobad	rankbufiobad.ExtReset	1	711	0
+rankbufiobad	rankbufiobad.LeakBoundLit	4	21159	0
+rankbufiobad	rankbufiobad.LeakDeferBoundLit	4	21159	0
+rankbufiobad	rankbufiobad.LeakDeferInPlaceLit	4	21159	0
+rankbufiobad	rankbufiobad.LeakInPlaceLit	4	21159	0
+rankbufiobad	rankbufiobad.LeakInPlaceLitNaked	4	21159	0
+rankbufiobad	rankbufiobad.LeakVariadic	4	21159	0
+rankbufiobad	rankbufiobad.LeakVariadicInPlaceLit	4	21159	0
 rankbufiobad	rankbufiobad.MethodValueEscapes	4	21159	0
 rankbufiobad	rankbufiobad.PassToBufioNewWriter	4	21159	0
 rankbufiobad	rankbufiobad.PassToFmtFormatArg	5	21376	0
@@ -6348,6 +6355,7 @@ rankbufiobad	rankbufiobad.StoreConvertedInGlobal	6	43924	2
 rankbufiobad	rankbufiobad.StoreConvertedInSlice	4	21159	0
 rankbufiobad	rankbufiobad.WriteMethod	3	5337	0
 rankbufiobad	rankbufiobad.WriterFn	4	2086	0
+rankbufiobad	rankbufiobad.pickSecond	3	1162	0
 rankbufiocycles	(*bufio.Writer).Flush	9	54180	0
 rankbufiocycles	(*bufio.Writer).Write	9	68612	0
 rankbufiocycles	(*bufio.Writer).WriteString	9	65187	0
@@ -6680,12 +6688,14 @@ rankvaltestonly	(*rankvaltestonly.privateOnly).Emit	8	17119	0
 rankvaltestonly	(*rankvaltestonly.shadowed).Emit	8	17119	0
 rankvaltestonly	(*rankvaltestonly.shadowedRHS).Emit	8	17119	0
 rankvaltestonly	(*rankvaltestonly.touched).Emit	8	17119	0
+rankvaltestonly	(*rankvaltestonly.typeSwitchBox).Emit	8	17119	0
 rankvaltestonly	io.Writer.Write	5	18168	0
 rankvaltestonly	rankvaltestonly.Emit.Emit	4	1915	0
 rankvaltestonly	rankvaltestonly.MakePrivateOnly	6	76316	1
 rankvaltestonly	rankvaltestonly.MakeShadowed	6	76316	1
 rankvaltestonly	rankvaltestonly.MakeShadowedRHS	1	514	0
 rankvaltestonly	rankvaltestonly.MakeTouched	1	514	0
+rankvaltestonly	rankvaltestonly.MakeTypeSwitchBox	1	514	0
 rankvalunsafe	(*rankvalunsafe.enc).Emit	8	17119	0
 rankvalunsafe	io.Writer.Write	5	18168	0
 rankvalunsafe	rankvalunsafe.Emit.Emit	4	1915	0

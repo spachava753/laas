@@ -16,4 +16,10 @@ func TestMutateTouched(t *testing.T) {
 
 	shadowedRHS := &shadowedRHS{}
 	_ = shadowedRHS
+
+	e := MakeTypeSwitchBox(io.Discard)
+	switch typeSwitchBox := e.(type) {
+	case *typeSwitchBox:
+		typeSwitchBox.w = io.Discard
+	}
 }

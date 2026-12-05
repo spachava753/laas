@@ -950,8 +950,8 @@ func collectSyntaxRefs(file *ast.File, pkgIdents, selectors map[string]bool) {
 		case *ast.FuncDecl:
 			push()
 			if n.Type.TypeParams != nil {
-				bindFields(n.Type.TypeParams)
 				walkFieldTypes(n.Type.TypeParams)
+				bindFields(n.Type.TypeParams)
 			}
 			walkFieldTypes(n.Recv)
 			walkFieldTypes(n.Type.Params)
@@ -1022,13 +1022,14 @@ func collectSyntaxRefs(file *ast.File, pkgIdents, selectors map[string]bool) {
 		case *ast.TypeSwitchStmt:
 			push()
 			walk(n.Init)
+			var switchVar *ast.Ident
 			if a, ok := n.Assign.(*ast.AssignStmt); ok && a.Tok == token.DEFINE {
 				for _, r := range a.Rhs {
 					walk(r)
 				}
 				for _, l := range a.Lhs {
 					if id, ok := l.(*ast.Ident); ok {
-						bind(id)
+						switchVar = id
 					} else {
 						walk(l)
 					}
@@ -1038,7 +1039,21 @@ func collectSyntaxRefs(file *ast.File, pkgIdents, selectors map[string]bool) {
 			}
 			if n.Body != nil {
 				for _, s := range n.Body.List {
-					walk(s)
+					if cc, ok := s.(*ast.CaseClause); ok {
+						// In Go, the type-switch variable is in scope only inside each
+						// case body, NOT in the case type list (S3-3).
+						for _, e := range cc.List {
+							walk(e)
+						}
+						push()
+						bind(switchVar)
+						for _, stmt := range cc.Body {
+							walk(stmt)
+						}
+						pop()
+					} else {
+						walk(s)
+					}
 				}
 			}
 			pop()
@@ -1099,8 +1114,8 @@ func collectSyntaxRefs(file *ast.File, pkgIdents, selectors map[string]bool) {
 				case *ast.TypeSpec:
 					if spec.TypeParams != nil {
 						push()
-						bindFields(spec.TypeParams)
 						walkFieldTypes(spec.TypeParams)
+						bindFields(spec.TypeParams)
 						walk(spec.Type)
 						pop()
 					} else {

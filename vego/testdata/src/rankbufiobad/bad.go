@@ -325,3 +325,78 @@ func ConvertToStatefulIface(w io.Writer) {
 	var s StatefulWriter = bw // want `converting a value of type \*bufio.Writer to StatefulWriter is not supported: StatefulWriter has states`
 	_ = s
 }
+
+// pickSecond is a verified variadic helper returning ws[1].
+//
+// @Requires |ws| >= 2
+// @Ensures True
+func pickSecond(ws ...io.Writer) (out io.Writer) {
+	return ws[1]
+}
+
+// LeakInPlaceLit refuses leaking bw through a direct in-place function literal parameter (S3-1).
+//
+// @Requires w != nil
+// @Ensures True
+func LeakInPlaceLit(w io.Writer) (out io.Writer) {
+	bw := bufio.NewWriter(w)
+	return func(x io.Writer) (r io.Writer) { return x }(bw) // want `is or holds a \*bufio.Writer converted to an interface`
+}
+
+// LeakInPlaceLitNaked refuses leaking bw through an in-place literal with a naked return (S3-1).
+//
+// @Requires w != nil
+// @Ensures True
+func LeakInPlaceLitNaked(w io.Writer) (out io.Writer) {
+	bw := bufio.NewWriter(w)
+	return func(x io.Writer) (r io.Writer) { r = x; return }(bw) // want `is or holds a \*bufio.Writer converted to an interface`
+}
+
+// LeakBoundLit refuses leaking bw through a bound local function literal parameter (S3-1).
+//
+// @Requires w != nil
+// @Ensures True
+func LeakBoundLit(w io.Writer) (out io.Writer) {
+	bw := bufio.NewWriter(w)
+	id := func(x io.Writer) (r io.Writer) { return x }
+	return id(bw) // want `is or holds a \*bufio.Writer converted to an interface`
+}
+
+// LeakDeferInPlaceLit refuses leaking bw through a deferred in-place literal parameter (S3-1).
+//
+// @Requires w != nil
+// @Ensures True
+func LeakDeferInPlaceLit(w io.Writer) (out io.Writer) {
+	bw := bufio.NewWriter(w)
+	defer func(x io.Writer) { out = x }(bw)
+	return w // want `is or holds a \*bufio.Writer converted to an interface`
+}
+
+// LeakDeferBoundLit refuses leaking bw through a deferred bound literal parameter (S3-1).
+//
+// @Requires w != nil
+// @Ensures True
+func LeakDeferBoundLit(w io.Writer) (out io.Writer) {
+	bw := bufio.NewWriter(w)
+	fn := func(x io.Writer) { out = x }
+	defer fn(bw)
+	return w // want `is or holds a \*bufio.Writer converted to an interface`
+}
+
+// LeakVariadic refuses passing converted bw into a variadic slice parameter (S3-2).
+//
+// @Requires w != nil
+// @Ensures True
+func LeakVariadic(w io.Writer) (out io.Writer) {
+	bw := bufio.NewWriter(w)
+	return pickSecond(w, bw) // want `bw is or holds a \*bufio.Writer converted to an interface`
+}
+
+// LeakVariadicInPlaceLit refuses packing converted bw into a variadic in-place literal (S3-1+S3-2).
+//
+// @Requires w != nil
+// @Ensures True
+func LeakVariadicInPlaceLit(w io.Writer) (out io.Writer) {
+	bw := bufio.NewWriter(w)
+	return func(ws ...io.Writer) (r io.Writer) { return ws[1] }(w, bw) // want `packed into a variadic slice` `returned by LeakVariadicInPlaceLit`
+}

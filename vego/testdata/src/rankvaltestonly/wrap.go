@@ -93,3 +93,24 @@ func (s *shadowedRHS) Emit() {
 func MakeShadowedRHS(w io.Writer) (e Emit) {
 	return &shadowedRHS{w: w} // want `cannot verify MakeShadowedRHS: Emit may call through a function value or an interface value`
 }
+
+type typeSwitchBox struct {
+	w       io.Writer
+	marker3 int16
+}
+
+// @Requires b != nil And b.w != nil
+// @Modifies b.w
+// @Ensures True
+func (b *typeSwitchBox) Emit() {
+	_, _ = b.w.Write([]byte("b"))
+}
+
+// MakeTypeSwitchBox must be refused because wrap_test.go names *typeSwitchBox
+// in `case *typeSwitchBox:` of `switch typeSwitchBox := e.(type)` (S3-3).
+//
+// @Requires w != nil
+// @Ensures e != nil
+func MakeTypeSwitchBox(w io.Writer) (e Emit) {
+	return &typeSwitchBox{w: w} // want `cannot verify MakeTypeSwitchBox: Emit may call through a function value or an interface value`
+}

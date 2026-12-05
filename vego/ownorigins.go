@@ -320,7 +320,7 @@ func (v *fnVerifier) ownOrigins() *ownFlow {
 	ast.Inspect(body, func(n ast.Node) bool {
 		switch n := n.(type) {
 		case *ast.DeferStmt:
-			if lit, isLit := ast.Unparen(n.Call.Fun).(*ast.FuncLit); isLit {
+			if lit := v.literalOf(n.Call); lit != nil {
 				fl.deferred = append(fl.deferred, lit)
 			}
 		case *ast.CallExpr:
@@ -451,14 +451,13 @@ func (v *fnVerifier) ownTransfer(fl *ownFlow, n ast.Node, f *ownFact) {
 			for _, e := range []ast.Expr{rs.Key, rs.Value} {
 				if id, ok := e.(*ast.Ident); ok && id.Name != "_" {
 					if variable, isVar := v.info.ObjectOf(id).(*types.Var); isVar {
-						f.vars[variable] = ownKind{}
+						f.vars[variable] = ownKind{scopedBufio: kind.scopedBufio, bufioSites: kind.bufioSites}
 						// Ranging over a string or an integer yields no
 						// memory; over an inside slice by index, nothing.
 						_ = ranged
 					}
 				}
 			}
-			_ = kind
 		}
 	}
 }
@@ -537,6 +536,11 @@ func (v *fnVerifier) ownAssign(fl *ownFlow, lhs, rhs ast.Expr, kind ownKind, f *
 					return
 				}
 			}
+		}
+	case *ast.IndexExpr:
+		if isMap(v.info.TypeOf(target.X)) {
+			keyKind := v.ownResolve(v.ownKindOf(fl, target.Index, f), f)
+			v.ownStoreMemory(fl, target.Index, keyKind, f, "stored as a map key at "+v.placeOf(target.Index.Pos()))
 		}
 	}
 	v.ownStoreMemory(fl, rhs, kind, f, "stored into memory at "+v.placeOf(lhs.Pos()))
@@ -999,8 +1003,8 @@ func (v *fnVerifier) ownKindOfAny(fl *ownFlow, e ast.Expr, f *ownFact) ownKind {
 	case *ast.IndexExpr:
 		v.ownKindOf(fl, x.Index, f)
 		if t := v.info.TypeOf(x.X); sliceLike(t) || isMap(t) {
-			v.ownKindOf(fl, x.X, f)
-			return ownKind{}
+			base := v.ownKindOf(fl, x.X, f)
+			return ownKind{scopedBufio: base.scopedBufio, bufioSites: base.bufioSites}
 		}
 		return v.ownKindOf(fl, x.X, f)
 	case *ast.SliceExpr:
@@ -1080,7 +1084,10 @@ func (v *fnVerifier) ownLiteral(fl *ownFlow, lit *ast.CompositeLit, f *ownFact, 
 				name := pair.Key.(*ast.Ident).Name
 				index = slices.IndexFunc(slices.Collect(u.Fields()), func(field *types.Var) bool { return field.Name() == name })
 			} else {
-				v.ownKindOf(fl, pair.Key, f)
+				keyKind := v.ownResolve(v.ownKindOf(fl, pair.Key, f), f)
+				if isMap(object) {
+					v.ownStoreMemory(fl, pair.Key, keyKind, f, "stored as a key in what the literal at "+v.placeOf(lit.Pos())+" makes")
+				}
 			}
 		}
 		kind := v.ownResolve(v.ownKindOf(fl, value, f), f)
@@ -1163,6 +1170,7 @@ func (v *fnVerifier) ownCaptured(fl *ownFlow, lit *ast.FuncLit, f *ownFact) {
 // (F9 (c)): its statements are applied to the fact, each assignment adding
 // to what a variable may hold, until nothing changes.
 func (v *fnVerifier) ownRunLiteral(fl *ownFlow, lit *ast.FuncLit, f *ownFact) (returned ownKind) {
+	sig, _ := v.info.TypeOf(lit).(*types.Signature)
 	for range 8 {
 		before := f.clone()
 		ast.Inspect(lit.Body, func(n ast.Node) bool {
@@ -1178,16 +1186,29 @@ func (v *fnVerifier) ownRunLiteral(fl *ownFlow, lit *ast.FuncLit, f *ownFact) (r
 				}
 				return false
 			case *ast.ReturnStmt:
-				for _, r := range n.Results {
-					returned = returned.union(v.ownKindOf(fl, r, f))
+				switch {
+				case len(n.Results) == 0 && sig != nil:
+					for res := range sig.Results().Variables() {
+						if res.Name() != "" && res.Name() != "_" {
+							returned = returned.union(v.ownResolve(f.vars[res], f))
+						}
+					}
+				case len(n.Results) == 1 && sig != nil && sig.Results().Len() > 1:
+					for _, k := range v.ownResults(fl, n.Results[0], sig.Results().Len(), f) {
+						returned = returned.union(v.ownResolve(k, f))
+					}
+				default:
+					for _, r := range n.Results {
+						returned = returned.union(v.ownResolve(v.ownKindOf(fl, r, f), f))
+					}
 				}
 				return false
 			case *ast.RangeStmt:
-				v.ownKindOf(fl, n.X, f)
+				rkind := v.ownKindOf(fl, n.X, f)
 				for _, e := range []ast.Expr{n.Key, n.Value} {
 					if id, ok := e.(*ast.Ident); ok && id.Name != "_" {
 						if variable, isVar := v.info.ObjectOf(id).(*types.Var); isVar {
-							f.vars[variable] = ownKind{}
+							f.vars[variable] = ownKind{scopedBufio: rkind.scopedBufio, bufioSites: rkind.bufioSites}
 						}
 					}
 				}
@@ -1392,21 +1413,24 @@ func (v *fnVerifier) withinParam(fn *funcInfo, index int) *types.Var {
 // is set for a receiver whose address Go takes, for a pointer method on an
 // addressable operand (F35 of the review of step 3b).
 func (v *fnVerifier) ownOperands(call *ast.CallExpr, c *ownCallee) []struct {
-	param *types.Var
-	expr  ast.Expr
-	addr  bool
+	param  *types.Var
+	expr   ast.Expr
+	addr   bool
+	packed bool
 } {
 	var out []struct {
-		param *types.Var
-		expr  ast.Expr
-		addr  bool
+		param  *types.Var
+		expr   ast.Expr
+		addr   bool
+		packed bool
 	}
-	add := func(param *types.Var, e ast.Expr) {
+	add := func(param *types.Var, e ast.Expr, packed bool) {
 		out = append(out, struct {
-			param *types.Var
-			expr  ast.Expr
-			addr  bool
-		}{param, e, false})
+			param  *types.Var
+			expr   ast.Expr
+			addr   bool
+			packed bool
+		}{param, e, false, packed})
 	}
 	method, value := throughValue(v.info, call)
 	sig, _ := v.info.TypeOf(call.Fun).(*types.Signature)
@@ -1416,20 +1440,20 @@ func (v *fnVerifier) ownOperands(call *ast.CallExpr, c *ownCallee) []struct {
 			if c.fn != nil && len(c.fn.params) > 0 {
 				recv = c.fn.params[0]
 			}
-			add(recv, sel.X)
+			add(recv, sel.X, false)
 			out[len(out)-1].addr = v.addressTaken(selection, sel.X)
 		}
 	}
 	if sig == nil {
 		for _, arg := range call.Args {
-			add(nil, arg)
+			add(nil, arg, false)
 		}
 		return out
 	}
 	bound, ok := bindArgs(v.info, call, paramsOf(sig), sig.Variadic())
 	if !ok {
 		for _, arg := range call.Args {
-			add(nil, arg)
+			add(nil, arg, false)
 		}
 		return out
 	}
@@ -1455,11 +1479,11 @@ func (v *fnVerifier) ownOperands(call *ast.CallExpr, c *ownCallee) []struct {
 		param := byName(b.param)
 		if b.packed {
 			for _, e := range b.pack {
-				add(param, e)
+				add(param, e, true)
 			}
 			continue
 		}
-		add(param, b.expr)
+		add(param, b.expr, false)
 	}
 	return out
 }
@@ -1539,13 +1563,62 @@ func (v *fnVerifier) ownResults(fl *ownFlow, e ast.Expr, count int, f *ownFact) 
 		}
 	}
 	if lit := v.literalOf(call); lit != nil {
-		for _, arg := range call.Args {
-			v.ownKindOf(fl, arg, f)
+		// Bind the literal's parameters to the evaluated argument kinds (S3-1),
+		// unioning into f.vars so deferred literals re-run at ownReturn keep
+		// their bound argument kinds.
+		sig, _ := v.info.TypeOf(lit).(*types.Signature)
+		bindParam := func(param *types.Var, expr ast.Expr, kind ownKind) {
+			if param == nil || param.Name() == "" || param.Name() == "_" {
+				return
+			}
+			if v.boxed[param] {
+				v.ownStoreMemory(fl, expr, kind, f, "passed to parameter "+param.Name()+" of function literal, which lives in memory")
+				return
+			}
+			f.vars[param] = f.vars[param].union(kind)
+		}
+		if sig != nil {
+			if bound, ok := bindArgs(v.info, call, paramsOf(sig), sig.Variadic()); ok {
+				for _, b := range bound {
+					if b.packed {
+						for _, e := range b.pack {
+							k := v.ownResolve(v.ownKindOf(fl, e, f), f)
+							v.ownMarkBufioUnsafe(fl, k)
+							v.ownEscapeBufio(fl, e.Pos(), k, "packed into a variadic slice for function literal", types.ExprString(e))
+							bindParam(b.param, e, k)
+						}
+						continue
+					}
+					k := v.ownResolve(v.ownKindOf(fl, b.expr, f), f)
+					bindParam(b.param, b.expr, k)
+				}
+			} else {
+				var all ownKind
+				for _, arg := range call.Args {
+					all = all.union(v.ownResolve(v.ownKindOf(fl, arg, f), f))
+				}
+				for p := range sig.Params().Variables() {
+					bindParam(p, call, all)
+				}
+			}
+		} else {
+			for _, arg := range call.Args {
+				v.ownKindOf(fl, arg, f)
+			}
 		}
 		returned := v.ownRunLiteral(fl, lit, f)
 		for i := range out {
-			// What the literal returns may be a scoped value it reaches.
-			out[i] = ownKind{unknown: "it comes from a function literal", scoped: returned.scoped, decl: returned.decl, scopedBufio: returned.scopedBufio, bufioSites: returned.bufioSites}
+			// What the literal returns may be a scoped value or parameter it reaches.
+			out[i] = ownKind{
+				params:      returned.params,
+				inside:      returned.inside,
+				throughCall: returned.throughCall,
+				unknown:     "it comes from a function literal",
+				scoped:      returned.scoped,
+				decl:        returned.decl,
+				scopedBufio: returned.scopedBufio,
+				bufioSites:  returned.bufioSites,
+			}
 		}
 		return out
 	}
@@ -1584,6 +1657,11 @@ func (v *fnVerifier) ownResults(fl *ownFlow, e ast.Expr, count int, f *ownFact) 
 	}
 	for i, op := range operands {
 		kind := kinds[i]
+		if op.packed {
+			// Variadic packing stores the argument into a slice (S3-2).
+			v.ownMarkBufioUnsafe(fl, kind)
+			v.ownEscapeBufio(fl, op.expr.Pos(), kind, "packed into a variadic slice for "+c.name+" as "+v.paramName(op.param), types.ExprString(op.expr))
+		}
 		if c.keeps(op.param) {
 			for root := range kind.inside {
 				fl.refuse(op.expr.Pos(), rOwnsKept, "what is handed to %s as %s is memory that %s owns, and %s; copy it, or do not declare the field owned",
@@ -1603,13 +1681,15 @@ func (v *fnVerifier) ownResults(fl *ownFlow, e ast.Expr, count int, f *ownFact) 
 				}
 			}
 			v.refuseScoped(fl, op.expr.Pos(), kind, "handed to "+c.name+" as "+v.paramName(op.param)+" ("+why+")", types.ExprString(op.expr))
-			v.ownMarkBufioUnsafe(fl, kind)
-			v.ownEscapeBufio(fl, op.expr.Pos(), kind, "handed to "+c.name+" as "+v.paramName(op.param)+" ("+why+")", types.ExprString(op.expr))
+			if !op.packed {
+				v.ownMarkBufioUnsafe(fl, kind)
+				v.ownEscapeBufio(fl, op.expr.Pos(), kind, "handed to "+c.name+" as "+v.paramName(op.param)+" ("+why+")", types.ExprString(op.expr))
+			}
 			v.ownKeep(fl, kind)
 			v.ownEscape(kind, f, "handed to "+c.name+", which may keep it")
 			continue
 		}
-		if c.bufioUnsafe != nil && c.bufioUnsafe(op.param) {
+		if !op.packed && c.bufioUnsafe != nil && c.bufioUnsafe(op.param) {
 			v.ownMarkBufioUnsafe(fl, kind)
 			v.ownEscapeBufio(fl, op.expr.Pos(), kind, "handed to "+c.name+" as "+v.paramName(op.param)+" ("+c.bufioWhy+")", types.ExprString(op.expr))
 		}
