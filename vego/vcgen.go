@@ -126,6 +126,9 @@ type fnVerifier struct {
 	// many low bits of such an unknown are known to be zero; see bits.go.
 	bitTerms map[string]*logic.Term
 	lowZeros map[string]uint
+	// oobSeqs caches the uninterpreted fallback sequences used by
+	// unrolledAtFormula for out-of-bounds formula indices on unrolled arrays.
+	oobSeqs map[string]*logic.Term
 	// bitOrigins holds, by the term, how the result of a bitwise operator
 	// was made.
 	bitOrigins map[string]bitOrigin

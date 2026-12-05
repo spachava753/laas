@@ -269,7 +269,7 @@ func (pv *pkgVerifier) pointerStatesWhy(t types.Type) string {
 	if pv.pass.TypesSizes.Sizeof(object) == 0 {
 		return "it points to a value of size zero, and two such pointers may or may not be one, so nothing tells their states apart"
 	}
-	if inner := pv.sharesAddress(t); inner != nil {
+	if inner := pv.sharesAddress(object); inner != nil {
 		return fmt.Sprintf("its first field holds %s %s, whose states are its own and lie at the same address, so nothing tells the states of the two apart; put another field first",
 			article(shown(inner)), shown(inner))
 	}
@@ -292,28 +292,39 @@ func (pv *pkgVerifier) pointerStatesWhy(t types.Type) string {
 }
 
 // sharesAddress returns a type with states of its own that lies at the
-// start of what a pointer of type t points to, a first field at any depth,
-// or nil. A pointer to it is the same pointer as one of t, so the key of
-// their states would be one, while they are two objects.
+// start of object, at offset zero through any chain of struct fields and
+// non-empty arrays, or nil. A pointer to it is the same pointer as one to
+// object, so the key of their states would be one, while they are two objects.
 func (pv *pkgVerifier) sharesAddress(t types.Type) types.Type {
-	object, isPointer := pointee(t)
-	if !isPointer {
-		return nil
-	}
-	for {
-		u, isStruct := object.Underlying().(*types.Struct)
-		if !isStruct || u.NumFields() == 0 {
+	switch u := t.Underlying().(type) {
+	case *types.Struct:
+		if u.NumFields() == 0 {
 			return nil
 		}
-		first := u.Field(0).Type()
-		if _, isInner := first.Underlying().(*types.Struct); !isInner {
+		offs := pv.pass.TypesSizes.Offsetsof(slices.Collect(u.Fields()))
+		for i := range u.NumFields() {
+			if offs[i] != 0 {
+				break
+			}
+			ft := u.Field(i).Type()
+			if pv.pointerKeyed(types.NewPointer(ft)) {
+				return ft
+			}
+			if inner := pv.sharesAddress(ft); inner != nil {
+				return inner
+			}
+		}
+	case *types.Array:
+		if u.Len() == 0 {
 			return nil
 		}
-		if pv.pointerKeyed(types.NewPointer(first)) {
-			return first
+		elem := u.Elem()
+		if pv.pointerKeyed(types.NewPointer(elem)) {
+			return elem
 		}
-		object = first
+		return pv.sharesAddress(elem)
 	}
+	return nil
 }
 
 // ghostPointer reports whether the states of what a pointer of type t

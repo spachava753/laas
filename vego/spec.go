@@ -2053,7 +2053,7 @@ func (v *fnVerifier) follow(sink *state, mem memory, cur value, hops []hop) (val
 			ground = ground && !hasBound(h.index)
 		case isArray(h.from) && structArray(h.from):
 			ground = ground && !hasBound(h.index)
-			cur = unrolledAt(cur, h.from, h.index)
+			cur = v.unrolledAtFormula(cur, h.from, h.index)
 		default:
 			ground = ground && !hasBound(h.index)
 			cur = value{logic.Select(cur[0], h.index)}
@@ -2339,7 +2339,7 @@ func (v *fnVerifier) walkTarget(fn *funcInfo, m *modTarget, param *types.Var, ro
 				if inMemory {
 					cur.at = logic.Add(cur.at, logic.Add(logic.IntLit(offset), logic.Mul(h.index, logic.IntLit(v.pass.TypesSizes.Sizeof(elem)))))
 				}
-				cur.val = unrolledAt(cur.val, h.from, h.index)
+				cur.val = v.unrolledAtFormula(cur.val, h.from, h.index)
 			}
 			if inMemory {
 				cur.cells = v.cellsOf(elem)

@@ -575,7 +575,7 @@ func (v *fnVerifier) indexExpr(e *ast.IndexExpr, st *state, guard []*logic.Term)
 		arrVal, index := v.eval(e.X, st, guard), v.expr(e.Index, st, guard)
 		v.checkIndex(st, guard, logic.IntLit(arrayLen(t)), index, e.Pos())
 		if structArray(t) {
-			return unrolledAt(arrVal, t, index)
+			return v.unrolledAtNamed(st, arrVal, t, index)
 		}
 		element := logic.Select(arrVal[0], index)
 		st.assume(logic.Implies(logic.And(guard...), v.typeFact(element, v.info.TypeOf(e))))

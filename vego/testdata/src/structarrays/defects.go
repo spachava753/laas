@@ -1,6 +1,10 @@
 package structarrays
 
-import "sync"
+import (
+	"encoding/json"
+	"net/url"
+	"sync"
+)
 
 // ModifiesAWritesB calls clearPadded(h.B[:]) under Modifies h.A.
 //
@@ -135,4 +139,91 @@ var assignedArr [3]Token
 func RefusedAssignedGlobal() (r int) {
 	assignedArr[0].Kind = 1 // want `assignedArr\[0\]\.Kind is part of the package-level variable assignedArr, which a verified function cannot assign yet`
 	return assignedArr[0].Kind
+}
+
+// RangeOneBad claims [1]One{{X: 10}} iterates 10 times (F26 regression).
+//
+// @Ensures n = 10
+func RangeOneBad() (n int) {
+	a := [1]One{{X: 10}}
+	// @Invariant n = i
+	for i := range a {
+		n++
+		_ = i
+	}
+	return n // want `vego: postcondition may not hold: n = 10`
+}
+
+// OneFormulaInt refuses comparing [1]One with an int in a formula (F26).
+//
+// @Requires a = 10 // want `in Requires annotation: a is an array of structarrays\.One, which a formula cannot compare or use as a whole`
+// @Ensures a[0].X = 10
+func OneFormulaInt(a [1]One) {}
+
+// OneBlankFormulaEq refuses comparing [1]OneBlank whole in a formula (F26).
+//
+// @Requires a = b // want `in Requires annotation: a is an array of structarrays\.OneBlank, which a formula cannot compare or use as a whole`
+// @Ensures a[0].X = b[0].X
+func OneBlankFormulaEq(a, b [1]OneBlank) {}
+
+// OOBNotLast checks that out-of-bounds formula reads are left uninterpreted
+// and do not collapse to the last element (O1).
+//
+// @Requires p != nil
+// @Ensures p.Items[5].A = p.Items[2].A
+func OOBNotLast(p *PairHolder) {} // want `vego: postcondition may not hold: p\.Items\[5\]\.A = p\.Items\[2\]\.A`
+
+// OOBSymbolicNotLast checks the same for a symbolic out-of-bounds index (O1).
+//
+// @Requires p != nil And i = 5
+// @Ensures p.Items[i].A = p.Items[2].A
+func OOBSymbolicNotLast(p *PairHolder, i int) {} // want `vego: postcondition may not hold: p\.Items\[i\]\.A = p\.Items\[2\]\.A`
+
+// JSONSliceDst holds an unexported [2]Event whose elements contain a slice (F28).
+type JSONSliceDst struct {
+	X int
+	a [2]Event
+}
+
+// RefusedJSONUnexportedSlice refuses decoding into a struct whose unexported
+// [N]S field holds a slice (F28).
+//
+// @Requires |data| <= 100
+// @Ensures True
+func RefusedJSONUnexportedSlice(data []byte) (err error) {
+	var d JSONSliceDst
+	return json.Unmarshal(data, &d) // want `its field a\[0\]\.Data is a slice that Unmarshal leaves as it was`
+}
+
+// JSONFloatArrDst holds an unexported [2]float64 field (F28).
+type JSONFloatArrDst struct {
+	X int
+	f [2]float64
+}
+
+// RefusedJSONUnexportedFloatArr refuses decoding into a struct whose
+// unexported field is an array of floats (F28).
+//
+// @Requires |data| <= 100
+// @Ensures True
+func RefusedJSONUnexportedFloatArr(data []byte) (err error) {
+	var d JSONFloatArrDst
+	return json.Unmarshal(data, &d) // want `its field f is an array of floats that Unmarshal leaves as it was`
+}
+
+// JSONOtherPkgDst holds an unexported [2]url.Userinfo whose fields are
+// unexported in another package (F28).
+type JSONOtherPkgDst struct {
+	X int
+	u [2]url.Userinfo
+}
+
+// RefusedJSONOtherPkgElem refuses decoding into a struct whose unexported
+// [N]S field contains an unexported field of another package (F28).
+//
+// @Requires |data| <= 100
+// @Ensures True
+func RefusedJSONOtherPkgElem(data []byte) (err error) {
+	var d JSONOtherPkgDst
+	return json.Unmarshal(data, &d) // want `its field u\[0\]\.username of package net/url keeps its value, which a formula here cannot name`
 }

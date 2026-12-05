@@ -2,6 +2,8 @@
 // structs and as values (F42, step 3b).
 package structarrays
 
+import "encoding/json"
+
 // Token mirrors text/template/parse.item (struct holding a string).
 type Token struct {
 	Kind int
@@ -266,3 +268,67 @@ var defaultTokens = [2]Token{{Kind: 1, Val: "ok"}, {Kind: 2, Val: "done"}}
 func ReadDefaultToken() (r int) {
 	return defaultTokens[1].Kind
 }
+
+// One has a single modelled field (F26 regression: sortOf([1]One) must be false).
+type One struct{ X int }
+
+// OneBlank has a single modelled field plus a blank field (F26 regression).
+type OneBlank struct {
+	X int
+	_ int
+}
+
+// RangeOne ranges over [1]One{{X: 10}} and proves exactly 1 iteration (F26).
+//
+// @Ensures n = 1
+func RangeOne() (n int) {
+	a := [1]One{{X: 10}}
+	// @Invariant n = i
+	for i := range a {
+		n++
+		_ = i
+	}
+	return n
+}
+
+// JSONDst holds an unexported [2]Token and a json:"-" [2]Pair beside an
+// exported int field (F28 regression).
+type JSONDst struct {
+	X int
+	a [2]Token
+	B [2]Pair `json:"-"`
+}
+
+// DecodeWithUnexportedArr verifies json.Unmarshal into a struct with
+// unexported and skipped [N]S fields and preserves those fields (F28).
+//
+// @Requires |data| <= 100
+// @Ensures k = 7 And p = 9
+func DecodeWithUnexportedArr(data []byte) (x, k, p int, err error) {
+	d := JSONDst{a: [2]Token{{Kind: 7, Val: "keep"}}, B: [2]Pair{{A: 9, B: 1}}}
+	err = json.Unmarshal(data, &d)
+	return d.X, d.a[0].Kind, d.B[0].A, err
+}
+
+// ChainWrites executes sequential dynamic field writes on a local [8]Pair
+// without term blowup (F29 regression).
+//
+// @Requires 0 <= i0 < 8 And 0 <= i1 < 8 And 0 <= i2 < 8 And 0 <= i3 < 8 And 0 <= i4 < 8 And 0 <= i5 < 8
+// @Ensures r = 6 And b = 0
+func ChainWrites(i0, i1, i2, i3, i4, i5 int) (r, b int) {
+	var a [8]Pair
+	a[i0].A = 1
+	a[i1].A = 2
+	a[i2].A = 3
+	a[i3].A = 4
+	a[i4].A = 5
+	a[i5].A = 6
+	return a[i5].A, a[i0].B
+}
+
+// OOBReflexive checks that an out-of-bounds formula read still satisfies
+// reflexivity (O1).
+//
+// @Requires p != nil
+// @Ensures p.Items[5].A = p.Items[5].A
+func OOBReflexive(p *PairHolder) {}

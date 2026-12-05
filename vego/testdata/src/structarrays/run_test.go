@@ -30,4 +30,11 @@ func TestAttacks(t *testing.T) {
 	if tr3.Tokens[1].Kind == 5 {
 		t.Error("SliceModifiesStale: clearTokens kept Kind 5")
 	}
+
+	if got := RangeOne(); got != 1 {
+		t.Errorf("RangeOne() = %d, want 1", got)
+	}
+	if got := RangeOneBad(); got == 10 {
+		t.Errorf("RangeOneBad() = %d, expected != 10", got)
+	}
 }

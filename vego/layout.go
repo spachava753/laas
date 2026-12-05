@@ -585,42 +585,104 @@ func holdsUnrolledArray(t types.Type) bool {
 	return false
 }
 
-// unrolledAt extracts element index (0 <= index < N) from an unrolled array
-// value val of type t ([N]S), returning a direct slice when index is a
-// constant in bounds and a length-N Ite chain per leaf otherwise.
-func unrolledAt(val value, t types.Type, index *logic.Term) value {
+// unrolledAtNamed extracts element index (0 <= index < N) from an unrolled
+// array value val of type t ([N]S) during symbolic execution, naming index
+// and each produced leaf so chains of dynamic reads stay linear in term size.
+func (v *fnVerifier) unrolledAtNamed(st *state, val value, t types.Type, index *logic.Term) value {
+	n := int(arrayLen(t))
+	return v.unrolledAtSlice(st, val, t, index, 0, len(val)/n)
+}
+
+// unrolledAtSlice extracts leaves [elemLo : elemLo+count] of element index
+// (0 <= index < N) from an unrolled array value val of type t ([N]S), naming
+// index and each produced leaf so repeated reads do not multiply term size.
+func (v *fnVerifier) unrolledAtSlice(st *state, val value, t types.Type, index *logic.Term, elemLo, count int) value {
+	n := int(arrayLen(t))
+	stride := len(val) / n
+	if index.Op == logic.OpIntLit && index.Big == nil && index.Val >= 0 && index.Val < int64(n) {
+		lo := int(index.Val)*stride + elemLo
+		return slices.Clip(val[lo : lo+count])
+	}
+	idx := v.named(st, "index", index)
+	out := make(value, count)
+	for j := range count {
+		term := val[(n-1)*stride+elemLo+j]
+		for k := n - 2; k >= 0; k-- {
+			term = logic.Ite(logic.Eq(idx, logic.IntLit(int64(k))), val[k*stride+elemLo+j], term)
+		}
+		out[j] = v.named(st, "elem", term)
+	}
+	return out
+}
+
+// unrolledSetSlice returns a copy of unrolled array value val of type t with
+// leaves [elemLo : elemLo+len(fieldVal)] of element index replaced by
+// fieldVal, leaving all other fields of every element unchanged. Index,
+// written leaves, and updated leaves are named so sequential dynamic writes
+// stay linear in term size.
+func (v *fnVerifier) unrolledSetSlice(st *state, val value, t types.Type, index *logic.Term, elemLo int, fieldVal value) value {
+	n := int(arrayLen(t))
+	stride := len(val) / n
+	out := slices.Clone(val)
+	if index.Op == logic.OpIntLit && index.Big == nil && index.Val >= 0 && index.Val < int64(n) {
+		copy(out[int(index.Val)*stride+elemLo:], fieldVal)
+		return out
+	}
+	idx := v.named(st, "index", index)
+	for j, fv := range fieldVal {
+		written := v.named(st, "elem", fv)
+		for k := range n {
+			pos := k*stride + elemLo + j
+			prev := v.named(st, "elem", val[pos])
+			out[pos] = v.named(st, "elem", logic.Ite(logic.Eq(idx, logic.IntLit(int64(k))), written, prev))
+		}
+	}
+	return out
+}
+
+// unrolledAtFormula extracts element index from an unrolled array value val
+// of type t ([N]S) in a formula. An in-bounds literal index selects that
+// element directly; any other index falls through to a cached uninterpreted
+// sequence per column so out-of-bounds formula reads stay uninterpreted
+// (matching slices and number arrays) while preserving congruence for equal
+// array values and indices.
+func (v *fnVerifier) unrolledAtFormula(val value, t types.Type, index *logic.Term) value {
 	n := int(arrayLen(t))
 	stride := len(val) / n
 	if index.Op == logic.OpIntLit && index.Big == nil && index.Val >= 0 && index.Val < int64(n) {
 		lo := int(index.Val) * stride
 		return slices.Clip(val[lo : lo+stride])
 	}
+	oob := func(j int) *logic.Term {
+		var key strings.Builder
+		key.WriteString(val[j].Sort.String())
+		for k := range n {
+			key.WriteByte(0)
+			key.WriteString(val[k*stride+j].String())
+		}
+		if v.oobSeqs == nil {
+			v.oobSeqs = map[string]*logic.Term{}
+		}
+		seq := v.oobSeqs[key.String()]
+		if seq == nil {
+			seq = v.fresh("oob", logic.SeqOf(val[j].Sort))
+			v.oobSeqs[key.String()] = seq
+		}
+		return logic.Select(seq, index)
+	}
 	out := make(value, stride)
+	if index.Op == logic.OpIntLit && index.Big == nil {
+		for j := range stride {
+			out[j] = oob(j)
+		}
+		return out
+	}
 	for j := range stride {
-		term := val[(n-1)*stride+j]
-		for k := n - 2; k >= 0; k-- {
+		term := oob(j)
+		for k := n - 1; k >= 0; k-- {
 			term = logic.Ite(logic.Eq(index, logic.IntLit(int64(k))), val[k*stride+j], term)
 		}
 		out[j] = term
-	}
-	return out
-}
-
-// unrolledSet returns a copy of unrolled array value val of type t with
-// element index replaced by elemVal.
-func unrolledSet(val value, t types.Type, index *logic.Term, elemVal value) value {
-	n := int(arrayLen(t))
-	stride := len(val) / n
-	out := slices.Clone(val)
-	if index.Op == logic.OpIntLit && index.Big == nil && index.Val >= 0 && index.Val < int64(n) {
-		copy(out[int(index.Val)*stride:], elemVal)
-		return out
-	}
-	for k := range n {
-		eq := logic.Eq(index, logic.IntLit(int64(k)))
-		for j := range stride {
-			out[k*stride+j] = logic.Ite(eq, elemVal[j], val[k*stride+j])
-		}
 	}
 	return out
 }
@@ -716,9 +778,10 @@ func holdsArray(t types.Type) bool {
 // sortOf maps a Go type whose values are a single leaf to the sort of that
 // leaf: numbers, booleans, strings, errors, maps, and functions.
 func sortOf(t types.Type) (logic.Sort, bool) {
-	// A struct is never a single leaf, even when only one of its fields is
-	// modelled: the fields left out are part of its value too.
-	if _, isStruct := t.Underlying().(*types.Struct); isStruct {
+	// A struct or array is never a single leaf, even when only one of its
+	// fields or elements is modelled: the fields left out are part of its
+	// value too, and an array has a length of its own.
+	if _, isStruct := t.Underlying().(*types.Struct); isStruct || isArray(t) {
 		return 0, false
 	}
 	leaves, ok := layoutOf(t)

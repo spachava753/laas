@@ -1992,3 +1992,89 @@ func ReadPointerChain(p *int) (r int) {
 	r = r + *p
 	return r
 }
+
+type unrolledPair struct {
+	A, B int
+}
+
+// UnrolledReadChain indexes a local [8]unrolledPair 30 times in a row, using
+// each dynamic read as the next index (F42, step 3b).
+//
+// @Requires 0 <= i < 8
+// @Requires 0 <= a[0].A < 8 And 0 <= a[1].A < 8 And 0 <= a[2].A < 8 And 0 <= a[3].A < 8
+// @Requires 0 <= a[4].A < 8 And 0 <= a[5].A < 8 And 0 <= a[6].A < 8 And 0 <= a[7].A < 8
+// @Ensures 0 <= r < 8
+func UnrolledReadChain(a [8]unrolledPair, i int) (r int) {
+	i = a[i].A
+	i = a[i].A
+	i = a[i].A
+	i = a[i].A
+	i = a[i].A
+	i = a[i].A
+	i = a[i].A
+	i = a[i].A
+	i = a[i].A
+	i = a[i].A
+	i = a[i].A
+	i = a[i].A
+	i = a[i].A
+	i = a[i].A
+	i = a[i].A
+	i = a[i].A
+	i = a[i].A
+	i = a[i].A
+	i = a[i].A
+	i = a[i].A
+	i = a[i].A
+	i = a[i].A
+	i = a[i].A
+	i = a[i].A
+	i = a[i].A
+	i = a[i].A
+	i = a[i].A
+	i = a[i].A
+	i = a[i].A
+	i = a[i].A
+	return i
+}
+
+// UnrolledWriteChain writes one field of a local [8]unrolledPair at dynamic
+// indices 30 times in a row while keeping the other field untouched (F42,
+// step 3b).
+//
+// @Requires 0 <= i < 8 And 0 <= j < 8 And 0 <= k < 8
+// @Ensures r = 30 And b = 0
+func UnrolledWriteChain(i, j, k int) (r, b int) {
+	var a [8]unrolledPair
+	a[i].A = 1
+	a[j].A = 2
+	a[k].A = 3
+	a[i].A = 4
+	a[j].A = 5
+	a[k].A = 6
+	a[i].A = 7
+	a[j].A = 8
+	a[k].A = 9
+	a[i].A = 10
+	a[j].A = 11
+	a[k].A = 12
+	a[i].A = 13
+	a[j].A = 14
+	a[k].A = 15
+	a[i].A = 16
+	a[j].A = 17
+	a[k].A = 18
+	a[i].A = 19
+	a[j].A = 20
+	a[k].A = 21
+	a[i].A = 22
+	a[j].A = 23
+	a[k].A = 24
+	a[i].A = 25
+	a[j].A = 26
+	a[k].A = 27
+	a[i].A = 28
+	a[j].A = 29
+	a[k].A = 30
+	return a[k].A, a[i].B
+}

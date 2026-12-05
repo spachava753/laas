@@ -173,7 +173,7 @@ func decodedLeafIn(t types.Type, path string) (string, bool) {
 			return written, false
 		}
 		rest := path[1:]
-		end := strings.IndexAny(rest, ".#")
+		end := strings.IndexAny(rest, ".#[")
 		name := rest
 		if end >= 0 {
 			name = rest[:end]
@@ -233,20 +233,49 @@ func keptFields(t types.Type, pkg *types.Package) ([]string, string) {
 			continue
 		}
 		seen[path] = true
-		// Every step must be a field a formula here can name.
+		// Every step must be a field a formula here can name (stepping
+		// through unrolled [k] array elements as well as struct fields).
 		cur := t
-		for _, name := range strings.Split(strings.TrimPrefix(path, "."), ".") {
-			st, ok := cur.Underlying().(*types.Struct)
-			if !ok {
-				break
-			}
-			for field := range st.Fields() {
-				if field.Name() == name {
-					if !field.Exported() && field.Pkg() != pkg {
-						return nil, fmt.Sprintf("its field %s of package %s keeps its value, which a formula here cannot name", strings.TrimPrefix(path, "."), field.Pkg().Path())
-					}
-					cur = field.Type()
+		rest := path
+		for rest != "" {
+			switch rest[0] {
+			case '.':
+				rest = rest[1:]
+				end := strings.IndexAny(rest, ".[")
+				name := rest
+				if end >= 0 {
+					name = rest[:end]
 				}
+				rest = rest[len(name):]
+				st, ok := cur.Underlying().(*types.Struct)
+				if !ok {
+					rest = ""
+					continue
+				}
+				for field := range st.Fields() {
+					if field.Name() == name {
+						if !field.Exported() && field.Pkg() != pkg {
+							return nil, fmt.Sprintf("its field %s of package %s keeps its value, which a formula here cannot name", strings.TrimPrefix(path, "."), field.Pkg().Path())
+						}
+						cur = field.Type()
+						break
+					}
+				}
+			case '[':
+				close := strings.IndexByte(rest, ']')
+				if close < 0 {
+					rest = ""
+					continue
+				}
+				rest = rest[close+1:]
+				arr, ok := cur.Underlying().(*types.Array)
+				if !ok {
+					rest = ""
+					continue
+				}
+				cur = arr.Elem()
+			default:
+				rest = ""
 			}
 		}
 		switch {
@@ -254,6 +283,8 @@ func keptFields(t types.Type, pkg *types.Package) ([]string, string) {
 			return nil, fmt.Sprintf("its field %s keeps its value, and vego does not model its type", strings.TrimPrefix(path, "."))
 		case l.part == partRef || l.part == partOff || l.part == partLen || l.part == partCap:
 			return nil, fmt.Sprintf("its field %s is a slice that Unmarshal leaves as it was, which vego cannot yet state; decode into a type without the field, and copy from it what you need", strings.TrimPrefix(path, "."))
+		case l.part == partArray && l.sort == logic.FloatSeq:
+			return nil, fmt.Sprintf("its field %s is an array of floats that Unmarshal leaves as it was, which a formula cannot compare", strings.TrimPrefix(path, "."))
 		}
 		kept = append(kept, path)
 	}

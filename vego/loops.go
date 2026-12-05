@@ -1144,7 +1144,7 @@ func (v *fnVerifier) rangeStmt(s *ast.RangeStmt, spec *loopSpec, st *state, k fu
 			}
 			if element != nil {
 				if structArray(ranged) {
-					v.bind(st, element, unrolledAt(arrayVal, ranged, counter))
+					v.bind(st, element, v.unrolledAtNamed(st, arrayVal, ranged, counter))
 					return
 				}
 				current := logic.Select(arrayVal[0], counter)

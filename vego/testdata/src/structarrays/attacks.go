@@ -1,5 +1,7 @@
 package structarrays
 
+import "io"
+
 // AliasTreeAndToken tests S1/R6: *Tree holds [3]Token, so writing
 // t.Tokens[1].Kind may alias tok.Kind and must NOT be assumed apart.
 //
@@ -83,4 +85,60 @@ func PassOwnedInArrayStruct(b *Bag) {
 // @Ensures True
 func LeakOwnedInArray(b *Bag) (r [2]Bucket) {
 	return [2]Bucket{{Items: b.items}} // want `LeakOwnedInArray returns memory that b owns`
+}
+
+// Handle has a pointer-keyed state closed via io.Closer (F27 regression).
+type Handle struct{ fd int }
+
+// @Requires h != nil
+// @Modifies h
+// @Ensures closed(h')
+func (h *Handle) Close() (err error) {
+	h.fd = -1
+	return nil // want `vego: postcondition may not hold: closed\(h'\)`
+}
+
+// Pool starts with [2]Handle at offset 0 (F27 regression).
+type Pool struct {
+	H [2]Handle
+}
+
+// @Requires p != nil
+// @Modifies p
+// @Ensures closed(p') // want `in Ensures annotation: closed\(p\): the states of what p points to are not kept: its first field holds a Handle, whose states are its own and lie at the same address`
+func (p *Pool) Close() (err error) {
+	p.H[0].fd = -1
+	return nil
+}
+
+// CloseFirstMustNotClosePool checks that closing p.H[0] does not prove
+// closed(p) when Pool starts with [2]Handle (F27).
+//
+// @Ensures closed(p) // want `in Ensures annotation: closed\(p\): the states of what p points to are not kept: its first field holds a Handle, whose states are its own and lie at the same address`
+func CloseFirstMustNotClosePool() (p *Pool) {
+	p = &Pool{}
+	_ = p.H[0].Close()
+	return p
+}
+
+// PoolZeroPad has a leading zero-sized field before [2]Handle at offset 0 (F27).
+type PoolZeroPad struct {
+	_ [0]int
+	H [2]Handle
+}
+
+// @Requires p != nil
+// @Modifies p
+// @Ensures closed(p') // want `in Ensures annotation: closed\(p\): the states of what p points to are not kept: its first field holds a Handle, whose states are its own and lie at the same address`
+func (p *PoolZeroPad) Close() (err error) {
+	p.H[0].fd = -1
+	return nil
+}
+
+// PoolZeroPadToCloser refuses converting *PoolZeroPad to io.Closer (F27).
+//
+// @Ensures True
+func PoolZeroPadToCloser() (c io.Closer) {
+	p := &PoolZeroPad{}
+	return p // want `converting a \*PoolZeroPad to io\.Closer is not supported: its first field holds a Handle, whose states are its own and lie at the same address`
 }

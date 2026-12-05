@@ -364,8 +364,7 @@ func (v *fnVerifier) loadRecorded(lv lvalue, st *state, guard []*logic.Term, sta
 				if _, captured := v.captured[lv.local]; captured {
 					arrVal = v.readCapturedPart(st, guard, start, lv.local, lv.lo, arrLen, lv.text, lv.pos)
 				}
-				elemVal := unrolledAt(arrVal, lv.arrayType, lv.elementIndex)
-				return elemVal[lv.elemLo : lv.elemLo+len(lv.leaves)]
+				return v.unrolledAtSlice(st, arrVal, lv.arrayType, lv.elementIndex, lv.elemLo, len(lv.leaves))
 			}
 			array := whole[lv.lo]
 			if _, captured := v.captured[lv.local]; captured {
@@ -437,9 +436,7 @@ func (v *fnVerifier) store(lv lvalue, val value, st *state) {
 			if structArray(lv.arrayType) {
 				arrLen := len(mustLayout(lv.arrayType))
 				arrVal := whole[lv.lo : lv.lo+arrLen]
-				elemVal := slices.Clone(unrolledAt(arrVal, lv.arrayType, lv.elementIndex))
-				copy(elemVal[lv.elemLo:], val)
-				updated := unrolledSet(arrVal, lv.arrayType, lv.elementIndex, elemVal)
+				updated := v.unrolledSetSlice(st, arrVal, lv.arrayType, lv.elementIndex, lv.elemLo, val)
 				copy(whole[lv.lo:], updated)
 			} else {
 				// What is written, and where, may have been read from the
