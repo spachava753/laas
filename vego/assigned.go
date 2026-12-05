@@ -612,6 +612,179 @@ func (v *fnVerifier) nodeWrites(node *callNode) []*types.Var {
 	return found
 }
 
+// structFieldTargets collects the Modifies shapes and targets for every
+// modifiable leaf (pointer, slice, map, or interface) held inside a struct or
+// unrolled array value of type t, without going through plan so unexported
+// fields of another package (such as time.Time.loc or netip.Addr.z) are walked
+// too (F13 of F45). When ownedCovered is true, fields already covered by
+// boxedTarget's ownedParts are skipped.
+func (v *fnVerifier) structFieldTargets(fn *funcInfo, m *modTarget, val value, t types.Type, symbolic, ownedCovered bool, sink *state, mem memory) ([]shape, []target, error) {
+	if !holdsModifiable(t) || isError(t) {
+		return nil, nil, nil
+	}
+	switch u := t.Underlying().(type) {
+	case *types.Struct:
+		var skip map[int]bool
+		var only []int
+		if decl, _ := ownsDeclOf(t); decl != nil {
+			// A shipped owner's owns declaration is the authoritative list of
+			// modifiable fields its methods write through (e.g. strings.Builder's
+			// buf, excluding its internal self-pointer addr).
+			if ownedCovered {
+				return nil, nil, nil
+			}
+			only = ownedFieldsOf(t)
+		} else if ownedCovered {
+			if owned := ownedFieldsOf(t); len(owned) > 0 {
+				skip = map[int]bool{}
+				for _, idx := range owned {
+					skip[idx] = true
+				}
+			}
+		}
+		var forms []shape
+		var targets []target
+		visitField := func(i int) error {
+			field := u.Field(i)
+			if field.Name() == "_" || skip[i] {
+				return nil
+			}
+			ft := field.Type()
+			if !holdsModifiable(ft) || isError(ft) {
+				return nil
+			}
+			lo, hi, ok := fieldLeaves(t, i)
+			if !ok {
+				return fmt.Errorf("field %s of %s has type %s, which cannot be followed", field.Name(), m.text, ft)
+			}
+			var fval value
+			if !symbolic {
+				fval = val[lo:hi]
+			}
+			ff, tt, err := v.structFieldTargets(fn, m, fval, ft, symbolic, ownedCovered, sink, mem)
+			if err != nil {
+				return err
+			}
+			forms = append(forms, ff...)
+			targets = append(targets, tt...)
+			return nil
+		}
+		if only != nil {
+			for _, i := range only {
+				if err := visitField(i); err != nil {
+					return nil, nil, err
+				}
+			}
+		} else {
+			for i := range u.NumFields() {
+				if err := visitField(i); err != nil {
+					return nil, nil, err
+				}
+			}
+		}
+		return forms, targets, nil
+	case *types.Array:
+		if u.Len() == 0 {
+			return nil, nil, nil
+		}
+		if !unrolledArray(t) {
+			return nil, nil, fmt.Errorf("%s has array type %s, which cannot be followed", m.text, t)
+		}
+		elem := u.Elem()
+		n := int(u.Len())
+		stride := 0
+		if !symbolic {
+			stride = len(val) / n
+		}
+		var forms []shape
+		var targets []target
+		for k := range n {
+			var eval value
+			if !symbolic {
+				eval = val[k*stride : (k+1)*stride]
+			}
+			ff, tt, err := v.structFieldTargets(fn, m, eval, elem, symbolic, false, sink, mem)
+			if err != nil {
+				return nil, nil, err
+			}
+			forms = append(forms, ff...)
+			targets = append(targets, tt...)
+		}
+		return forms, targets, nil
+	default:
+		empty := &modTarget{name: m.name, text: m.text, clause: m.clause}
+		leaf := located{typ: t, val: val}
+		form, tgt, err := v.walkTarget(fn, empty, nil, leaf, t, symbolic, nil, sink, mem)
+		if err != nil {
+			return nil, nil, err
+		}
+		tgt.fromVar = nil
+		return []shape{form}, []target{tgt}, nil
+	}
+}
+
+// globalStateTargets returns all Modifies shapes and targets for a package-level
+// variable as part of a package's state (stateTarget) or a call's reached writes
+// (reachedTargets): the variable's own storage when assigned or boxed, plus
+// every modifiable leaf inside it when it is a struct or unrolled array (F13),
+// skipping fixed variables whose modifiable leaves are all statically zero (F14).
+func (v *fnVerifier) globalStateTargets(fn *funcInfo, m *modTarget, variable *types.Var, sink *state, mem memory) ([]shape, []target, error) {
+	t := variable.Type()
+	symbolic := mem == nil
+	assigned := v.isAssigned(variable)
+	boxed := v.isBoxedGlobal(variable)
+	if !assigned && !boxed {
+		if v.fixedAllRefsZero(variable) {
+			return nil, nil, nil
+		}
+		if isStructType(t) || isArray(t) {
+			if _, why := v.usableFixed(variable); why != "" {
+				return nil, nil, errors.New(why)
+			}
+			var val value
+			if !symbolic {
+				var why string
+				val, why = v.fixedValue(sink, variable)
+				if why != "" {
+					return nil, nil, errors.New(why)
+				}
+			}
+			return v.structFieldTargets(fn, m, val, t, symbolic, false, sink, mem)
+		}
+		form, tgt, err := v.variableTargetAny(fn, m, variable, nil, sink, mem)
+		if err != nil {
+			return nil, nil, err
+		}
+		return append([]shape{form}, form.also...), append([]target{tgt}, tgt.also...), nil
+	}
+	form, tgt, err := v.variableTargetAny(fn, m, variable, nil, sink, mem)
+	if err != nil {
+		return nil, nil, err
+	}
+	forms := append([]shape{form}, form.also...)
+	targets := append([]target{tgt}, tgt.also...)
+	if (isStructType(t) || isArray(t)) && holdsModifiable(t) {
+		var val value
+		if !symbolic {
+			if boxed {
+				pointer := v.boxedPointer(sink, variable, token.NoPos)
+				val = v.fetchIn(sink, mem, ownPlace(v.cellsOf(storedAs(t))), pointer[0], pointer[1], structOrNil(t))
+			} else {
+				v.noteGlobal(sink, variable)
+				val = v.fetch(sink, mem, v.globalCells(variable), globalRef(variable), logic.IntLit(0))
+			}
+			v.noteTyped(sink, val, t)
+		}
+		ff, tt, err := v.structFieldTargets(fn, m, val, t, symbolic, boxed, sink, mem)
+		if err != nil {
+			return nil, nil, err
+		}
+		forms = append(forms, ff...)
+		targets = append(targets, tt...)
+	}
+	return forms, targets, nil
+}
+
 // reachedTargets returns the targets of what reachedWrites finds, read in
 // mem, and their shapes.
 func (v *fnVerifier) reachedTargets(call *ast.CallExpr, fn *funcInfo, sink *state, mem memory) ([]shape, []target) {
@@ -641,13 +814,15 @@ func (v *fnVerifier) reachedTargets(call *ast.CallExpr, fn *funcInfo, sink *stat
 			continue
 		}
 		m := &modTarget{name: variable.Name(), text: v.spelling(variable)}
-		form, t, err := v.variableTargetAny(v.fn, m, variable, nil, sink, mem)
+		ff, tt, err := v.globalStateTargets(v.fn, m, variable, sink, mem)
 		if err != nil {
 			// What the call may write cannot be named, so it cannot be
 			// forgotten: the call is not followed (F20).
 			v.unsupported(call.Pos(), rGlobalFollowed, fmt.Sprintf("code that the call may run writes %s, which cannot be followed: %v", v.spelling(variable), err))
 		}
-		add(form, t)
+		for i := range ff {
+			add(ff[i], tt[i])
+		}
 	}
 	for _, pkg := range pkgs {
 		if pkg == v.pass.Pkg {
@@ -660,7 +835,7 @@ func (v *fnVerifier) reachedTargets(call *ast.CallExpr, fn *funcInfo, sink *stat
 		}
 		// A state with no variable that verified code can write changes
 		// nothing a proof reads.
-		if len(t.cells) == 0 && t.mapType == nil && !t.fp && len(t.also) == 0 {
+		if len(t.cells) == 0 && t.mapType == nil && !t.fp && !t.row && len(t.also) == 0 {
 			continue
 		}
 		add(form, t)

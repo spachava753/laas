@@ -228,12 +228,12 @@ func (v *fnVerifier) stateTarget(fn *funcInfo, m *modTarget, pkg *types.Package,
 				}
 			}
 			whole := &modTarget{name: name, text: m.text, clause: m.clause}
-			form, t, err := v.variableTargetAny(fn, whole, variable, nil, sink, mem)
+			ff, tt, err := v.globalStateTargets(fn, whole, variable, sink, mem)
 			if err != nil {
-				continue
+				return shape{}, target{}, err
 			}
-			forms = append(forms, append([]shape{form}, form.also...)...)
-			targets = append(targets, append([]target{t}, t.also...)...)
+			forms = append(forms, ff...)
+			targets = append(targets, tt...)
 		}
 	}
 	if len(targets) == 0 {

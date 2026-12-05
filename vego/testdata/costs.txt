@@ -6685,7 +6685,7 @@ s2f9	(*s2f9.counter).Write	15	14729	0
 s2f9	io.Writer.Write	3	7630	0
 s2f9	s2f9.BoxCallback	3	255	0
 s2f9	s2f9.Callback	3	471	0
-s2f9	s2f9.KeepAcrossBox	2	1099	0
+s2f9	s2f9.KeepAcrossBox	6	8647	0
 s2f9	s2f9.KeepAcrossSink	9	12263	0
 s2f9	s2f9.the initialiser of box	9	24995	0
 s2f9	s2f9.the initialiser of sink	9	24995	0
@@ -6825,6 +6825,73 @@ s3ok	s3ok.the initialiser of bfns	2	128	0
 s3ok	s3ok.the initialiser of fixedCloser	8	14979	0
 s3ok	s3ok.the initialiser of fns1	2	128	0
 s3ok	s3ok.the initialiser of fns2	2	128	0
+s4attacks	(s4attacks.constCloser).Close	6	2400	0
+s4attacks	io.Closer.Close	3	3885	0
+s4attacks	s4attacks.ArrHook	3	255	0
+s4attacks	s4attacks.AssignedHook	3	255	0
+s4attacks	s4attacks.BadHook	3	255	0
+s4attacks	s4attacks.BoxedHook	3	255	0
+s4attacks	s4attacks.CallbackAssignedStructWrong	20	4460228	5
+s4attacks	s4attacks.CallbackBoxedStructWrong	20	4460274	5
+s4attacks	s4attacks.CallbackConstCloser	6	7618	0
+s4attacks	s4attacks.CallbackConstCloserArr	6	6771	0
+s4attacks	s4attacks.CallbackConstCloserBox	6	7618	0
+s4attacks	s4attacks.CallbackFixedArrWrong	26	17592	0
+s4attacks	s4attacks.CallbackFixedStructLoopWrong	23	22817	0
+s4attacks	s4attacks.CallbackFixedStructUnlisted	4	3196	0
+s4attacks	s4attacks.CallbackFixedStructWrong	15	21089	0
+s4attacks	s4attacks.CallbackPartHidden	2	103	0
+s4attacks	s4attacks.ConstCloserArrHook	3	255	0
+s4attacks	s4attacks.ConstCloserBoxHook	3	255	0
+s4attacks	s4attacks.ConstCloserHook	3	255	0
+s4attacks	s4attacks.FixedHook	3	255	0
+s4attacks	s4attacks.ModifiesHiddenPkg	0	0	0
+s4attacks	s4attacks.ModifiesPkgAssignedSlice	13	428390	0
+s4attacks	s4attacks.ModifiesPkgBoxedSlice	15	4086869	1
+s4attacks	s4attacks.ModifiesPkgFixedArr	20	4062904	1
+s4attacks	s4attacks.ModifiesPkgFixedPtr	12	4048582	1
+s4attacks	s4attacks.ModifiesPkgFixedSlice	15	4055739	1
+s4attacks	s4attacks.ModifiesPkgForeignUnexported	8	4042871	1
+s4attacks	s4attacks.the initialiser of badLocal	0	0	0
+s4attacks	s4attacks.the initialiser of fixedArr	0	0	0
+s4attacks	s4attacks.the initialiser of fixedBox	6	259	0
+s4attacks	s4attacks.the initialiser of fixedConstCloser	3	2772	0
+s4attacks	s4attacks.the initialiser of fixedConstCloserArr	3	2772	0
+s4attacks	s4attacks.the initialiser of fixedConstCloserBox	3	2772	0
+s4hiddenlib	s4hiddenlib.Noop	1	46	0
+s4hiddenlib	s4hiddenlib.the initialiser of Bad	0	0	0
+s4lib	(*strings.Builder).Len	1	2269	0
+s4lib	(*strings.Builder).WriteString	4	15141	0
+s4lib	s4lib.ReadHidden	3	347	0
+s4lib	s4lib.TouchAssigned	10	13093	0
+s4lib	s4lib.TouchBoxed	10	13142	0
+s4lib	s4lib.TouchFixed	79	73564	0
+s4lib	s4lib.TouchSB	14	35016	0
+s4lib	s4lib.the initialiser of Arr	0	0	0
+s4lib	s4lib.the initialiser of EpochTime	2	836	0
+s4lib	s4lib.the initialiser of Global	6	259	0
+s4lib	s4lib.the initialiser of Hidden	6	259	0
+s4lib	s4lib.the initialiser of ZeroBox	0	0	0
+s4lib	time.Unix	1	487	0
+s4ok	s4ok.AssignedHook	3	255	0
+s4ok	s4ok.BoxedHook	3	255	0
+s4ok	s4ok.CallLibAll	14	57295	0
+s4ok	s4ok.CallWithAssignedBox	13	453471	4
+s4ok	s4ok.CallWithBoxedBox	13	138539	4
+s4ok	s4ok.CallWithFixedCfg	20	28354	0
+s4ok	s4ok.CallWithZeroGlobals	16	4111	0
+s4ok	s4ok.CfgHook	3	255	0
+s4ok	s4ok.ZeroHook	3	255	0
+s4ok	s4ok.the initialiser of fixedCfg	6	259	0
+s4ok	s4ok.the initialiser of zAddr	0	0	0
+s4ok	s4ok.the initialiser of zAlias	0	0	0
+s4ok	s4ok.the initialiser of zAny	0	0	0
+s4ok	s4ok.the initialiser of zArr	0	0	0
+s4ok	s4ok.the initialiser of zBox	0	0	0
+s4ok	s4ok.the initialiser of zHidden	0	0	0
+s4ok	s4ok.the initialiser of zTime	0	0	0
+s4zeroeat	s4zeroeat.Hook	3	255	0
+s4zeroeat	s4zeroeat.KeepAcrossZero	9	5550	0
 semantics	(*bufio.Writer).WriteByte	9	54742	0
 semantics	(*bytes.Buffer).Len	1	2333	0
 semantics	(*bytes.Buffer).WriteByte	4	12115	0

@@ -16,7 +16,7 @@ This guide shows how to write Go that `vego` can verify. Read it from top to bot
 
 `vego` never reports a function as correct when it is not. If it cannot handle a piece of Go, it reports `cannot verify` and names the construct. If it cannot find a proof, it reports `may not hold`. That means "not proved". The code may be wrong, the contract may be wrong, or both may be right and the prover needs a hint. Much of this guide is about working out which.
 
-`vego` is experimental and supports only part of Go. It does not yet support calls through interfaces whose methods have no contract (which includes the interfaces of the standard library), methods of an interface that write what the interface value holds, calls of function values whose type has no contract, generic code, goroutines, arrays of strings or nested arrays, or package-level variables that are changed. [What is not supported](#what-is-not-supported) lists the main gaps. Code that does I/O usually runs into these limits. The usual approach is to verify the logic and leave the code around it unverified. [Adopting it](#adopting-it) describes how.
+`vego` is experimental and supports only part of Go. It does not yet support calls through interfaces whose methods have no contract (which includes the interfaces of the standard library), methods of an interface that write what the interface value holds, calls of function values whose type has no contract, generic code, goroutines, or arrays of strings or nested arrays. [What is not supported](#what-is-not-supported) lists the main gaps. Code that does I/O usually runs into these limits. The usual approach is to verify the logic and leave the code around it unverified. [Adopting it](#adopting-it) describes how.
 
 ## Running it
 
@@ -3843,7 +3843,6 @@ These are not supported yet either, each with a message that names it:
 - formatting an array with `fmt`; format a slice of it, as in `h[:]`;
 - a `switch` on an array; compare the array with `==` in an `if`;
 - an array as a key or as the value of a map;
-- a package-level array that is changed or sliced;
 - a type that holds an array and is larger than one allocation can be on the target, which Go compiles and then cannot make.
 
 ## Strings
@@ -5604,9 +5603,9 @@ func Served() (r int) {
 
 `Served` verifies. Nothing is known of the value of `served` when `Served` is called, apart from its type. Its initialiser gives nothing, since code may have changed the variable before the call. [Changing a variable](#changing-a-variable) shows how a verified function changes one.
 
-A variable that a directive or an assembly file names cannot be read. Neither can a variable whose address is taken, unless it is a struct, as described in [A struct variable whose address is taken](#a-struct-variable-whose-address-is-taken). The message names the place that takes the address or the directive. A variable of another package that is assigned can be read the same way, as `os.Args` can in `main`. [Variables of other packages](#variables-of-other-packages) shows how a function lists what it changes there.
+A variable that a directive or an assembly file names cannot be read. Neither can an error variable that is changed, or a variable whose address is taken when its type is not supported or holds a pointer to an array. The message names the place that takes the address or the directive. [A struct variable whose address is taken](#a-struct-variable-whose-address-is-taken) describes how addressed variables work. A variable of another package that is assigned can be read the same way, as `os.Args` can in `main`. [Variables of other packages](#variables-of-other-packages) shows how a function lists what it changes there.
 
-The type of the variable must be one that cannot hold code. A function value, an interface value, an error, a channel, or an `unsafe.Pointer` may not appear in the type at any depth, also behind a pointer, and also in a field that the type does not export. The variable's own type may be an interface type, or a named function type with a contract, as described in [Variables that hold a writer or a function](#variables-that-hold-a-writer-or-a-function). Verified code cannot read such a field, but it can hand the variable to a trusted function that runs the code the field holds. So `*http.Client` cannot be read, and neither can `*log.Logger`:
+A variable whose type can hold code can also be read. That includes a struct, a slice, a map, an array, or a pointer that holds a function value, an interface value, or an error at any depth, as well as a variable whose own type is an interface or a named function type with a contract:
 
 ```go
 // Client reads a variable whose type can hold code.
@@ -5617,13 +5616,7 @@ func Client() (r bool) {
 }
 ```
 
-```text
-vego: cannot verify Client: http.DefaultClient has type *net/http.Client, which can hold a function value,
-an interface value, an error, a channel, or an unsafe.Pointer; package-level variables of such types are not
-supported yet
-```
-
-Two types of the standard library are counted by what their package lets them hold, as described in [Arguments that carry code](#arguments-that-carry-code). So `*os.File` holds no code, and `os.Stdin`, `os.Stdout`, and `os.Stderr` can be read where nothing in the build assigns them.
+`Client` verifies. For a variable of your own package that holds code, `vego` checks the initialiser as code, as described in [Variables that hold a writer or a function](#variables-that-hold-a-writer-or-a-function). A variable whose type holds a channel or an `unsafe.Pointer`, or another unsupported type, still cannot be read. `os.Stdin`, `os.Stdout`, and `os.Stderr` can be read where nothing in the build assigns them, and `*os.File` holds no code (see [Arguments that carry code](#arguments-that-carry-code)).
 
 ### What vego knows of the value
 
@@ -5632,7 +5625,7 @@ Two types of the standard library are counted by what their package lets them ho
 - There is no initialiser and no `//go:embed` directive. The variable holds the zero value of its type, unless the build sets it with `-ldflags -X`, as described at the end of this section.
 - The initialiser is a constant, as in `var defaultTimeout = 30`. The variable holds that constant. A float constant is one value, but nothing is known of it, as for every float.
 - The initialiser is a struct literal, as in `var defaults = Config{Timeout: 30}`. Each field holds what the literal gives it, by these same rules.
-- The initialiser is an array literal whose elements are constants, as in `var reverse = [256]byte{0xff, ...}`. The array holds those elements, and zero at every index the literal leaves out. Such an array can be a table that a loop reads, as in `reverse[src[i]]`. An array that anything changes, `init` and a test of the package included, cannot be read yet.
+- The initialiser is an array literal whose elements are constants, as in `var reverse = [256]byte{0xff, ...}`. The array holds those elements, and zero at every index the literal leaves out. Such an array can be a table that a loop reads, as in `reverse[src[i]]`. An array that is assigned, or whose address is taken or that is sliced, can be read and changed like a struct variable.
 - The initialiser is a slice or map literal, `make`, `new`, `&T{...}`, or `[]byte` or `[]rune` of a constant string. The variable is not nil. A slice has the length that the literal, the constant arguments of `make`, or the string gives, and the capacity of a literal or of `make` with constant arguments.
 - The initialiser is another package-level variable that a function can read. The variable holds the same value.
 
@@ -6065,7 +6058,7 @@ func spend() {
 
 All three functions verify. `Modifies quota` covers the struct, and `Modifies quota.used` one field of it, as for what a pointer parameter points to. A pointer parameter of type `*Quota` may point to `quota`, so `vego` considers both cases. A function that writes `p.limit` for a parameter `p` may write `quota.limit`.
 
-`var mu sync.Mutex`, `var buf bytes.Buffer`, and `var b strings.Builder` are struct variables too, and their methods take their address. A package-level number, boolean, or string whose address is taken, as `&n` of an `int`, lives in memory in the same way (see [Pointers to numbers, booleans, and strings](#pointers-to-numbers-booleans-and-strings)). A package-level variable of another type whose address is taken, such as a slice, is not supported yet.
+`var mu sync.Mutex`, `var buf bytes.Buffer`, and `var b strings.Builder` are struct variables too, and their methods take their address. Any package-level variable of a supported type whose address is taken lives in memory in the same way, including an array that is sliced or addressed, a number, a boolean, a string, a slice, a map, a pointer, an interface value, or a function value (see [Pointers to numbers, booleans, and strings](#pointers-to-numbers-booleans-and-strings) and [Pointers to slices, maps, pointers, and interface values](#pointers-to-slices-maps-pointers-and-interface-values)). A changed error variable, or a variable whose type holds a pointer to an array, cannot have its address taken.
 
 #### When the address stays in place
 
@@ -6580,15 +6573,14 @@ The initialisers themselves are run as code, as described in [Initialisers that 
 
 Some code that uses package-level variables still cannot be verified:
 
-- A variable whose address is taken, other than a struct, as `&n` of an `int`.
-- A struct variable whose address is taken, of another package, read or named directly, as `lib.Mu.Lock()` in a verified function or `@Modifies lib.Cfg`. List the state of its package instead, as `@Modifies lib`.
-- A struct variable whose address a verified function is handed, as `loadQuota(&quota, 100)`, kept apart from what writers write. A write through a footprint forgets it.
+- A variable of another package whose address is taken, read or named directly, as `lib.Mu.Lock()` in a verified function or `@Modifies lib.Cfg`. List the state of its package instead, as `@Modifies lib`.
+- A variable whose type holds or reaches a pointer to an array and whose address is taken.
+- A variable whose address a verified function is handed, as `loadQuota(&quota, 100)`, kept apart from what writers write. A write through a footprint forgets it.
 - A function that runs under a lock and leaves a clause about the data of the group broken for its caller to restore. Only the state of the mutex can be left to the caller, as `addView` does.
 - An error variable that is changed.
-- `log.Default()`, which has no shipped contract, a logger in an exported variable or in a variable of another package, and a logger used in other ways than with `Printf`, `Print`, and `Println`.
+- `log.Default()`, which has no shipped contract, printing through a logger in an exported variable or in a variable of another package, and printing through a logger used other than with `Printf`, `Print`, and `Println`.
 - `template.Must`, since `text/template` has no shipped contracts.
-- `flag` variables. `flag.Int` and `flag.String` have no shipped contracts: they panic when the name is already defined, and what they return changes only in `flag.Parse`, which has no shipped contract either. `flag.StringVar(&s, ...)` takes the address of `s`, which is refused for a package-level variable.
-- A variable of a type that holds code other than an interface type, a named function type with a contract, or `*log.Logger`.
+- `flag` variables. `flag.Int`, `flag.String`, `flag.StringVar`, and `flag.Parse` have no shipped contracts, because registering a duplicate flag name panics and `flag.Parse` writes registered variables through stored pointers.
 
 A build that sets a string variable with `-ldflags "-X path.name=value"` gives it a value that `vego` does not see. A proof that relies on the value of such a variable, typically a version, does not hold for that build. See [What a proof assumes](#what-a-proof-assumes).
 
@@ -11233,12 +11225,12 @@ A function that uses any of the following is reported as `cannot verify`:
 - a call of `sort.Slice` or `sort.SliceStable` whose first argument does not have a slice type, such as an `any`, `nil`, or a pointer to an array (see [Sorting a slice of structs](#sorting-a-slice-of-structs));
 - goroutines, channels, and `select`;
 - arrays other than numbers, booleans, and 1 to 8 structs or references, in a struct or not, and the other uses of arrays listed in [What arrays do not support yet](#what-arrays-do-not-support-yet);
-- reading or changing a package-level variable whose address the build takes and that is not a struct, a struct variable of another package whose address is taken, a variable that a directive or an assembly file names, an error variable that something changes, or a variable whose type can hold a function value, an interface value, an error, a channel, or an `unsafe.Pointer`, but for an interface type, a named function type with a contract, and a logger made by `log.New` (see [Package-level variables](#package-level-variables));
+- reading or changing a package-level variable of another package whose address is taken, a variable whose address is taken and whose type holds a pointer to an array, a variable that a directive or an assembly file names, an error variable that something changes, or a variable of an unsupported type such as a channel or an `unsafe.Pointer` (see [Package-level variables](#package-level-variables));
 - `copy` of slices of anything but numbers and booleans, and `copy` inside a larger expression (see [Copying between slices](#copying-between-slices));
 - in `encoding/json`, anything but `Marshal`, `MarshalIndent`, `Unmarshal`, and `json.NewEncoder(w).Encode(v)` and `json.NewDecoder(io.LimitReader(r, n)).Decode(&x)` written as one expression, and values that hold an interface value, a method that `encoding/json` would call, or one of the other types listed in [What is not supported in encoding/json](#what-is-not-supported-in-encodingjson);
 - annotations on a type declared inside a function body, such as an invariant on a local struct or a contract on a local interface;
 - formatting a value whose type has a method `Format`, `GoString`, `Error`, or `String`, a pointer, a map, an interface value other than an error of known origin, a function value, or a value of a type that holds itself, with `fmt.Errorf` or a function whose entry lists it under `formats`, and passing such a function a slice with `...` for the values it formats (see [What can be formatted](#what-can-be-formatted));
-- a logger in an exported package-level variable, or one used other than to print with `Printf`, `Print`, and `Println`, and `log.Default()`;
+- printing through a logger in an exported package-level variable, in a variable of another package, or in one used other than to print with `Printf`, `Print`, and `Println`, and `log.Default()`;
 - a call in the target of an assignment whose right-hand side is an `append` that may write into the array of its slice, unless the call modifies nothing and refers to no memory or a call among the operands of the `append` orders it (see [An append beside a call](#an-append-beside-a-call));
 - a call with several results as the arguments of another call, as in `g(f())`;
 - comparing structs with `==`;

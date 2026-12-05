@@ -600,8 +600,13 @@ const maxKnownElems = 1024
 // variable reaches without passing through memory that is not only read.
 func (pv *pkgVerifier) knownOf(e ast.Expr, t types.Type, top bool) knownValue {
 	e = ast.Unparen(e)
-	if tv := pv.info.Types[e]; tv.Value != nil {
-		return knownConstantOf(tv.Value)
+	if tv := pv.info.Types[e]; tv.IsNil() {
+		return knownValue{Kind: knownZero}
+	} else if tv.Value != nil {
+		if _, ok := t.Underlying().(*types.Basic); ok {
+			return knownConstantOf(tv.Value)
+		}
+		return knownValue{}
 	}
 	sized := func(elem types.Type) bool { return pv.pass.TypesSizes.Sizeof(elem) > 0 }
 	switch e := e.(type) {
@@ -793,6 +798,85 @@ func knownConstantOf(value constant.Value) knownValue {
 		text = constant.ToInt(value).ExactString()
 	}
 	return knownValue{Kind: knownConstant, Text: text, Constant: value.Kind()}
+}
+
+// allRefsZero reports whether a fixed value of type t, described by known,
+// holds no non-nil pointer, slice, map, or interface value at any depth, so
+// nothing modifiable can be reached through it (F14 of F45).
+func allRefsZero(known knownValue, t types.Type) bool {
+	if !holdsModifiable(t) {
+		return true
+	}
+	if known.Kind == knownZero {
+		return true
+	}
+	switch u := t.Underlying().(type) {
+	case *types.Struct:
+		if known.Kind != knownStruct || len(known.Parts) != u.NumFields() {
+			return false
+		}
+		for i := range u.NumFields() {
+			if !allRefsZero(known.Parts[i], u.Field(i).Type()) {
+				return false
+			}
+		}
+		return true
+	case *types.Array:
+		if u.Len() == 0 {
+			return true
+		}
+		if known.Kind != knownArray {
+			return false
+		}
+		for _, elem := range known.Elems {
+			if !allRefsZero(elem, u.Elem()) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+// fixedAllRefsZero reports whether a fixed variable holds no non-nil
+// modifiable reference (pointer, slice, map, or interface) at any depth,
+// checking usableFixed and recording reliance on every variable in its alias
+// chain so that any package built later that changes one breaks the proof
+// (F14 of F45).
+func (v *fnVerifier) fixedAllRefsZero(variable *types.Var) bool {
+	known, why := v.usableFixed(variable)
+	if why != "" {
+		return false
+	}
+	keys := []string{errorKey(variable)}
+	initialised := known.Kind != knownZero
+	for seen := map[*types.Var]bool{variable: true}; known.Kind == knownAlias; {
+		target := v.lookupKey(known.Alias)
+		if target == nil || seen[target] || isError(target.Type()) || !types.Identical(target.Type().Underlying(), variable.Type().Underlying()) {
+			return false
+		}
+		seen[target] = true
+		next, why := v.usableFixed(target)
+		if why != "" {
+			return false
+		}
+		if next.Kind != knownZero {
+			initialised = true
+		}
+		known = next
+		keys = append(keys, errorKey(target))
+	}
+	if !allRefsZero(known, variable.Type()) {
+		return false
+	}
+	for _, key := range keys {
+		v.reliedKeys[key] = true
+		v.reliedValues[key] = true
+	}
+	if variable.Pkg() == v.pass.Pkg && initialised {
+		v.rely(v.hiddenRelied)
+	}
+	return true
 }
 
 // publishedFixed returns what the package of a variable of another package

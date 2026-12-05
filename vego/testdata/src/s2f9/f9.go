@@ -70,6 +70,6 @@ type BoxCallback func()
 // @Ensures r
 func KeepAcrossBox(cb BoxCallback) (r bool) {
 	before := cnt.n
-	cb() // want `^vego: cannot verify KeepAcrossBox: code that the call may run writes box, which cannot be followed`
-	return cnt.n == before
+	cb() // want `^vego: cb may modify the footprint of box, which KeepAcrossBox may not modify; code of this package that the call may run writes it; list it in a // @Modifies clause$`
+	return cnt.n == before // want `^vego: postcondition may not hold: r$`
 }
