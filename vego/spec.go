@@ -116,7 +116,7 @@ func (e *specEnv) OpenBound(vars []*logic.Term) {
 	// footprint it lists can use what is gathered, which is what a write
 	// through that footprint keeps; elsewhere it would only cost.
 	if e.sink != nil && e.v.listsFootprint() {
-		frame.scratch = &state{brk: e.sink.brk, noted: map[string]bool{}, collecting: true}
+		frame.scratch = &state{brk: e.sink.brk, noted: map[string]bool{}, collecting: true, structsSeen: slices.Clip(e.sink.structsSeen)}
 	}
 	e.frames = append(e.frames, frame)
 	e.v.boundSink = frame.scratch

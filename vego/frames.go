@@ -753,7 +753,7 @@ func (v *fnVerifier) frameAnswer(st *state, entry *keptEntry, step invariantStep
 	defer func() { answer.result, answer.labels, answer.same = result, labels, same }()
 	v.asFrame(func() bool {
 		f := &framer{v: v, levels: [][]*logic.Term{nil}, labels: [][]string{nil}, differs: []string{""}, only: only, reads: map[string]string{}}
-		f.scratch = &state{vals: map[*types.Var]value{}, mem: st.mem, brk: st.brk, noted: maps.Clone(st.noted)}
+		f.scratch = &state{vals: map[*types.Var]value{}, mem: st.mem, brk: st.brk, noted: maps.Clone(st.noted), structsSeen: slices.Clip(st.structsSeen)}
 		then := v.invariantEnv(entry.set, f.scratch, entry.mem, entry.val, entry.t)
 		now := v.invariantEnv(step.set, f.scratch, mem, step.val, step.t)
 		res := v.resolverOf(c)
@@ -1059,7 +1059,7 @@ func (v *fnVerifier) framedValid(st *state, guard []*logic.Term, found validFoun
 func (v *fnVerifier) residue(st *state, step invariantStep, mem memory, c *clause, node *logic.Node) (*logic.Term, bool) {
 	var residue *logic.Term
 	held := v.asFrame(func() bool {
-		scratch := &state{vals: map[*types.Var]value{}, mem: st.mem, brk: st.brk, noted: maps.Clone(st.noted)}
+		scratch := &state{vals: map[*types.Var]value{}, mem: st.mem, brk: st.brk, noted: maps.Clone(st.noted), structsSeen: slices.Clip(st.structsSeen)}
 		env := v.invariantEnv(step.set, scratch, mem, step.val, step.t)
 		res := v.resolverOf(c)
 		apart := &logic.Resolver{Preds: res.Preds, Prefix: res.Prefix, Mark: frameMark}
@@ -1282,7 +1282,7 @@ func (v *fnVerifier) framedFrom(end *state, k *loopKept, at token.Pos, c *clause
 	head := k.head
 	read := func(split bool) (*framer, *logic.Term, bool) {
 		f := &framer{v: v, levels: [][]*logic.Term{nil}, labels: [][]string{nil}, differs: []string{""}, only: -1, split: split}
-		f.scratch = &state{vals: map[*types.Var]value{}, mem: end.mem, brk: end.brk, noted: maps.Clone(end.noted)}
+		f.scratch = &state{vals: map[*types.Var]value{}, mem: end.mem, brk: end.brk, noted: maps.Clone(end.noted), structsSeen: slices.Clip(end.structsSeen)}
 		then := &specEnv{v: v, sink: f.scratch, st: head, pos: k.at, now: head.mem}
 		now := &specEnv{v: v, sink: f.scratch, st: end, pos: at, now: end.mem}
 		res := v.resolverOf(c)

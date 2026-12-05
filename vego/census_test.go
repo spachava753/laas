@@ -14,7 +14,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/spachava753/laas/vego/internal/logic"
 	"golang.org/x/tools/go/analysis"
 	"golang.org/x/tools/go/analysis/checker"
 	"golang.org/x/tools/go/packages"
@@ -701,5 +703,203 @@ func TestArrayKind(t *testing.T) {
 		if got := arrayKind(typ, map[types.Type]bool{}); got != want {
 			t.Errorf("arrayKind(%s) = %q, want %q", typ, got, want)
 		}
+	}
+}
+
+// TestNoteStructPerPath holds noteStruct to one entry per distinct struct on
+// each path, isolated across sibling branches, and pairing bound reads with
+// structs seen before and during the quantifier.
+func TestNoteStructPerPath(t *testing.T) {
+	parallel(t)
+	pkg := types.NewPackage("example.com/notestruct", "notestruct")
+	stType := types.NewStruct([]*types.Var{
+		types.NewField(token.NoPos, pkg, "Buf", types.NewArray(types.Typ[types.Byte], 16), false),
+		types.NewField(token.NoPos, pkg, "A", types.Typ[types.Bool], false),
+		types.NewField(token.NoPos, pkg, "B", types.Typ[types.Bool], false),
+	}, nil)
+	pv := &pkgVerifier{pass: &analysis.Pass{Pkg: pkg, TypesSizes: types.SizesFor("gc", "amd64")}}
+	v := &fnVerifier{pkgVerifier: pv}
+	st := &state{noted: map[string]bool{}}
+
+	s1 := pv.structAt(stType, logic.Const("p#0", logic.Ref), logic.IntLit(0))
+	for range 100 {
+		v.noteStruct(st, s1)
+	}
+	if len(st.structsSeen) != 1 {
+		t.Fatalf("after 100 notes of one struct, structsSeen has %d entries, want 1", len(st.structsSeen))
+	}
+	if len(st.hyps) != 0 {
+		t.Fatalf("noting one struct alone stated %d facts, want 0", len(st.hyps))
+	}
+
+	left := st.clone()
+	right := st.clone()
+
+	s2 := pv.structAt(stType, logic.Const("q#0", logic.Ref), logic.IntLit(0))
+	v.noteStruct(left, s2)
+	hypsAfterS2 := len(left.hyps)
+	if len(left.structsSeen) != 2 || hypsAfterS2 == 0 {
+		t.Fatalf("left after s2: structsSeen=%d hyps=%d, want 2 and >0", len(left.structsSeen), hypsAfterS2)
+	}
+	v.noteStruct(left, s1)
+	v.noteStruct(left, s2)
+	if len(left.structsSeen) != 2 || len(left.hyps) != hypsAfterS2 {
+		t.Fatalf("re-noting s1 and s2 on left grew structsSeen=%d hyps=%d, want 2 and %d", len(left.structsSeen), len(left.hyps), hypsAfterS2)
+	}
+
+	s3 := pv.structAt(stType, logic.Const("r#0", logic.Ref), logic.IntLit(0))
+	v.noteStruct(right, s3)
+	if len(right.structsSeen) != 2 {
+		t.Fatalf("right after s3 has %d structsSeen, want 2 (sibling s2 must not leak)", len(right.structsSeen))
+	}
+	for _, h := range right.hyps {
+		if strings.Contains(h.String(), "q#0") {
+			t.Fatalf("right path received a fact mentioning sibling q#0: %s", h)
+		}
+	}
+
+	// Bound read under a quantifier pairs with structs seen on the path,
+	// including one noted after OpenBound, without adding the bound struct
+	// to the path's structsSeen.
+	v.boundSink = &state{noted: map[string]bool{}, collecting: true, structsSeen: slices.Clip(left.structsSeen)}
+	s4 := pv.structAt(stType, logic.Const("u#0", logic.Ref), logic.IntLit(0))
+	v.noteStruct(left, s4)
+	sBound := pv.structAt(stType, logic.Const("xs#0", logic.Ref), logic.Mul(logic.Bound("i#0", logic.Int), logic.IntLit(pv.pass.TypesSizes.Sizeof(stType))))
+	v.noteStruct(left, sBound)
+	if len(left.structsSeen) != 3 {
+		t.Fatalf("bound struct was appended to path structsSeen: got %d, want 3", len(left.structsSeen))
+	}
+	var sawP, sawQ, sawU bool
+	for _, h := range v.boundSink.hyps {
+		s := h.String()
+		sawP = sawP || strings.Contains(s, "p#0")
+		sawQ = sawQ || strings.Contains(s, "q#0")
+		sawU = sawU || strings.Contains(s, "u#0")
+	}
+	if !sawP || !sawQ || !sawU {
+		t.Fatalf("boundSink hyps missed a path struct (p=%v q=%v u=%v): %v", sawP, sawQ, sawU, v.boundSink.hyps)
+	}
+}
+
+// TestBranchingStructCensus is the regression test for the quadratic
+// structsSeen blowup that made (*fmt).fmtInteger take minutes in the census.
+func TestBranchingStructCensus(t *testing.T) {
+	parallel(t)
+	dir := t.TempDir()
+	const src = `package branchy
+
+type fmtState struct {
+	a, b, c, d, e, f, g, h, i, j, k, l bool
+	wid, prec int
+	intbuf [68]byte
+}
+
+func format(s *fmtState, n int) int {
+	buf := s.intbuf[0:]
+	if s.a { s.wid++ }
+	if s.b { s.prec++ }
+	if s.c { s.a = false }
+	if s.d { s.b = false }
+	if s.e { s.c = false }
+	if s.f { s.d = false }
+	if s.g { s.e = false }
+	if s.h { s.f = false }
+	if s.i { s.g = false }
+	if s.j { s.h = false }
+	if s.k { s.i = false }
+	if s.l { s.j = false }
+	if n > 0 { s.wid += len(buf) }
+	return s.wid + s.prec
+}
+`
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/branchy\n\ngo 1.27\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "branchy.go"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(dir, "census.jsonl")
+	analyzer := newAnalyzer()
+	for name, value := range map[string]string{"census": out, "census-scope": "example.com/branchy", "z3": "/nonexistent/z3", "cache": ""} {
+		if err := analyzer.Flags.Set(name, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	loaded, err := packages.Load(&packages.Config{Mode: packages.LoadAllSyntax | packages.NeedModule, Dir: dir,
+		Env: append(os.Environ(), "GOFLAGS=-mod=mod", "GOPROXY=off", "GOWORK=off")}, "./...")
+	if err != nil || packages.PrintErrors(loaded) > 0 {
+		t.Fatalf("load: %v", err)
+	}
+	start := time.Now()
+	graph, err := checker.Analyze([]*analysis.Analyzer{analyzer}, loaded, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	elapsed := time.Since(start)
+	for _, action := range graph.Roots {
+		if action.Err != nil {
+			t.Fatal(action.Err)
+		}
+	}
+	if elapsed > 10*time.Second {
+		t.Errorf("branching struct census took %v, want < 10s", elapsed)
+	}
+	text, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var line censusLine
+	if err := json.Unmarshal([]byte(strings.TrimSpace(string(text))), &line); err != nil {
+		t.Fatal(err)
+	}
+	if !line.Stopped || !slices.ContainsFunc(line.Events, func(e censusEvent) bool { return e.Class == string(rPaths) }) {
+		t.Errorf("expected format to stop at %s, got stopped=%v events=%v", rPaths, line.Stopped, line.Events)
+	}
+}
+
+// TestUntagged checks that untagged strips struct tags and receivers across
+// composite types and aliases while returning tag-free types without copying.
+func TestUntagged(t *testing.T) {
+	parallel(t)
+	pkg := types.NewPackage("example.com/untag", "untag")
+	f := func(name string, typ types.Type) *types.Var {
+		return types.NewField(token.NoPos, pkg, name, typ, false)
+	}
+	plain := types.NewStruct([]*types.Var{f("A", types.Typ[types.Int])}, nil)
+	tagged := types.NewStruct([]*types.Var{f("A", types.Typ[types.Int])}, []string{`json:"a"`})
+	if got := untagged(plain); got != plain {
+		t.Errorf("untagged(plain) allocated a copy: got %p, want %p", got, plain)
+	}
+	if !types.Identical(untagged(tagged), plain) {
+		t.Errorf("untagged(tagged) = %s, want identical to %s", untagged(tagged), plain)
+	}
+	nestedPlain := types.NewStruct([]*types.Var{f("Inner", plain)}, nil)
+	nestedTagged := types.NewStruct([]*types.Var{f("Inner", tagged)}, nil)
+	if !types.Identical(untagged(nestedTagged), nestedPlain) {
+		t.Errorf("untagged(nestedTagged) = %s, want identical to %s", untagged(nestedTagged), nestedPlain)
+	}
+	for _, pair := range [][2]types.Type{
+		{types.NewPointer(tagged), types.NewPointer(plain)},
+		{types.NewSlice(tagged), types.NewSlice(plain)},
+		{types.NewArray(tagged, 2), types.NewArray(plain, 2)},
+		{types.NewMap(tagged, tagged), types.NewMap(plain, plain)},
+		{types.NewChan(types.SendRecv, tagged), types.NewChan(types.SendRecv, plain)},
+	} {
+		if !types.Identical(untagged(pair[0]), pair[1]) {
+			t.Errorf("untagged(%s) = %s, want identical to %s", pair[0], untagged(pair[0]), pair[1])
+		}
+		if got := untagged(pair[1]); got != pair[1] {
+			t.Errorf("untagged(%s) allocated a copy", pair[1])
+		}
+	}
+	alias := types.NewAlias(types.NewTypeName(token.NoPos, pkg, "Alias", nil), plain)
+	if got := untagged(alias); got != plain {
+		t.Errorf("untagged(alias) = %T (%s), want plain struct", got, got)
+	}
+	recv := types.NewVar(token.NoPos, pkg, "r", plain)
+	sig := types.NewSignatureType(recv, nil, nil, types.NewTuple(types.NewParam(token.NoPos, pkg, "x", tagged)), nil, false)
+	gotSig := untagged(sig).(*types.Signature)
+	if gotSig.Recv() != nil || !types.Identical(gotSig.Params().At(0).Type(), plain) {
+		t.Errorf("untagged(sig) = %s, want receiverless with plain param", gotSig)
 	}
 }

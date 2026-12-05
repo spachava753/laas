@@ -638,6 +638,13 @@ type pkgVerifier struct {
 	stateIfaces *[]*types.TypeName
 	// pointerOwners caches pointerStateOwners by what the pointer points to.
 	pointerOwners map[types.Type][]*types.TypeName
+	// typeKeys, within, holdsRep, and repeats cache typeKey, structsWithin,
+	// holdsRepeated, and whether each struct type holds two leaves in one
+	// region (memory.go).
+	typeKeys map[types.Type]string
+	within   map[types.Type][]structAt
+	holdsRep map[types.Type]bool
+	repeats  map[string]bool
 	// sharedCopies holds the copies of structs whose states trusted
 	// methods change; see findSharedCopies.
 	sharedCopies map[*ast.FuncDecl][]ssaCopy

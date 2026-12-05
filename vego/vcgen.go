@@ -96,11 +96,8 @@ type fnVerifier struct {
 	// values is stated against; see distinctStructs.
 	convertedStructs []structValue
 	// readBase is the struct a read of memory under way reads a cell of,
-	// or nil; see fetchIn. structsSeen holds the structs the function has
-	// read or written whose type holds two leaves in one region; see
-	// noteStruct.
-	readBase    *structValue
-	structsSeen []structValue
+	// or nil; see fetchIn.
+	readBase *structValue
 	// storeBases holds, for each write of a cell of a place region made
 	// through a struct value, that value's type and the cell's offset in
 	// it, and nextBase is the one the write under way records; skips holds
@@ -112,7 +109,6 @@ type fnVerifier struct {
 	// writeBase is the struct type the write that checkWriteOr checks is
 	// made through, or nil; see cannotCover.
 	writeBase types.Type
-	repeats   map[string]bool
 	// convertedAt holds, by the constant of an interface value, where a
 	// value with a structural footprint was converted to it; see
 	// conversion.

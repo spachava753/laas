@@ -83,6 +83,9 @@ type state struct {
 	// loops holds the heads of the loops this path is inside or has left,
 	// where their invariants were assumed (frames.go).
 	loops []*loopKept
+	// structsSeen holds the distinct structs this path has read or written
+	// whose type holds two leaves in one region; see noteStruct.
+	structsSeen []structValue
 }
 
 // deferredCall is a call that a defer statement put off: the call, the
@@ -113,6 +116,7 @@ func (st *state) clone() *state {
 		hyps: slices.Clone(st.hyps), chosen: slices.Clone(st.chosen), noted: maps.Clone(st.noted),
 		deferred: slices.Clone(st.deferred), snapshots: st.snapshots, visited: st.visited,
 		kept: slices.Clip(st.kept), writes: slices.Clip(st.writes), loops: slices.Clip(st.loops),
+		structsSeen: slices.Clip(st.structsSeen),
 	}
 }
 
@@ -1906,17 +1910,37 @@ type structAt struct {
 	off, size int64
 }
 
+// typeKeyOf caches typeKey per package by type pointer.
+func (pv *pkgVerifier) typeKeyOf(t types.Type) string {
+	if pv.typeKeys == nil {
+		pv.typeKeys = map[types.Type]string{}
+	}
+	if key, ok := pv.typeKeys[t]; ok {
+		return key
+	}
+	key := typeKey(t)
+	pv.typeKeys[t] = key
+	return key
+}
+
 // structsWithin returns the struct values of non-zero size that a value of
 // type t holds in itself: t, when it is a struct, at offset 0, and every
 // field of struct type at any depth at its offset.
 func (pv *pkgVerifier) structsWithin(t types.Type) []structAt {
+	if pv.within == nil {
+		pv.within = map[types.Type][]structAt{}
+	}
+	if cached, ok := pv.within[t]; ok {
+		return cached
+	}
 	u, isStruct := t.Underlying().(*types.Struct)
 	if !isStruct {
+		pv.within[t] = nil
 		return nil
 	}
 	var found []structAt
 	if size := pv.pass.TypesSizes.Sizeof(t); size > 0 {
-		found = append(found, structAt{key: typeKey(u), size: size})
+		found = append(found, structAt{key: pv.typeKeyOf(u), size: size})
 	}
 	fields := slices.Collect(u.Fields())
 	offsets := pv.pass.TypesSizes.Offsetsof(fields)
@@ -1926,6 +1950,7 @@ func (pv *pkgVerifier) structsWithin(t types.Type) []structAt {
 			found = append(found, inner)
 		}
 	}
+	pv.within[t] = found
 	return found
 }
 
@@ -1957,6 +1982,9 @@ func (v *fnVerifier) statePairs(sink *state, x, y structValue, all bool) {
 	if isBoxType(x.t) || isBoxType(y.t) {
 		return
 	}
+	if !all && (!v.holdsRepeated(x.t) || !v.holdsRepeated(y.t)) {
+		return
+	}
 	for _, a := range v.structsWithin(x.t) {
 		if !all && !v.repeats[a.key] {
 			continue
@@ -1977,10 +2005,10 @@ func (v *fnVerifier) statePairs(sink *state, x, y structValue, all bool) {
 	}
 }
 
-// noteStruct records a struct value the function reads or writes, whose
-// type holds two leaves in one region, and states the fact between struct
-// values of it and each one recorded before, so that a read of one keeps
-// what a write of the other did not write.
+// noteStruct records a struct value the path reads or writes, whose type
+// holds two leaves in one region, and states the fact between struct values
+// of it and each distinct one recorded before on the path, so that a read
+// of one keeps what a write of the other did not write.
 func (v *fnVerifier) noteStruct(sink *state, s structValue) {
 	if sink == nil || !v.holdsRepeated(s.t) {
 		return
@@ -1991,17 +2019,25 @@ func (v *fnVerifier) noteStruct(sink *state, s structValue) {
 	// on the path would name the variable out of its scope (F42; it was
 	// reached once two fields of one type shared a region).
 	bound := hasBound(s.ref) || hasBound(s.at.Base())
+	seen := sink
 	if sink = v.boundFacts(sink, bound); sink == nil {
 		return
 	}
-	for _, other := range v.structsSeen {
+	note := "struct|" + v.typeKeyOf(s.t.Underlying()) + "|" + s.ref.String() + "|" + s.at.Base().String()
+	if sink.noted[note] {
+		return
+	}
+	sink.noted[note] = true
+	for _, other := range sink.structsSeen {
 		v.statePairs(sink, s, other, false)
 	}
-	// A frame is a question of its own and changes no table of the
-	// verifier; a struct it reads is paired with those seen before it,
-	// and later reads are not paired with it.
-	if v.frameNames == nil && !bound {
-		v.structsSeen = append(v.structsSeen, s)
+	if seen != sink {
+		for _, other := range seen.structsSeen {
+			v.statePairs(sink, s, other, false)
+		}
+	}
+	if !bound {
+		sink.structsSeen = append(sink.structsSeen, s)
 	}
 }
 
@@ -2018,31 +2054,37 @@ func (v *fnVerifier) boundFacts(sink *state, bound bool) *state {
 // holdsRepeated reports whether a value of type t holds, at any depth, a
 // struct whose type holds two leaves in one region, and records which
 // struct types do.
-func (v *fnVerifier) holdsRepeated(t types.Type) bool {
-	if v.repeats == nil {
-		v.repeats = map[string]bool{}
+func (pv *pkgVerifier) holdsRepeated(t types.Type) bool {
+	if pv.holdsRep == nil {
+		pv.holdsRep = map[types.Type]bool{}
+		pv.repeats = map[string]bool{}
 	}
-	found := false
+	if known, ok := pv.holdsRep[t]; ok {
+		return known
+	}
 	u, isStruct := t.Underlying().(*types.Struct)
 	if !isStruct {
+		pv.holdsRep[t] = false
 		return false
 	}
+	found := false
 	for field := range u.Fields() {
-		found = v.holdsRepeated(field.Type()) || found
+		found = pv.holdsRepeated(field.Type()) || found
 	}
-	key := typeKey(u)
-	if known, ok := v.repeats[key]; ok {
-		return known || found
+	key := pv.typeKeyOf(u)
+	repeated, ok := pv.repeats[key]
+	if !ok {
+		seen := map[string]bool{}
+		for _, c := range pv.cellsOf(t) {
+			// The run of an array is many cells of one region.
+			repeated = repeated || seen[c.key] || c.run > 1
+			seen[c.key] = true
+		}
+		pv.repeats[key] = repeated
 	}
-	seen := map[string]bool{}
-	repeated := false
-	for _, c := range v.cellsOf(t) {
-		// The run of an array is many cells of one region.
-		repeated = repeated || seen[c.key] || c.run > 1
-		seen[c.key] = true
-	}
-	v.repeats[key] = repeated
-	return repeated || found
+	res := repeated || found
+	pv.holdsRep[t] = res
+	return res
 }
 
 // leafOnly states, of a cell of a region read at ref and position, that

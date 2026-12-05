@@ -92,34 +92,81 @@ func typeKey(t types.Type) string {
 // untagged returns a type without the struct tags of the unnamed types it is
 // made of. A named type is its own type whatever its definition says.
 func untagged(t types.Type) types.Type {
-	tuple := func(vars *types.Tuple) *types.Tuple {
-		list := make([]*types.Var, vars.Len())
-		for i := range list {
-			list[i] = types.NewParam(vars.At(i).Pos(), vars.At(i).Pkg(), vars.At(i).Name(), untagged(vars.At(i).Type()))
+	tuple := func(vars *types.Tuple) (*types.Tuple, bool) {
+		var list []*types.Var
+		for i := range vars.Len() {
+			p := vars.At(i)
+			u := untagged(p.Type())
+			if list == nil && u == p.Type() {
+				continue
+			}
+			if list == nil {
+				list = make([]*types.Var, vars.Len())
+				for j := range i {
+					list[j] = vars.At(j)
+				}
+			}
+			list[i] = types.NewParam(p.Pos(), p.Pkg(), p.Name(), u)
 		}
-		return types.NewTuple(list...)
+		if list == nil {
+			return vars, false
+		}
+		return types.NewTuple(list...), true
 	}
 	switch t := types.Unalias(t).(type) {
 	case *types.Pointer:
-		return types.NewPointer(untagged(t.Elem()))
+		if u := untagged(t.Elem()); u != t.Elem() {
+			return types.NewPointer(u)
+		}
+		return t
 	case *types.Slice:
-		return types.NewSlice(untagged(t.Elem()))
+		if u := untagged(t.Elem()); u != t.Elem() {
+			return types.NewSlice(u)
+		}
+		return t
 	case *types.Array:
-		return types.NewArray(untagged(t.Elem()), t.Len())
+		if u := untagged(t.Elem()); u != t.Elem() {
+			return types.NewArray(u, t.Len())
+		}
+		return t
 	case *types.Chan:
-		return types.NewChan(t.Dir(), untagged(t.Elem()))
+		if u := untagged(t.Elem()); u != t.Elem() {
+			return types.NewChan(t.Dir(), u)
+		}
+		return t
 	case *types.Map:
-		return types.NewMap(untagged(t.Key()), untagged(t.Elem()))
+		if k, e := untagged(t.Key()), untagged(t.Elem()); k != t.Key() || e != t.Elem() {
+			return types.NewMap(k, e)
+		}
+		return t
 	case *types.Signature:
 		if t.TypeParams() != nil || t.RecvTypeParams() != nil {
 			return t
 		}
-		return types.NewSignatureType(nil, nil, nil, tuple(t.Params()), tuple(t.Results()), t.Variadic())
+		params, pChanged := tuple(t.Params())
+		results, rChanged := tuple(t.Results())
+		if !pChanged && !rChanged && t.Recv() == nil {
+			return t
+		}
+		return types.NewSignatureType(nil, nil, nil, params, results, t.Variadic())
 	case *types.Struct:
-		fields := make([]*types.Var, t.NumFields())
-		for i := range fields {
+		var fields []*types.Var
+		for i := range t.NumFields() {
 			field := t.Field(i)
-			fields[i] = types.NewField(field.Pos(), field.Pkg(), field.Name(), untagged(field.Type()), field.Embedded())
+			u := untagged(field.Type())
+			if fields == nil && t.Tag(i) == "" && u == field.Type() {
+				continue
+			}
+			if fields == nil {
+				fields = make([]*types.Var, t.NumFields())
+				for j := range i {
+					fields[j] = t.Field(j)
+				}
+			}
+			fields[i] = types.NewField(field.Pos(), field.Pkg(), field.Name(), u, field.Embedded())
+		}
+		if fields == nil {
+			return t
 		}
 		return types.NewStruct(fields, nil)
 	}
