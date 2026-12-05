@@ -5,7 +5,6 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -1060,19 +1059,17 @@ func (pv *pkgVerifier) handedCode(call *ast.CallExpr, sig *types.Signature, entr
 			out.join(sum)
 		}
 		reach = pv.closed(sum)
-		// The rule is (A'): the keys are intersected with the strict
-		// reading of each operand unless the summary is ambient.
-		// VEGO_F43_RULE=A takes them whatever the operands hold, for the
-		// measure of F43 only (TEMPORARY).
-		if os.Getenv("VEGO_F43_RULE") == "A" || sum.ambient {
+		// The keys are intersected with the strict reading of each operand
+		// unless the summary is ambient.
+		if sum.ambient {
 			// What the callee runs through values is taken whatever the
 			// call hands it: code it reads from memory that the call did
 			// not hand it may be code of this package too.
 			unintersected = true
-			unresolved(call, text, fmt.Sprintf("%s may run %s, and code of the package may be what it runs", who, reach.describe()), pv.targetsOf(reach))
+			unresolved(call, text, fmt.Sprintf("%s may run %s, and code of the package may be what it runs\nBreak the cycle, or keep what it may reach from calling back", who, reach.describe()), pv.targetsOf(reach))
 		}
 		if sum.top && sum.ambient {
-			unresolved(call, text, fmt.Sprintf("%s hands code it reads from package-level variables to code that cannot be followed", who), pv.anythingTargets())
+			unresolved(call, text, fmt.Sprintf("%s hands code it reads from package-level variables to code that cannot be followed\nBreak the cycle, or keep what it may reach from calling back", who), pv.anythingTargets())
 		}
 	}
 	// What the entry claims the function finds on what it is given; a
@@ -1284,14 +1281,17 @@ func (pv *pkgVerifier) handedCode(call *ast.CallExpr, sig *types.Signature, entr
 			// What can be done: an entry that says what the code finds on
 			// the parameter, where an entry can be written.
 			advice := "Hand that code a value whose type holds no interface value and no function value, or keep what it may reach from calling back"
-			if param := paramOf[arg]; param != nil && who != "" {
+			if param := paramOf[arg]; param != nil && param.Name() != "" && who != "" {
 				kind := "the methods of " + types.TypeString(param.Type(), types.RelativeTo(pv.pass.Pkg))
 				switch {
 				case inSource:
 					advice = fmt.Sprintf("the contract of %s in source cannot say what its implementations find on %s; "+
 						"hand it a value whose type holds no interface value and no function value, or keep what it may reach from calling back", who, param.Name())
+				case sum != nil:
+					// The callee's body was summarised already; an entry is not
+					// what narrows it.
 				case entry != nil:
-					advice = fmt.Sprintf("nothing in the entry of %s says what it finds on %s; if it calls only %s, add \"asserts: {%s: []}\" to its entry in %s",
+					advice = fmt.Sprintf("the entry of %s has no asserts for %s; if it calls only %s, add \"asserts: {%s: []}\" to its entry in %s",
 						who, param.Name(), kind, param.Name(), TrustFileName)
 				default:
 					advice = fmt.Sprintf("%s has no entry that says what it finds on %s; if it calls only %s, give it an entry with \"asserts: {%s: []}\" in %s",

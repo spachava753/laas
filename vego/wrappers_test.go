@@ -849,12 +849,16 @@ func checkReaderEntries(t *testing.T, pv *pkgVerifier, pkg *types.Package, key s
 	for range 200 {
 		k := &keptLog{}
 		var rd io.Reader
-		switch rng.Intn(8) {
+		switch rng.Intn(9) {
 		case 0:
 		case 1:
 			own := bufio.NewReaderSize(randomKeptReader(rng, k), 8192)
 			made = append(made, own)
 			rd = own
+		case 2:
+			// Multi-byte UTF-8 (1 to 4 bytes) and an invalid byte so
+			// ReadRune exercises size up to 4 as well as RuneError.
+			rd = &keptReader{log: k, inner: strings.NewReader("aé中🚀\xff")}
 		default:
 			rd = randomKeptReader(rng, k)
 		}

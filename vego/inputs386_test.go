@@ -211,6 +211,7 @@ func fragmentsFit(tg platform, n int64) string {
 var inputsEdges = map[string]func(platform, int64) string{
 	"os.ReadFile":                readFileFits,
 	"io.ReadAll":                 readAllFits,
+	"io/ioutil.ReadAll":          readAllFits,
 	"(*bufio.Reader).ReadString": readStringFits,
 	"(*bufio.Reader).ReadBytes":  readBytesFits,
 	"os.ReadDir": func(tg platform, n int64) string {

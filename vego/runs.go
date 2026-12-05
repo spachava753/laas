@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"go/ast"
 	"go/types"
-	"os"
 	"slices"
 	"strings"
 )
@@ -435,11 +434,6 @@ func (pv *pkgVerifier) visibleIndex() (methods, funcs map[string]*runsSet) {
 func (pv *pkgVerifier) visibleAmbient() *runsSet {
 	if pv.ambientKeys == nil {
 		s := newRunsSet()
-		if os.Getenv("VEGO_F43_AK") == "off" {
-			// TEMPORARY, for the measure of what following F14 costs.
-			pv.ambientKeys = s
-			return s
-		}
 		for _, published := range pv.pass.AllPackageFacts() {
 			if fact, ok := published.Fact.(*runsIndexFact); ok && published.Package != pv.pass.Pkg {
 				s.join(fact.Ambient.set())
@@ -456,7 +450,7 @@ func (pv *pkgVerifier) visibleAmbient() *runsSet {
 func (pv *pkgVerifier) ambientAt(call *ast.CallExpr, text string, unresolved func(*ast.CallExpr, string, string, []*callNode)) {
 	if ak := pv.visibleAmbient(); !ak.empty() {
 		unresolved(call, text, fmt.Sprintf("code that cannot be followed may run there, and may call a function of a package this one imports "+
-			"that runs code it holds that no call hands it, and may run %s", ak.describe()), pv.targetsOf(ak))
+			"that runs code it holds that no call hands it, and may run %s\nBreak the cycle, or keep what it may reach from calling back", ak.describe()), pv.targetsOf(ak))
 	}
 }
 
@@ -664,9 +658,9 @@ func (pv *pkgVerifier) implsAt(call *ast.CallExpr, node *callNode, out *runsSet,
 	// implementation that is not verified, which runs what it holds under
 	// the assumption about code that is not verified.
 	reach := pv.closed(impls)
-	unresolved(call, text, fmt.Sprintf("%s, which may run %s", why, reach.describe()), pv.targetsOf(reach))
+	unresolved(call, text, fmt.Sprintf("%s, which may run %s\nBreak the cycle, or keep what it may reach from calling back", why, reach.describe()), pv.targetsOf(reach))
 	if impls.top && impls.ambient {
-		unresolved(call, text, why+", which hands code it holds that the call does not hand it to code that cannot be followed", pv.anythingTargets())
+		unresolved(call, text, why+", which hands code it holds that the call does not hand it to code that cannot be followed\nBreak the cycle, or keep what it may reach from calling back", pv.anythingTargets())
 	}
 }
 
