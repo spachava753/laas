@@ -18,4 +18,13 @@ func TestFalseClaims(t *testing.T) {
 	if CountsWrong() == nil {
 		t.Error("CountsWrong held")
 	}
+	if BoxedPtrLoopWrong(&Node{}) == 1 {
+		t.Error("BoxedPtrLoopWrong held")
+	}
+	if BoxedMapLoopWrong(map[int]int{}) == 1 {
+		t.Error("BoxedMapLoopWrong held")
+	}
+	if BoxedSliceWriteLoopWrong([]int{0}) == 1 {
+		t.Error("BoxedSliceWriteLoopWrong held")
+	}
 }

@@ -118,7 +118,7 @@ func unsupportedHint(t types.Type) string {
 		case arr.Len() > maxUnrolledArray && !singleValue(elem) && boxable(elem):
 			return fmt.Sprintf("; %s holds an array of %d %s in %s, and arrays of references are supported up to %d elements", holder, arr.Len(), elem, path, maxUnrolledArray)
 		}
-		return fmt.Sprintf("; %s holds an array of %s in %s, and arrays in structs are supported only for elements that are numbers or booleans yet", holder, elem, path)
+		return fmt.Sprintf("; %s holds an array of %s in %s, and arrays in structs are supported only for numbers, booleans, and up to %d structs or references yet", holder, elem, path, maxUnrolledArray)
 	}
 	if !embedsDeclared(t) {
 		return ""
@@ -157,7 +157,7 @@ func arrayHint(t types.Type) string {
 			case u.Len() > maxUnrolledArray && !singleValue(elem) && boxable(elem):
 				return fmt.Sprintf("; %s is an array of %d %s, and arrays of references are supported up to %d elements%s", t, u.Len(), elem, maxUnrolledArray, instead)
 			}
-			return fmt.Sprintf("; %s is an array of %s, and only arrays of numbers and booleans are supported yet%s", t, u.Elem(), instead)
+			return fmt.Sprintf("; %s is an array of %s, and only arrays of numbers, booleans, and up to %d structs or references are supported yet%s", t, u.Elem(), maxUnrolledArray, instead)
 		}
 	}
 	return ""

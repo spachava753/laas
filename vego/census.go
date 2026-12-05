@@ -1750,6 +1750,11 @@ func (v *fnVerifier) censusLiteral(lit *ast.FuncLit, st *state) {
 	fn.ensures = []*clause{v.pkgVerifier.census.ensures}
 	site := v.site(lit.Pos(), "in the function literal at %s", v.placeOf(lit.Pos()))
 	sv, entry, _ := v.subVerifier(fn, st, nil, site)
+	for _, variable := range slices.Concat(fn.params, fn.results) {
+		if sv.boxed[variable] && entry.vals[variable] != nil {
+			sv.bind(entry, variable, entry.vals[variable])
+		}
+	}
 	ast.Inspect(lit.Body, func(n ast.Node) bool {
 		id, ok := n.(*ast.Ident)
 		if !ok {

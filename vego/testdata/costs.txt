@@ -3106,11 +3106,13 @@ guide	(*guide.Stats).reset	4	2407	0
 guide	(*guide.Switch).Step	29	34117	0
 guide	(*guide.Table).Price	8	6948	0
 guide	(*guide.block).setWord	9	8807	0
+guide	(*guide.branch).SetLeftKey	10	22083	0
 guide	(*guide.histogram).Count	14	21009	0
 guide	(*guide.line).Add	12	9204	0
 guide	(*guide.line).Load	14	48090	0
 guide	(*guide.line).Reload	11	2543	0
 guide	(*guide.names).First	0	0	0
+guide	(*guide.window).Put	6	8828	0
 guide	(*log.Logger).Printf	1	7189	0
 guide	(*log.Logger).Println	1	5950	0
 guide	(*net/http.Request).PathValue	2	144190	2
@@ -6062,6 +6064,11 @@ ptrmore	ptrmore.AddOwned	2	2833	0
 ptrmore	ptrmore.AddTag	10	13726	0
 ptrmore	ptrmore.AddUnlisted	13	22700	0
 ptrmore	ptrmore.Any	4	918	0
+ptrmore	ptrmore.BoxedMapLoopWrong	6	5116	0
+ptrmore	ptrmore.BoxedPtrLoopOk	11	7736	0
+ptrmore	ptrmore.BoxedPtrLoopWrong	7	3209	0
+ptrmore	ptrmore.BoxedSliceAppendLoop	16	35889	0
+ptrmore	ptrmore.BoxedSliceWriteLoopWrong	10	6850	0
 ptrmore	ptrmore.Collect	14	101876	0
 ptrmore	ptrmore.Counts	4	687	0
 ptrmore	ptrmore.CountsWrong	4	1322	0

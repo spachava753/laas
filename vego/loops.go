@@ -80,6 +80,16 @@ func (v *fnVerifier) localVar(e ast.Expr) *types.Var {
 	return variable
 }
 
+// unboxedLocal returns the local variable an expression names when st.vals
+// holds the value itself rather than the address of its box.
+func (v *fnVerifier) unboxedLocal(e ast.Expr) *types.Var {
+	variable := v.localVar(e)
+	if variable == nil || v.boxed[variable] {
+		return nil
+	}
+	return variable
+}
+
 // holder returns the variable that holds the pointer, slice, or map an
 // argument passes for a parameter of the given type, if there is one: the
 // argument is the variable, or the address of a variable that lives in
@@ -194,7 +204,7 @@ func (v *fnVerifier) effects(nodes ...ast.Node) *effects {
 			}
 		case lv.kind == placeMem && lv.pointer != nil:
 			lo, hi := bounds(lv.cells)
-			eff.sites = append(eff.sites, site{cells: lv.cells, root: v.localVar(lv.pointer), lo: lo, hi: hi})
+			eff.sites = append(eff.sites, site{cells: lv.cells, root: v.unboxedLocal(lv.pointer), lo: lo, hi: hi})
 			// A store into an owned field keeps what the owner owns placed,
 			// as a call that writes an owner does: the head states it of
 			// the owner at the root.
@@ -206,14 +216,17 @@ func (v *fnVerifier) effects(nodes ...ast.Node) *effects {
 		case lv.kind == placeMem:
 			t := v.info.TypeOf(lv.slice)
 			var elem types.Type
+			var root *types.Var
 			if isArray(t) {
 				elem = t.Underlying().(*types.Array).Elem()
+				root = v.localVar(lv.slice)
 			} else {
 				elem = elemType(t)
+				root = v.unboxedLocal(lv.slice)
 			}
-			eff.sites = append(eff.sites, site{cells: lv.cells, elem: elem, root: v.localVar(lv.slice)})
+			eff.sites = append(eff.sites, site{cells: lv.cells, elem: elem, root: root})
 		case lv.kind == placeMap:
-			eff.sites = append(eff.sites, site{mapType: lv.mapType, root: v.localVar(lv.slice)})
+			eff.sites = append(eff.sites, site{mapType: lv.mapType, root: v.unboxedLocal(lv.slice)})
 		}
 	}
 	// The body of a literal runs where it is called, so a loop that calls
@@ -233,7 +246,7 @@ func (v *fnVerifier) effects(nodes ...ast.Node) *effects {
 			var appendedTo *types.Var
 			if len(n.Lhs) == 1 && len(n.Rhs) == 1 && v.isAppend(n.Rhs[0]) {
 				call := ast.Unparen(n.Rhs[0]).(*ast.CallExpr)
-				appendedTo = v.localVar(call.Args[0])
+				appendedTo = v.unboxedLocal(call.Args[0])
 				// Appending may write into the capacity of the slice.
 				if t := v.info.TypeOf(call.Args[0]); isSlice(t) {
 					eff.sites = append(eff.sites, site{cells: v.cellsOf(elemType(t)), elem: elemType(t), root: appendedTo})
@@ -254,10 +267,10 @@ func (v *fnVerifier) effects(nodes ...ast.Node) *effects {
 			if isBuiltin(v.info, n, "copy") && isSlice(v.info.TypeOf(n.Args[0])) {
 				// copy writes the elements of its destination.
 				t := v.info.TypeOf(n.Args[0])
-				eff.sites = append(eff.sites, site{cells: v.cellsOf(elemType(t)), elem: elemType(t), root: v.localVar(n.Args[0])})
+				eff.sites = append(eff.sites, site{cells: v.cellsOf(elemType(t)), elem: elemType(t), root: v.unboxedLocal(n.Args[0])})
 			}
 			if isBuiltin(v.info, n, "delete") && isMap(v.info.TypeOf(n.Args[0])) {
-				eff.sites = append(eff.sites, site{mapType: v.info.TypeOf(n.Args[0]), root: v.localVar(n.Args[0])})
+				eff.sites = append(eff.sites, site{mapType: v.info.TypeOf(n.Args[0]), root: v.unboxedLocal(n.Args[0])})
 				eff.deletes = append(eff.deletes, n)
 			}
 			v.callSites(n, eff)
@@ -649,6 +662,8 @@ func (v *fnVerifier) forget(st *state, eff *effects) *state {
 				// on step 3a), so covering both would forget the other.
 				t.span = v.extent(val, at.root.Type())
 				t.cells = resolveCells(t.cells, val)
+			} else if v.boxed[at.root] && boxable(at.root.Type()) {
+				t.cells = ownPlace(t.cells)
 			}
 			// The struct the root points to, or the variable whose address
 			// is taken, which lies at the root's position.

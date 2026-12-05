@@ -150,13 +150,13 @@ func Pointer() (r int) {
 
 // @Ensures True
 func Grid() (r int) {
-	var g [4][4]int // want `cannot verify Grid: g has unsupported type \[4\]\[4\]int; \[4\]\[4\]int is an array of \[4\]int, and only arrays of numbers and booleans are supported yet; use one array of 16 elements indexed i\*4 \+ j, or a slice of slices, instead`
+	var g [4][4]int // want `cannot verify Grid: g has unsupported type \[4\]\[4\]int; \[4\]\[4\]int is an array of \[4\]int, and only arrays of numbers, booleans, and up to 8 structs or references are supported yet; use one array of 16 elements indexed i\*4 \+ j, or a slice of slices, instead`
 	return g[1][2]
 }
 
 // @Ensures True
 func Names() (r string) {
-	names := [2]string{"a", "b"} // want `cannot verify Names: names has unsupported type \[2\]string; \[2\]string is an array of string, and only arrays of numbers and booleans are supported yet; use a slice of string instead`
+	names := [2]string{"a", "b"} // want `cannot verify Names: names has unsupported type \[2\]string; \[2\]string is an array of string, and only arrays of numbers, booleans, and up to 8 structs or references are supported yet; use a slice of string instead`
 	return names[0]
 }
 

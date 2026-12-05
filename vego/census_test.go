@@ -919,3 +919,73 @@ func TestUntagged(t *testing.T) {
 		t.Errorf("untagged(sig) = %s, want receiverless with plain param", gotSig)
 	}
 }
+
+// TestLiteralBoxedResult checks that censusLiteral boxes named results
+// whose address is taken inside a function literal (the mcp.fileResourceHandler
+// shape) instead of panicking in lvalue.
+func TestLiteralBoxedResult(t *testing.T) {
+	parallel(t)
+	dir := t.TempDir()
+	write := func(name, body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("go.mod", "module example.com/litbox\n\ngo 1.26\n")
+	write("litbox.go", `package litbox
+
+func wrap(errp *error) {
+	_ = errp
+}
+
+func Make() func() error {
+	return func() (err error) {
+		defer wrap(&err)
+		return nil
+	}
+}
+`)
+	loaded, err := packages.Load(&packages.Config{
+		Mode: packages.LoadAllSyntax,
+		Dir:  dir,
+		Env:  append(os.Environ(), "GOWORK=off"),
+	}, ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if packages.PrintErrors(loaded) > 0 {
+		t.Fatal("failed to load litbox")
+	}
+	out := filepath.Join(dir, "census.jsonl")
+	analyzer := newAnalyzer()
+	for name, value := range map[string]string{"census": out, "census-scope": "example.com/litbox", "z3": "/nonexistent/z3", "cache": ""} {
+		if err := analyzer.Flags.Set(name, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	graph, err := checker.Analyze([]*analysis.Analyzer{analyzer}, loaded, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, action := range graph.Roots {
+		if action.Err != nil {
+			t.Fatal(action.Err)
+		}
+	}
+	text, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, raw := range strings.Split(strings.TrimSpace(string(text)), "\n") {
+		var line censusLine
+		if err := json.Unmarshal([]byte(raw), &line); err != nil {
+			t.Fatal(err)
+		}
+		for _, ev := range line.Events {
+			if ev.Class == string(rInternal) {
+				t.Errorf("%s hit %s: %s", line.Function, ev.Class, ev.Detail)
+			}
+		}
+	}
+}

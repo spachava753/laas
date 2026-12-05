@@ -245,3 +245,87 @@ type List struct {
 func AddOwned(l *List) {
 	add(&l.items, "x") // want `vego: cannot verify AddOwned: taking the address of l\.items is not supported: it is an owned field`
 }
+
+// BoxedPtrLoopWrong writes through a boxed pointer variable in a loop and
+// falsely claims the pointed-to field kept its pre-loop value.
+//
+// @Requires b != nil
+// @Modifies b
+// @Ensures r = 1
+func BoxedPtrLoopWrong(b *Node) (r int) {
+	p := b
+	_ = &p
+	b.v = 1
+	// @Invariant True
+	for range 1 {
+		p.v = 2
+	}
+	return b.v // want `postcondition may not hold: r = 1`
+}
+
+// BoxedPtrLoopOk writes through a boxed pointer variable in a loop and states
+// the postcondition that holds.
+//
+// @Requires b != nil
+// @Modifies b
+// @Ensures r = 2
+func BoxedPtrLoopOk(b *Node) (r int) {
+	p := b
+	_ = &p
+	b.v = 1
+	// @Invariant i = 0 -> b.v = 1
+	// @Invariant i > 0 -> b.v = 2
+	for i := range 1 {
+		_ = i
+		p.v = 2
+	}
+	return b.v
+}
+
+// BoxedMapLoopWrong writes through a boxed map variable in a loop and falsely
+// claims the map kept its pre-loop value.
+//
+// @Requires m != nil
+// @Modifies m
+// @Ensures r = 1
+func BoxedMapLoopWrong(m map[int]int) (r int) {
+	q := m
+	_ = &q
+	m[0] = 1
+	// @Invariant True
+	for range 1 {
+		q[0] = 2
+	}
+	return m[0] // want `postcondition may not hold: r = 1`
+}
+
+// BoxedSliceWriteLoopWrong writes through a boxed slice variable in a loop and
+// falsely claims the slice kept its pre-loop value.
+//
+// @Requires |s| > 0
+// @Modifies s
+// @Ensures r = 1
+func BoxedSliceWriteLoopWrong(s []int) (r int) {
+	q := s
+	_ = &q
+	s[0] = 1
+	// @Invariant True
+	for range 1 {
+		q[0] = 2
+	}
+	return s[0] // want `postcondition may not hold: r = 1`
+}
+
+// BoxedSliceAppendLoop appends to a local slice whose address is taken after
+// the loop (the crypto/x509.parseName shape).
+//
+// @Ensures r = 2
+func BoxedSliceAppendLoop() (r int) {
+	var s []int
+	// @Invariant |s| = i And fresh(s)
+	for i := range 2 {
+		s = append(s, i)
+	}
+	p := &s
+	return len(*p)
+}

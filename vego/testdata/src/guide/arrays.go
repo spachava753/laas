@@ -72,7 +72,7 @@ func HeaderShort(p []byte) (r [4]byte) {
 
 // @Ensures True
 func Names() (r string) {
-	names := [2]string{"a", "b"} // want `cannot verify Names: names has unsupported type \[2\]string; \[2\]string is an array of string, and only arrays of numbers and booleans are supported yet; use a slice of string instead`
+	names := [2]string{"a", "b"} // want `cannot verify Names: names has unsupported type \[2\]string; \[2\]string is an array of string, and only arrays of numbers, booleans, and up to 8 structs or references are supported yet; use a slice of string instead`
 	return names[0]
 }
 
@@ -129,7 +129,7 @@ type names struct {
 
 // @Requires n != nil
 // @Ensures True
-func (n *names) First() (r string) { // want `cannot verify First: parameter n has unsupported type \*guide.names; guide.names holds an array of string in field list, and arrays in structs are supported only for elements that are numbers or booleans yet`
+func (n *names) First() (r string) { // want `cannot verify First: parameter n has unsupported type \*guide.names; guide.names holds an array of string in field list, and arrays in structs are supported only for numbers, booleans, and up to 8 structs or references yet`
 	return n.list[0]
 }
 
@@ -183,4 +183,32 @@ func (b *block) setWord() {
 // @Ensures Forall i in [0, 4) : p'[i] = 0
 func clearWords(p *[4]uint32) {
 	*p = [4]uint32{}
+}
+
+type sample struct {
+	key int
+	val int
+}
+
+type window struct {
+	items [4]sample
+}
+
+// @Requires w != nil And 0 <= i < 4
+// @Modifies w.items[i]
+// @Ensures w.items'[i].val = v
+func (w *window) Put(i, v int) {
+	w.items[i].val = v
+}
+
+type branch struct {
+	key      int
+	children [2]*branch
+}
+
+// @Requires b != nil And b.children[0] != nil And b.children[1] != nil And b.children[0] != b.children[1]
+// @Modifies b.children[0]
+// @Ensures b.children[0].key' = k And b.children[1].key' = b.children[1].key
+func (b *branch) SetLeftKey(k int) {
+	b.children[0].key = k
 }

@@ -19,7 +19,7 @@ type encoder struct {
 
 // @Requires e != nil
 // @Ensures True
-func Encodes(e *encoder) { // want `cannot verify Encodes: parameter e has unsupported type \*trialfaults.encoder; trialfaults.encoder holds an array of string in field out, and arrays in structs are supported only for elements that are numbers or booleans yet`
+func Encodes(e *encoder) { // want `cannot verify Encodes: parameter e has unsupported type \*trialfaults.encoder; trialfaults.encoder holds an array of string in field out, and arrays in structs are supported only for numbers, booleans, and up to 8 structs or references yet`
 }
 
 // inner holds an array of elements of size zero two structs down.
@@ -129,7 +129,7 @@ func ThroughGrow(A []int) (out []int) {
 }
 
 // @Ensures True
-func Digest(hash [4]string) { // want `cannot verify Digest: parameter hash has unsupported type \[4\]string; \[4\]string is an array of string, and only arrays of numbers and booleans are supported yet; use a slice of string instead`
+func Digest(hash [4]string) { // want `cannot verify Digest: parameter hash has unsupported type \[4\]string; \[4\]string is an array of string, and only arrays of numbers, booleans, and up to 8 structs or references are supported yet; use a slice of string instead`
 }
 
 // set writes the first element.

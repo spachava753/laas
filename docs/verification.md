@@ -16,7 +16,7 @@ This guide shows how to write Go that `vego` can verify. Read it from top to bot
 
 `vego` never reports a function as correct when it is not. If it cannot handle a piece of Go, it reports `cannot verify` and names the construct. If it cannot find a proof, it reports `may not hold`. That means "not proved". The code may be wrong, the contract may be wrong, or both may be right and the prover needs a hint. Much of this guide is about working out which.
 
-`vego` is experimental and supports only part of Go. It does not yet support calls through interfaces whose methods have no contract (which includes the interfaces of the standard library), methods of an interface that write what the interface value holds, calls of function values whose type has no contract, generic code, goroutines, arrays of anything but numbers and booleans, or package-level variables that are changed. [What is not supported](#what-is-not-supported) lists the main gaps. Code that does I/O usually runs into these limits. The usual approach is to verify the logic and leave the code around it unverified. [Adopting it](#adopting-it) describes how.
+`vego` is experimental and supports only part of Go. It does not yet support calls through interfaces whose methods have no contract (which includes the interfaces of the standard library), methods of an interface that write what the interface value holds, calls of function values whose type has no contract, generic code, goroutines, arrays of strings or nested arrays, or package-level variables that are changed. [What is not supported](#what-is-not-supported) lists the main gaps. Code that does I/O usually runs into these limits. The usual approach is to verify the logic and leave the code around it unverified. [Adopting it](#adopting-it) describes how.
 
 ## Running it
 
@@ -3730,7 +3730,39 @@ func (h *histogram) Count(b byte) {
 
 A pointer to an element, such as `&h.counts[b]`, points to that element alone, and a callee that writes through it changes no other element. A pointer to such a struct converts to an interface or an error as any other pointer to a struct does, and the struct's footprint holds its arrays.
 
-A struct (or local value) can also hold an array of 1 to 8 non-zero-sized structs whose elements hold no state, own no memory, and hold no other unrolled array (`[3]item`, `[8]event`), or an array of 1 to 8 references (`[2]*Node`, `[5][]byte`, `[2]map[string]int`, `[2]io.Writer`, `[2]error`, `[2]func(...)`, excluding pointers to arrays). Indexing, slicing (`s.a[:]`), taking element addresses (`&s.a[i]`), calling pointer-receiver methods (`s.a[i].Reset()`), `range`, `Modifies s.a` / `Modifies s.a[i]`, and formulas (`s.a[i].f`, `|s.a|`, `within(s.a[:], s)`) are supported; comparing two arrays of structs or references with `==` or `=` is not supported.
+A struct or local value can also hold an array of 1 to 8 non-zero-sized structs or 1 to 8 references:
+
+```go
+type sample struct {
+	key int
+	val int
+}
+
+type window struct {
+	items [4]sample
+}
+
+// @Requires w != nil And 0 <= i < 4
+// @Modifies w.items[i]
+// @Ensures w.items'[i].val = v
+func (w *window) Put(i, v int) {
+	w.items[i].val = v
+}
+
+type branch struct {
+	key      int
+	children [2]*branch
+}
+
+// @Requires b != nil And b.children[0] != nil And b.children[1] != nil And b.children[0] != b.children[1]
+// @Modifies b.children[0]
+// @Ensures b.children[0].key' = k And b.children[1].key' = b.children[1].key
+func (b *branch) SetLeftKey(k int) {
+	b.children[0].key = k
+}
+```
+
+The struct elements must hold no state, own no memory, and hold no other unrolled array (`[3]item`, `[8]event`). The reference elements can be pointers (other than pointers to arrays), slices, maps, interface values, errors, or function values (`[2]*branch`, `[5][]byte`, `[2]map[string]int`, `[2]io.Writer`, `[2]error`, `[2]func(...)`). Indexing, slicing (`s.a[:]`), taking element addresses (`&s.a[i]`), calling pointer-receiver methods (`s.a[i].Reset()`), `range`, `Modifies s.a` and `Modifies s.a[i]`, and formulas (`s.a[i].f`, `|s.a|`, `within(s.a[:], s)`) are supported; comparing two arrays of structs or references with `==` or `=` is not supported.
 
 A struct that holds an array of strings, more than 8 structs or references, pointers to arrays, zero-sized structs, or stateful/owned structs, such as `[2]string`, is not supported yet:
 
@@ -3747,7 +3779,7 @@ func (n *names) First() (r string) {
 ```
 
 ```text
-vego: cannot verify First: parameter n has unsupported type *guide.names; guide.names holds an array of string in field list, and arrays in structs are supported only for elements that are numbers or booleans yet
+vego: cannot verify First: parameter n has unsupported type *guide.names; guide.names holds an array of string in field list, and arrays in structs are supported only for numbers, booleans, and up to 8 structs or references yet
 ```
 
 Use a slice instead.
@@ -3788,7 +3820,7 @@ Two parameters of type `*[N]T` are not assumed apart (unlike slices); state `apa
 
 ### What arrays do not support yet
 
-An array of anything other than numbers, booleans, or 1 to 8 stateless non-zero-sized structs is not supported:
+An array of anything other than numbers, booleans, 1 to 8 stateless non-zero-sized structs, or 1 to 8 references (excluding pointers to arrays) is not supported:
 
 ```go
 // @Ensures True
@@ -3799,7 +3831,7 @@ func Names() (r string) {
 ```
 
 ```text
-vego: cannot verify Names: names has unsupported type [2]string; [2]string is an array of string, and only arrays of numbers and booleans are supported yet; use a slice of string instead
+vego: cannot verify Names: names has unsupported type [2]string; [2]string is an array of string, and only arrays of numbers, booleans, and up to 8 structs or references are supported yet; use a slice of string instead
 ```
 
 These are not supported yet either, each with a message that names it:
@@ -4013,7 +4045,7 @@ The first, third, fourth, and fifth rows apply wherever the path ends. A path th
 
 To assign a field that holds a slice, pointer, map, or interface value, list the struct that contains it. A method that assigns `s.n` and writes `s.items[i]` needs `Modifies s.n, s.items`. A method that assigns `s.items` needs `Modifies s`.
 
-A struct can have a field of a type that `vego` does not support, such as a channel. Verified code cannot read or assign that field, but it is still part of the struct. Assigning the whole struct writes that field too. For a pointer `h` to such a struct, `*h = H{}` needs `Modifies h`, and entries for the other fields are not enough. A struct with a field that is an array of anything but numbers and booleans is the exception. It is not supported at all (see [Arrays in structs](#arrays-in-structs)).
+A struct can have a field of a type that `vego` does not support, such as a channel. Verified code cannot read or assign that field, but it is still part of the struct. Assigning the whole struct writes that field too. For a pointer `h` to such a struct, `*h = H{}` needs `Modifies h`, and entries for the other fields are not enough. A struct with a field that holds an unsupported array type is the exception. It is not supported at all (see [Arrays in structs](#arrays-in-structs)).
 
 ### Pointers to numbers, booleans, and strings
 
@@ -4149,7 +4181,7 @@ These are not supported:
 
 - pointers to arrays in interface values, errors, function or interface signatures, slice elements, map keys or values, package-level variables, or `@Owns` fields (see [Pointers to arrays](#pointers-to-arrays), and [Pointers to slices, maps, pointers, and interface values](#pointers-to-slices-maps-pointers-and-interface-values) for the other kinds);
 - formatting such a pointer, which `fmt` prints as an address; `%d` of `*p` formats the value;
-- such a pointer as a field of a value that `encoding/json` encodes or decodes, and decoding into one other than `&x` of a variable;
+- such a pointer as a field of a value that `encoding/json` encodes or decodes, and decoding into one other than `&x` of a variable, a field, or a non-numeric element;
 
 ### Pointers to slices, maps, pointers, and interface values
 
@@ -4235,7 +4267,7 @@ In an `Ensures`, `fresh(x)` means that the memory `x` refers to on return was al
 
 For two pointers to structs, `within(p, l)` means that `p` points to `l`'s struct itself or to a field of it. That struct or field has `p`'s struct type, or a type with the same fields, tags ignored. The field may be held directly or in a struct that `l`'s struct holds, but not behind a pointer. So `@Modifies l` covers a write through `p` when the `Requires` says `within(p, l)`. When `p` points to a struct whose size is not zero and `l`'s struct has no such place, `within(p, l)` is an error.
 
-`&x`, `&p.field`, and `&s[i]` are supported when the result points to a struct. Methods with pointer receivers can be called on variables, fields, and elements. For pointers to numbers, booleans, and strings, see [Pointers to numbers, booleans, and strings](#pointers-to-numbers-booleans-and-strings).
+`&x`, `&p.field`, and `&s[i]` are supported when the result points to a struct. Methods with pointer receivers can be called on variables, fields, and elements. For pointers to numbers, booleans, and strings, see [Pointers to numbers, booleans, and strings](#pointers-to-numbers-booleans-and-strings). For pointers to slices, maps, pointers, interface values, errors, and function values, see [Pointers to slices, maps, pointers, and interface values](#pointers-to-slices-maps-pointers-and-interface-values). For pointers to arrays, see [Pointers to arrays](#pointers-to-arrays).
 
 ### The address of a field in a formula
 
@@ -7968,7 +8000,7 @@ To indent, call `MarshalIndent` and write what it returns.
 
 ### Decoding a value
 
-Decode into `&x` for a variable `x` or a field `x`, or into a pointer to a struct. Bound the length of the data:
+Decode into `&x` for a variable, a field, or a non-numeric element `x`, or into a pointer to a struct. Bound the length of the data:
 
 ```go
 // @Requires |data| <= 1000000
@@ -8144,7 +8176,7 @@ func CreateRowErr(w http.ResponseWriter, req *http.Request) {
 vego: cannot verify CreateRowErr: calling Error on err would run the methods of an error whose origin is not known;
 only an error made by errors.New or fmt.Errorf, here or in a verified function, one that a contract vouches for, or
 one that holds a value of a type whose errors have a known origin, can be asked for its text; err is assigned
-json.NewDecoder(io.LimitReader(req.Body, 1 << 20)).Decode(&r) at json.go:206:12, a call whose errors nothing
+json.NewDecoder(io.LimitReader(req.Body, 1 << 20)).Decode(&r) at json.go:217:12, a call whose errors nothing
 vouches for
 ```
 
@@ -10951,7 +10983,7 @@ This table lists the most common messages.
 | `postcondition may not hold: P, in A.M used as B.M at ...` | The contract of the method of `A` does not imply that of `B`, or the method of a value you converted does not meet the contract of the interface. | Strengthen the contract of `A.M`, or weaken that of `B.M`. |
 | `index may be out of range` | The index is not proved to be in range. | Add a `Requires` clause or an invariant that bounds the index. |
 | `the conversion may panic: p may be shorter than [4]byte` | `[4]byte(p)` is not proved to have enough elements to copy. | Add a `Requires` clause that bounds `\|p\|`. See [Arrays](#arrays). |
-| `cannot verify F: x has unsupported type [2]string; [2]string is an array of string, and only arrays of numbers and booleans are supported yet; ...` | An array of another element type. | Use what the message suggests: a slice of the element type, or for an array of arrays one array indexed `i*N + j`. See [What arrays do not support yet](#what-arrays-do-not-support-yet). |
+| `cannot verify F: x has unsupported type [2]string; [2]string is an array of string, and only arrays of numbers, booleans, and up to 8 structs or references are supported yet; ...` | An array of another element type. | Use what the message suggests: a slice of the element type, or for an array of arrays one array indexed `i*N + j`. See [What arrays do not support yet](#what-arrays-do-not-support-yet). |
 | `addition may overflow int`, and similar | The result is not proved to fit its type. | Bound the inputs, or rearrange the expression. |
 | `loop invariant may not hold on entry` | The invariant is not proved before the first iteration. It is usually false there. | Fix the invariant or the code before the loop. |
 | `loop invariant may not be preserved` | An iteration may break the invariant, or the invariant is too weak. | Add the clause that the invariant depends on. |
@@ -10962,7 +10994,7 @@ This table lists the most common messages.
 | `precondition of F may not hold in an initialiser, where a verified function relies on it for what it writes: P` | An initialiser calls a verified function, or a function value or an interface value, outside its `Requires`. | Change the arguments, or check them in a function with a contract. See [Initialisers that call functions](#initialisers-that-call-functions). |
 | `cannot verify F: M panics when it fails, and its trusted contract holds only where the initialiser of a package-level variable calls it, ...` | A function such as `regexp.MustCompile` is called in a function, or in a function literal of an initialiser. | Call it in the initialiser of a package-level variable, or call the function that returns an error, as `regexp.Compile`, and check it. |
 | `code outside the package's verified code can call F (...), so it assumes ~held(mu), a lock clause of the invariant of ..., on entry, which its Requires contradicts; ...` | A function that runs under a lock is exported, a method with an exported name, or used as a value. | Keep it unexported, and call it only by name. See [A mutex beside what it guards](#a-mutex-beside-what-it-guards). |
-| `cannot verify F: x has its address taken at f.go:n; only a package-level variable of a struct type may have its address taken, ...` | `&x` of a variable that is not a struct. | Keep the value in a struct, or pass it by value. |
+| `cannot verify F: x has its address taken at f.go:n; only a package-level variable of a struct type, a number, a boolean, or a string may have its address taken, ...` | `&x` of a variable of another type, such as a slice or an array. | Keep the value in a struct, or pass it by value. |
 | `cannot verify F: lib.V is a struct variable of package lib whose address is taken, and reading or naming one of another package is not supported yet; ...` | A function reads or names such a variable of another package. | Call a function of that package, and list its state, as `@Modifies lib`. |
 | `the address of lib.V is let out here, but proofs in package lib rely on it being handed only to trusted functions that neither keep it nor run code that could be handed it` | A package of the build lets out the address of a struct variable whose address a proof relies on being closed. | Hand the address only to such trusted functions. See [When the address stays in place](#when-the-address-stays-in-place). |
 | `F has annotations, so each of its results needs a name` | A verified function has an unnamed or blank result. | Name every result in the signature. |
@@ -11138,7 +11170,7 @@ This table lists the most common messages.
 | `cannot verify F: it calls sort.Slice with v of type any, which is not a slice; ...` | The first argument of `sort.Slice` or `sort.SliceStable` does not have a slice type, so `vego` cannot tell what is sorted. | Pass the slice itself, or call `slices.SortFunc`. |
 ## What is not supported
 
-`vego` supports functions and methods over these types: the integer types, `bool`, `string`, `error`, the float types, arrays of numbers and booleans, structs, pointers to structs, to numbers, to booleans, and to strings, slices, maps with integer, string, or boolean keys, function types, and interface types. In the body it supports assignments, `if`, `switch` with `fallthrough`, `for` and `range` loops with `break` and `continue`, also with a label, `return`, `defer`, calls to named functions and methods, function literals that are called or deferred where they are written or bound to a variable that is only called, function values of named function types with a contract (see [Function values](#function-values)), calls through interface values of methods with a contract (see [Interfaces](#interfaces)), functions handed to a trusted function that calls them while it runs (see [Functions that a trusted function calls](#functions-that-a-trusted-function-calls)), and recursion. The built-ins `len`, `cap`, `min`, `max`, `new`, `make`, `append`, and `delete` are supported, and so are composite literals, slicing, and the arithmetic, comparison, shift, and bitwise operators.
+`vego` supports functions and methods over these types: the integer types, `bool`, `string`, `error`, the float types, arrays of numbers and booleans, arrays of 1 to 8 structs or references, structs, pointers to structs, to numbers, to booleans, to strings, to slices, to maps, to pointers, to interface values, to errors, to function values, and to arrays of numbers or booleans, slices, maps with integer, string, or boolean keys, function types, and interface types. In the body it supports assignments, `if`, `switch` with `fallthrough`, `for` and `range` loops with `break` and `continue`, also with a label, `return`, `defer`, calls to named functions and methods, function literals that are called or deferred where they are written or bound to a variable that is only called, function values of named function types with a contract (see [Function values](#function-values)), calls through interface values of methods with a contract (see [Interfaces](#interfaces)), functions handed to a trusted function that calls them while it runs (see [Functions that a trusted function calls](#functions-that-a-trusted-function-calls)), and recursion. The built-ins `len`, `cap`, `min`, `max`, `new`, `make`, `append`, and `delete` are supported, and so are composite literals, slicing, and the arithmetic, comparison, shift, and bitwise operators.
 
 A function that uses any of the following is reported as `cannot verify`:
 
@@ -11200,8 +11232,7 @@ A function that uses any of the following is reported as `cannot verify`:
 - a bound on how many times a function handed to a parameter under `calls` or `Calls` is called, so a sum or a count in a literal must be bounded in the literal (see [What the runs of a literal keep](#what-the-runs-of-a-literal-keep));
 - a call of `sort.Slice` or `sort.SliceStable` whose first argument does not have a slice type, such as an `any`, `nil`, or a pointer to an array (see [Sorting a slice of structs](#sorting-a-slice-of-structs));
 - goroutines, channels, and `select`;
-- arrays of anything but numbers and booleans, in a struct or not, and the other uses of arrays listed in [What arrays do not support yet](#what-arrays-do-not-support-yet);
-- pointers to anything other than a struct;
+- arrays other than numbers, booleans, and 1 to 8 structs or references, in a struct or not, and the other uses of arrays listed in [What arrays do not support yet](#what-arrays-do-not-support-yet);
 - reading or changing a package-level variable whose address the build takes and that is not a struct, a struct variable of another package whose address is taken, a variable that a directive or an assembly file names, an error variable that something changes, or a variable whose type can hold a function value, an interface value, an error, a channel, or an `unsafe.Pointer`, but for an interface type, a named function type with a contract, and a logger made by `log.New` (see [Package-level variables](#package-level-variables));
 - `copy` of slices of anything but numbers and booleans, and `copy` inside a larger expression (see [Copying between slices](#copying-between-slices));
 - in `encoding/json`, anything but `Marshal`, `MarshalIndent`, `Unmarshal`, and `json.NewEncoder(w).Encode(v)` and `json.NewDecoder(io.LimitReader(r, n)).Decode(&x)` written as one expression, and values that hold an interface value, a method that `encoding/json` would call, or one of the other types listed in [What is not supported in encoding/json](#what-is-not-supported-in-encodingjson);
@@ -11335,10 +11366,10 @@ A proof by `vego` depends on the following assumptions. Each concerns something 
 | `+`, `-`, `*`, `/`, `%` | arithmetic on mathematical integers; `/` and `%` round as in Go |
 | `MaxInt`, `MinInt`, `MaxInt8` ... `MaxUint64` | limits of the Go integer types |
 | `MaxAlloc` | the largest number of bytes in one allocation |
-| <code>&#124;A&#124;</code> | length of a slice, an array, or a string, or number of keys in a map |
+| <code>&#124;A&#124;</code> | length of a slice, an array, a pointer to an array, or a string, or number of keys in a map |
 | <code>&#124;b&#124;</code> | for a `strings.Builder` or a `bytes.Buffer`, or a pointer to one: what `b.Len()` returns, the bytes not yet read |
 | `A[i]`, `m[k]`, `p.f` | element, map value, field |
-| `*p`, `*p'`, `old(*p)` | what a pointer to a number, a boolean, or a string points to, at the call, on return, and on entry |
+| `*p`, `*p'`, `old(*p)` | what a pointer to a number, boolean, string, slice, map, pointer, interface value, error, function value, or array points to, at the call, on return, and on entry |
 | `a = b` | for two arrays of numbers or booleans: the same elements; refused for arrays of floats |
 | `A[lo:hi) <= x` | the comparison holds for every element from `lo` up to `hi` |
 | `Forall k in [a, b) : P`, `Exists k in [a, b] : P` | quantifiers over an interval |
@@ -11347,7 +11378,7 @@ A proof by `vego` depends on the following assumptions. Each concerns something 
 | <code>&#124;done&#124;</code>, `has(done, k)` | for a `Visited` name: the number of places the loop has passed before the current iteration, which is the number of iterations unless it deletes keys it has not reached; whether it passed `k` before it |
 | `"text"`, `nil` | a string; the nil pointer, error, function value, or interface value |
 | `'/'`, `'\n'` | the number of a character, as in Go |
-| `cap(A)` | the capacity of a slice |
+| `cap(A)` | the capacity of a slice, or the length of a pointer to an array |
 | `elemsize(A)` | the number of bytes of an element of a slice; 0 for values of size zero |
 | `ends(r)`, `unread(r)` | under the declaration that inputs end: the declaration covers the reader `r`; the declared bytes less what was read through `r` (see [Inputs that end](#inputs-that-end)) |
 | `A = nil`, `A != nil` | for a slice: whether it is nil, which <code>&#124;A&#124; = 0</code> is not |
@@ -11395,7 +11426,8 @@ Results are referred to by the names in the function's signature.
 
 | Form | Meaning |
 | --- | --- |
-| `Modifies p` | every field of the struct that `p` points to |
+| `Modifies p` | every field of the struct that `p` points to; for a pointer to a single value, a reference, or an array, what `p` points to |
+| `Modifies *p` | for a pointer to a slice, map, pointer, or interface value: what `*p` refers to |
 | `Modifies p.n` | the field `n`, if it holds a number, boolean, string, array, or struct |
 | `Modifies p.f` | if `f` is a pointer, slice, or map: what `f` refers to, not the field itself |
 | `Modifies A`, `Modifies s.items` | the elements of a slice, up to its capacity |
@@ -11416,8 +11448,8 @@ Results are referred to by the names in the function's signature.
 | `fresh(x, w)` | the same, except that what `x` refers to may also lie in the footprint of `w`, an interface value whose methods write behind it; more than one such value may follow, and `w` may be a variadic parameter of such values, read where a call writes each one out |
 | `within(a, b)` | `a` lies inside the memory of `b`; each is a pointer or a slice, and a slice includes its capacity; for an interface value `b`, `a` (also a map) lies in its footprint, and for a value that owns memory, in its struct or in what it owns |
 | `apart(a, b)` | the slices `a` and `b`, of one element type, share no memory up to their capacities; an array field stands for the slice of the whole array |
-| `apart(p, x)` | the pointer `p` to a number, a boolean, or a string is nil, or does not point into what `x` refers to: the struct that a pointer `x` points to, the array of a slice `x` up to its capacity, with the fields of its elements, or the value that another such pointer `x` points to |
-| `within(p, x)` | the pointer `p` to a number, a boolean, or a string is not nil and points to a field of the struct that `x` points to, to an element of an array that struct holds, to an element of the slice `x`, or a field of one, within its capacity, or into what `x` owns |
+| `apart(p, x)` | the pointer `p` to a number, a boolean, a string, or an array is nil, or does not point into what `x` refers to: the struct that a pointer `x` points to, the array of a slice `x` up to its capacity, with the fields of its elements, or the value that another such pointer `x` points to (inside a body, an operand may be `old(x)`) |
+| `within(p, x)` | the pointer `p` to a number, a boolean, a string, or an array is not nil and points to a field of the struct that `x` points to, to an element of an array that struct holds, to an element of the slice `x`, or a field of one, within its capacity, or into what `x` owns (inside a body, an operand may be `old(x)`) |
 
 ### Order of evaluation
 
