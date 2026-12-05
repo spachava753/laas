@@ -57,6 +57,87 @@ func ApartAtOnePosition(s *Shorts) {
 	keepsOther(&s.B, &s.C[0])
 }
 
+// ApartAtOnePositionReverse hands keepsOther an element and a place at one
+// position, in the opposite order.
+//
+// @Requires s != nil
+// @Modifies s.C
+// @Ensures s.B' = s.B
+func ApartAtOnePositionReverse(s *Shorts) {
+	keepsOther(&s.C[0], &s.B)
+}
+
+// PlaceNeqElement checks that a place and an element at colliding position
+// 2 compare unequal in both code and formulas (R3).
+//
+// @Requires s != nil
+// @Ensures result
+func PlaceNeqElement(s *Shorts) (result bool) {
+	p, q := &s.B, &s.C[0]
+	// @Assert p != q
+	return p != q
+}
+
+// OnlyPlace holds int16 places only, with B at position 2.
+type OnlyPlace struct {
+	A, B int16
+}
+
+// OnlyArr holds an int16 array only, with C[0] at position 0.
+type OnlyArr struct {
+	C [4]int16
+}
+
+// WithinOnlyPlace confirms that a place pointer lies within OnlyPlace and
+// []OnlyPlace, and an element pointer is apart from OnlyPlace (#arr in singleIn).
+//
+// @Requires op != nil And s != nil And |xs| > 0
+// @Ensures True
+func WithinOnlyPlace(op *OnlyPlace, s *Shorts, xs []OnlyPlace) {
+	p, q, e := &op.B, &xs[0].B, &s.C[0]
+	// @Assert within(p, op) And within(q, xs) And apart(e, op) And apart(e, xs)
+	_, _, _ = p, q, e
+}
+
+// WithinOnlyArr confirms that an element pointer lies within OnlyArr and
+// []OnlyArr, and a place pointer is apart from OnlyArr (#arr in singleIn).
+//
+// @Requires oa != nil And s != nil And |xs| > 0
+// @Ensures True
+func WithinOnlyArr(oa *OnlyArr, s *Shorts, xs []OnlyArr) {
+	p, q, pl := &oa.C[0], &xs[0].C[0], &s.B
+	// @Assert within(p, oa) And within(q, xs) And apart(pl, oa) And apart(pl, xs)
+	_, _, _ = p, q, pl
+}
+
+// ShortBag owns a slice of int16 elements (#arr in withinOwned).
+//
+// @Owns items
+type ShortBag struct {
+	items []int16
+}
+
+// pickShort returns a pointer into b's owned slice, hiding #arr behind its
+// contract's within(result, b).
+//
+// @Requires b != nil And |b.items| > 0
+// @Ensures within(result, b)
+func pickShort(b *ShortBag) (result *int16) {
+	return &b.items[0]
+}
+
+// WriteWithinOwnedShorts writes through a pointer known only by within(p, b),
+// whose #arr withinOwned forces true, preserving s.B at colliding position 2.
+//
+// @Requires b != nil And s != nil And |b.items| > 0
+// @Modifies b
+// @Ensures s.B' = s.B
+func WriteWithinOwnedShorts(b *ShortBag, s *Shorts) {
+	p := pickShort(b)
+	*p = 1
+	// @Assert *p = 1
+}
+
 // LoopKeepsElement writes s.B through a pointer in a loop and keeps s.C[0].
 //
 // @Requires s != nil And 0 <= n < 100

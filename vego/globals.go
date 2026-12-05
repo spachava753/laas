@@ -1219,6 +1219,9 @@ func (v *fnVerifier) knownConstantTerm(sink *state, known knownValue, leaf *logi
 // package-level variable that is not an error.
 func (e *specEnv) locateVariable(variable *types.Var, steps []logic.Step, when logic.When) (reached, error) {
 	spelled := e.v.spelling(variable)
+	if reachesArrayPointer(variable.Type(), nil) {
+		return reached{}, errors.New(arrayPointerRefusal(spelled, variable.Type()))
+	}
 	if e.v.groupNames != nil {
 		e.v.groupNames[variable] = true
 	}

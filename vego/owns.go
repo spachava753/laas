@@ -754,7 +754,9 @@ func (v *fnVerifier) partApartFromParams(st *state, t target, owner *types.Var) 
 				fact = logic.Or(logic.Eq(val[0], zero), logic.Eq(t.ref, zero), logic.Ne(val[0], t.ref))
 			}
 		case t.fp || t.row:
-		case isSlice(ot) && t.elem != nil && types.Identical(elemType(ot), t.elem):
+		case sliceLike(ot) && t.elem != nil && types.Identical(elemType(ot), t.elem):
+			fact = logic.Or(logic.Le(val[3], logic.IntLit(0)), logic.Eq(t.ref, zero), logic.Ne(val[0], t.ref), spans.Apart(t.span, v.extent(val, ot)))
+		case sliceLike(ot) && t.base != nil && holdsArrayInline(t.base.t, elemType(ot), map[string]bool{}):
 			fact = logic.Or(logic.Le(val[3], logic.IntLit(0)), logic.Eq(t.ref, zero), logic.Ne(val[0], t.ref), spans.Apart(t.span, v.extent(val, ot)))
 		default:
 			object, isPointer := pointee(ot)
@@ -877,13 +879,16 @@ func ownerHolding(owners map[types.Type]bool, t types.Type) types.Type {
 			if object, isPointer := pointee(t); isPointer && isSlice(ft) && holdsInline(elemType(ft), object, map[string]bool{}) {
 				return owner
 			}
-			// A pointer to a single value may point into what the field
-			// refers to, by memory and not by type (F3 of the design
-			// review of F42).
+			// A pointer to a single value or to an array may point into what
+			// the field refers to, by memory and not by type (F3 of the design
+			// review of F42; step 3d).
 			if object, isPointer := pointee(t); isPointer {
 				if _, boxed := isBox(object); boxed && mayLieIn(ft, t) {
 					return owner
 				}
+			}
+			if _, isArrPtr := arrayPointer(t); isArrPtr && mayLieIn(ft, t) {
+				return owner
 			}
 		}
 	}
@@ -952,6 +957,11 @@ func mayLieIn(ft, t types.Type) bool {
 		}
 		return holdsInline(memory, object, map[string]bool{})
 	case isSlice(t):
+		return holdsArrayInline(memory, elemType(t), map[string]bool{})
+	case sliceLike(t):
+		if isSlice(ft) && typeKey(elemType(ft).Underlying()) == typeKey(elemType(t).Underlying()) {
+			return true
+		}
 		return holdsArrayInline(memory, elemType(t), map[string]bool{})
 	}
 	return false

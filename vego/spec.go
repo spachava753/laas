@@ -890,6 +890,8 @@ func (e *specEnv) Path(name string, steps []logic.Step, when logic.When) (*logic
 		return logic.Len(found.val[0]), nil
 	case measured && found.constant == nil && isArray(found.typ):
 		return logic.IntLit(arrayLen(found.typ)), nil
+	case measured && found.constant == nil && sliceLike(found.typ):
+		return logic.IntLit(arrayLen(found.typ.Underlying().(*types.Pointer).Elem())), nil
 	case measured && found.constant == nil && isMap(found.typ):
 		return e.v.mapLen(found.sink, found.mem, found.typ, found.val[0]), nil
 	case measured && found.constant == nil && ownerLength(found.typ) != nil:
@@ -918,6 +920,12 @@ func (e *specEnv) Path(name string, steps []logic.Step, when logic.When) (*logic
 			return nil, fmt.Errorf("%s is an array of floats, which a formula cannot compare or use as a whole; name its elements", spell(name, steps))
 		}
 		return found.val[0], nil
+	}
+	if array, isArrPtr := arrayPointer(found.typ); isArrPtr {
+		if array.Len() == 0 {
+			return logic.Pair(found.val[0], nil), nil
+		}
+		return logic.Pair(found.val[0], found.val[1]), nil
 	}
 	if object, isPointer := pointee(found.typ); isPointer {
 		// Two pointers to values without size may or may not be equal, so
@@ -1249,8 +1257,8 @@ func (e *specEnv) elemSize(name string, steps []logic.Step, when logic.When) (*l
 			t = found.typ
 		}
 	}
-	if t == nil || !isSlice(t) {
-		return nil, fmt.Errorf("elemsize(%s): %s is not a slice; elemsize is the size of an element of a slice", what, what)
+	if t == nil || !sliceLike(t) {
+		return nil, fmt.Errorf("elemsize(%s): %s is not a slice or pointer to an array; elemsize is the size of an element", what, what)
 	}
 	return logic.IntLit(e.v.pass.TypesSizes.Sizeof(elemType(t))), nil
 }
@@ -1287,6 +1295,9 @@ func (e *specEnv) sliceOrAddress(name string, steps []logic.Step, last logic.Ste
 		}
 		return nil, fmt.Errorf("cap(%s): %s is a %s, whose capacity no contract speaks of; its length |%s| is what bounds what it can grow to",
 			what, what, types.TypeString(owner, nil), what)
+	case last.Cap && found.constant == nil && sliceLike(found.typ) && !isSlice(found.typ):
+		array, _ := arrayPointer(found.typ)
+		return logic.IntLit(array.Len()), nil
 	case last.Cap && (found.constant != nil || !isSlice(found.typ)):
 		return nil, fmt.Errorf("cap(%s): %s is not a slice; only a slice has a capacity", what, what)
 	case last.Cap:
@@ -1357,7 +1368,7 @@ func (e *specEnv) location(found reached) (ref, position *logic.Term, inMemory b
 			ref, at, offset, inMemory = cur[0], cur[1], e.v.fieldOffset(object, h.field), true
 		case h.field >= 0:
 			offset += e.v.fieldOffset(h.from, h.field)
-		case isSlice(h.from):
+		case sliceLike(h.from):
 			ref, at, offset, inMemory = cur[0], e.v.elementAt(cur, h.from, h.index), 0, true
 		default:
 			inMemory = false
@@ -1557,7 +1568,7 @@ func (e *specEnv) readyMade(name string, when logic.When) (*logic.Term, bool) {
 // the only thing that can differ between entry and return for a parameter.
 func reachesMemory(hops []hop, final types.Type) bool {
 	for _, h := range hops {
-		if _, viaPointer := pointee(h.from); viaPointer || (h.field < 0 && (isSlice(h.from) || isMap(h.from))) {
+		if _, viaPointer := pointee(h.from); viaPointer || h.deref || (h.field < 0 && (sliceLike(h.from) || isMap(h.from))) {
 			return true
 		}
 	}
@@ -1629,14 +1640,14 @@ func (e *specEnv) Relation(name string, paths []logic.Path) (*logic.Term, error)
 			// A pointer to a number, a boolean, or a string against a
 			// pointer to a struct, a slice, or another such pointer (F42);
 			// a pair without one is refused below.
-		case name == "apart" && (found[i].constant != nil || !isSlice(found[i].typ)):
-			return nil, fmt.Errorf("apart(%s, ...): %s is not a slice or a pointer to a number, a boolean, or a string; apart says that two slices share no memory, "+
+		case name == "apart" && (found[i].constant != nil || !sliceLike(found[i].typ)):
+			return nil, fmt.Errorf("apart(%s, ...): %s is not a slice, a pointer to an array, or a pointer to a number, a boolean, or a string; apart says that two slices share no memory, "+
 				"or that such a pointer does not point into a struct, a slice, or where another one points", spelled, spelled)
 		case name == "apart":
 		case name == "fresh" && found[i].constant == nil && isIface(found[i].typ):
 			// The states of an interface value lie at its home, which
 			// is new when what it holds is.
-		case found[i].constant != nil || (!isPointer && !isSlice(found[i].typ) && !isMap(found[i].typ)):
+		case found[i].constant != nil || (!isPointer && !sliceLike(found[i].typ) && !isMap(found[i].typ)):
 			if name == "fresh" {
 				return nil, fmt.Errorf("fresh(%s): %s is not a pointer, a slice, a map, or an interface value", spelled, spelled)
 			}
@@ -1690,7 +1701,7 @@ func (e *specEnv) Relation(name string, paths []logic.Path) (*logic.Term, error)
 	if name == "apart" && (isSinglePointer(found[0].typ) || isSinglePointer(found[1].typ)) {
 		return e.v.singleApart(found[0], found[1], spell(paths[0].Root, paths[0].Steps), spell(paths[1].Root, paths[1].Steps))
 	}
-	if name == "apart" && (!isSlice(found[0].typ) || !isSlice(found[1].typ)) {
+	if name == "apart" && (!sliceLike(found[0].typ) || !sliceLike(found[1].typ)) {
 		return nil, fmt.Errorf("apart(%s, %s): apart says that two slices share no memory, or that a pointer to a number, a boolean, or a string does not point "+
 			"into a struct, a slice, or where another one points; of two pointers to structs it is not supported yet",
 			spell(paths[0].Root, paths[0].Steps), spell(paths[1].Root, paths[1].Steps))
@@ -1749,14 +1760,17 @@ func (e *specEnv) Relation(name string, paths []logic.Path) (*logic.Term, error)
 			}
 		}
 		inside := logic.And(logic.Eq(first[0], outer[0]), spans.Inside(e.v.extent(first, found[0].typ), e.v.extent(outer, found[1].typ)))
-		if isSlice(found[0].typ) {
-			// A slice lies in the bytes of a struct only where the struct
-			// holds an array of its elements, which Go's types allow and
-			// nothing else does.
+		if sliceLike(found[0].typ) {
+			// A slice or a pointer to an array lies in the bytes of a struct
+			// only where the struct holds an array of its elements, which
+			// Go's types allow and nothing else does.
 			if outerObject, isPointer := pointee(found[1].typ); isPointer && !holdsArrayOf(outerObject, elemType(found[0].typ)) {
 				inside = logic.False()
 			}
-			return logic.Or(logic.Le(first[3], logic.IntLit(0)), inside, e.v.withinOwned(e.sink, found[0], found[1])), nil
+			if isSlice(found[0].typ) {
+				return logic.Or(logic.Le(first[3], logic.IntLit(0)), inside, e.v.withinOwned(e.sink, found[0], found[1])), nil
+			}
+			return logic.Or(logic.And(logic.Not(logic.Eq(first[0], logic.RefLit(0))), inside), e.v.withinOwned(e.sink, found[0], found[1])), nil
 		}
 		// A pointer to a struct inside a struct lies where a field of its
 		// type does: without unsafe, the bytes of the outer struct are its
@@ -1840,6 +1854,8 @@ type hop struct {
 	from  types.Type // the type the step applies to: a struct, a pointer to one, a slice, a string, or an error
 	field int        // -1 for an element
 	index *logic.Term
+	// deref is set for *p of a pointer to an array (arrayPointer).
+	deref bool
 	// assert is the type whose value an error holds, for err.(T).
 	assert types.Type
 }
@@ -1854,6 +1870,11 @@ func plan(t types.Type, steps []logic.Step, from *types.Package) ([]hop, types.T
 	spelled := ""
 	for _, step := range steps {
 		if step.Deref {
+			if array, ok := arrayPointer(t); ok {
+				hops = append(hops, hop{from: t, field: -1, deref: true})
+				t = array
+				continue
+			}
 			// *p reads the one field of the box p points to (ptrvalues.go).
 			pointer, isPointer := t.Underlying().(*types.Pointer)
 			switch {
@@ -1881,7 +1902,7 @@ func plan(t types.Type, steps []logic.Step, from *types.Package) ([]hop, types.T
 			if _, named := canonicalName(target); !named {
 				return nil, nil, fmt.Errorf("%s.(%s): %s is declared inside a function, and nothing tells it apart from another type there", spelled, step.Assert, step.Assert)
 			}
-			if _, ok := layoutOf(target); !ok || holdsArrayValue(target) {
+			if _, ok := layoutOf(target); !ok || holdsArrayValue(target) || reachesArrayPointer(target, nil) {
 				return nil, nil, fmt.Errorf("%s.(%s): values of %s are not supported", spelled, step.Assert, step.Assert)
 			}
 			hops = append(hops, hop{from: t, field: -1, assert: target})
@@ -1902,7 +1923,7 @@ func plan(t types.Type, steps []logic.Step, from *types.Package) ([]hop, types.T
 			case keyed:
 				hops = append(hops, hop{from: t, field: -1, index: step.Index})
 				_, t = mapParts(t)
-			case isSlice(t):
+			case sliceLike(t):
 				hops = append(hops, hop{from: t, field: -1, index: step.Index})
 				t = elemType(t)
 				if _, ok := elemLayout(t); !ok {
@@ -2000,6 +2021,11 @@ func (v *fnVerifier) follow(sink *state, mem memory, cur value, hops []hop) (val
 			}
 			cur = v.heldRead(reads, cur[0], h.assert)
 			ground = ground && !hasBound(cur[0])
+		case h.deref:
+			array, _ := arrayPointer(h.from)
+			slice := types.NewSlice(array.Elem())
+			elements, _ := v.view(reads, mem, cur, slice)
+			cur = value{logic.Subseq(elements, logic.IntLit(0), logic.IntLit(array.Len()))}
 		case h.field >= 0:
 			cur, _, _ = v.member(reads, mem, cur, h.from, h.field)
 		case isMap(h.from):
@@ -2008,7 +2034,7 @@ func (v *fnVerifier) follow(sink *state, mem memory, cur value, hops []hop) (val
 			}
 			cur = v.mapValue(reads, mem, h.from, cur[0], h.index)
 			ground = ground && !hasBound(h.index)
-		case isSlice(h.from):
+		case sliceLike(h.from):
 			// The array is known as long as the slice is, whatever the
 			// index.
 			cur, _ = v.element(reads, mem, cur, h.from, h.index)
@@ -2280,7 +2306,9 @@ func (v *fnVerifier) walkTarget(fn *funcInfo, m *modTarget, param *types.Var, ro
 			if inMemory {
 				cur.cells = cur.cells[lo:hi]
 			}
-		case isSlice(h.from):
+		case h.deref:
+			inMemory = false
+		case sliceLike(h.from):
 			first, inMemory = false, true
 			if !symbolic {
 				cur.ref, cur.at = cur.val[0], v.elementAt(cur.val, h.from, h.index)
@@ -2324,7 +2352,7 @@ func (v *fnVerifier) walkTarget(fn *funcInfo, m *modTarget, param *types.Var, ro
 		}
 		form.owner, form.typ = v.ownsMemory(object), final
 		t.single = true
-	case isSlice(final):
+	case sliceLike(final):
 		form.cells, form.elem, form.direct = v.cellsOf(elemType(final)), elemType(final), len(hops) == 0
 		if !symbolic {
 			t.ref = cur.val[0]
@@ -2395,7 +2423,12 @@ func (v *fnVerifier) walkTarget(fn *funcInfo, m *modTarget, param *types.Var, ro
 			form.owner, form.typ = true, types.NewPointer(final)
 		}
 		if !symbolic {
-			t.ref, t.span = cur.ref, spans.Bytes(logic.Add(cur.at, logic.IntLit(form.lo)), logic.Add(cur.at, logic.IntLit(form.hi)))
+			t.ref = cur.ref
+			if inStruct != nil && !isStructType(inStruct) {
+				t.span = spans.Elements(cur.at, logic.Add(cur.at, logic.IntLit(1)), v.pass.TypesSizes.Sizeof(inStruct))
+			} else {
+				t.span = spans.Bytes(logic.Add(cur.at, logic.IntLit(form.lo)), logic.Add(cur.at, logic.IntLit(form.hi)))
+			}
 			if inStruct != nil && isStructType(inStruct) {
 				t.base = ptrTo(v.structAt(inStruct, cur.ref, cur.at))
 			}
@@ -2608,7 +2641,7 @@ func (v *fnVerifier) singleIn(p, y reached, ps, ys string) (*logic.Term, error) 
 			return nil, fmt.Errorf("%s and %s point to values of two types, which are never one value, so there is nothing to state", ps, ys)
 		}
 		return logic.And(notNil, same, logic.Eq(pv[1], y.val[1]), logic.Eq(pv[2], y.val[2])), nil
-	case isSlice(y.typ):
+	case sliceLike(y.typ):
 		elem := elemType(y.typ)
 		// The pointer's position in the stretch of the slice, counted as
 		// the region it points into counts: an element at its index in an
@@ -2695,7 +2728,7 @@ func (v *fnVerifier) singleApart(x, y reached, xs, ys string) (*logic.Term, erro
 	if err != nil {
 		return nil, fmt.Errorf("apart(%s, %s): %v", xs, ys, err)
 	}
-	if isSinglePointer(y.typ) || isSlice(y.typ) {
+	if isSinglePointer(y.typ) || sliceLike(y.typ) {
 		return logic.Not(in), nil
 	}
 	return logic.Or(logic.Eq(y.val[0], logic.RefLit(0)), logic.Not(in)), nil

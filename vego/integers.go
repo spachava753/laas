@@ -80,6 +80,8 @@ func (v *fnVerifier) refuseTooLarge(pos token.Pos, t types.Type) {
 	decl := v.sizesOf()
 	if object, isPointer := pointee(t); isPointer && decl != nil {
 		t = object
+	} else if array, isArrPtr := arrayPointer(t); isArrPtr && decl != nil {
+		t = array
 	}
 	if !holdsArrayValue(t) {
 		return

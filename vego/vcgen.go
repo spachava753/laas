@@ -469,9 +469,6 @@ func (v *fnVerifier) enter() *state {
 	v.inputs[st.brk.Name] = true
 	st.assume(logic.Le(logic.IntLit(1), st.brk))
 	for i, param := range fn.params {
-		if holdsArrayPointer(param.Type()) {
-			v.unsupported(param.Pos(), arrayRefusal(rPointerToArray, param.Type()), arrayPointerRefusal("parameter "+param.Name(), param.Type()))
-		}
 		leaves, ok := layoutOf(param.Type())
 		if !ok && v.lenient {
 			continue
@@ -551,9 +548,6 @@ func (v *fnVerifier) enter() *state {
 		}
 	}
 	for _, result := range fn.results {
-		if holdsArrayPointer(result.Type()) {
-			v.unsupported(fn.obj.Pos(), arrayRefusal(rPointerToArray, result.Type()), arrayPointerRefusal("result "+result.Name(), result.Type()))
-		}
 		_, ok := layoutOf(result.Type())
 		if !ok && v.lenient {
 			continue
@@ -661,7 +655,7 @@ func (v *fnVerifier) findBoxed(body *ast.BlockStmt) map[*types.Var]bool {
 			// interior pointer, refused at the call (receiver).
 			// A pointer is passed as it is: only a value has its address
 			// taken by a method with a pointer receiver.
-			if _, isStruct := t.Underlying().(*types.Struct); !isStruct && !(boxable(t) && !isPointerType(t) && len(path) == 1) {
+			if _, isStruct := t.Underlying().(*types.Struct); !isStruct && !numberArray(t) && !(boxable(t) && !isPointerType(t) && len(path) == 1) {
 				break
 			}
 			if root := v.localRoot(sel.X); root != nil {

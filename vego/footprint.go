@@ -518,6 +518,9 @@ func (v *fnVerifier) directlyAt(val value, t types.Type, ref *logic.Term, positi
 		}
 		return in
 	}
+	if _, isArrPtr := arrayPointer(t); isArrPtr {
+		return inRange(val[0], v.extent(val, t))
+	}
 	switch u := t.Underlying().(type) {
 	case *types.Slice:
 		return inRange(val[0], v.extent(val, t))
@@ -686,6 +689,9 @@ func (v *fnVerifier) reachedBy(rel *logic.Term, val value, t types.Type) *logic.
 		// A hidden field is not reached through its struct (scoped.go).
 		return inRange(val[0], v.extent(val, t), v.hiddenOffsets(object)...)
 	}
+	if _, isArrPtr := arrayPointer(t); isArrPtr {
+		return inRange(val[0], v.extent(val, t))
+	}
 	switch u := t.Underlying().(type) {
 	case *types.Slice:
 		return inRange(val[0], v.extent(val, t))
@@ -710,6 +716,9 @@ func (v *fnVerifier) reachedBy(rel *logic.Term, val value, t types.Type) *logic.
 // not through an interface value or a function value.
 func holdsMemory(t types.Type) bool {
 	if _, isPointer := pointee(t); isPointer {
+		return true
+	}
+	if _, isArrPtr := arrayPointer(t); isArrPtr {
 		return true
 	}
 	switch u := t.Underlying().(type) {
@@ -1496,7 +1505,7 @@ func (v *fnVerifier) withinOwned(sink *state, x, y reached) *logic.Term {
 // until ownership in source.
 func (v *fnVerifier) structuralFootprint(sink *state, mem memory, val value, t types.Type) func(alloc *logic.Term, pos spans.Byte) (*logic.Term, []*logic.Term) {
 	switch {
-	case isSlice(t):
+	case sliceLike(t):
 		extent := v.extent(val, t)
 		return func(alloc *logic.Term, pos spans.Byte) (*logic.Term, []*logic.Term) {
 			return logic.And(logic.Lt(logic.IntLit(0), val[3]), logic.Eq(alloc, val[0]), extent.HoldsByte(pos)), nil

@@ -56,48 +56,153 @@ func Wrong(b *Block) {
 	p[2] = 7
 } // want `vego: postcondition may not hold: b\.Word'\[2\] = 1`
 
-// Param takes a pointer to an array.
-//
-// @Requires p != nil
-// @Ensures True
-func Param(p *[4]int) { // want `cannot verify Param: parameter p has type \*\[4\]int, a pointer to an array, and pointers to arrays are supported only in local variables yet`
-}
-
-// Result returns one.
-//
-// @Ensures True
-func Result() (r *[4]int) { // want `cannot verify Result: result r has type \*\[4\]int, a pointer to an array`
-	return new([4]int)
-}
-
-// Holder holds one in a field.
-type Holder struct {
-	P *[4]int
-}
-
-// Field stores one in a field.
-//
-// @Requires h != nil
-// @Modifies h
-// @Ensures True
-func Field(h *Holder) {
-	h.P = new([4]int) // want `field P has unsupported type \*\[4\]int`
-}
-
-// Captured is captured by a function literal.
-//
-// @Ensures True
-func Captured() {
-	p := new([4]int)
-	f := func() { p[0] = 1 } // want `p, which a function literal captures, has type \*\[4\]int, a pointer to an array`
-	f()
-}
-
-// Into converts one to an interface value.
+// Into converts a pointer to an array to an interface value.
 //
 // @Ensures True
 func Into() (r any) {
-	return new([4]int) // want `the value converted to any has type \*\[4\]int, a pointer to an array`
+	return new([4]int) // want `the value converted to any has type \*\[4\]int, which is or reaches a pointer to an array`
+}
+
+// IntoHolder converts a struct holding a pointer to an array to an interface
+// value (D4).
+//
+// @Ensures True
+func IntoHolder() (r any) {
+	return Holder{P: new([4]int)} // want `the value converted to any has type arrayptrs\.Holder, which is or reaches a pointer to an array`
+}
+
+// IntoHolderPtr converts a pointer to a struct holding a pointer to an array
+// to an interface value (D4).
+//
+// @Ensures True
+func IntoHolderPtr(h *Holder) (r any) {
+	return h // want `the value converted to any has type \*arrayptrs\.Holder, which is or reaches a pointer to an array`
+}
+
+var (
+	globalArrPtr *[4]int
+	globalHolder *Holder
+)
+
+// ReadGlobalArrPtr reads a package-level pointer to an array.
+//
+// @Ensures True
+func ReadGlobalArrPtr() (r *[4]int) {
+	return globalArrPtr // want `globalArrPtr has type \*\[4\]int, which is or reaches a pointer to an array`
+}
+
+// WriteGlobalHolder writes a package-level pointer to a struct reaching a
+// pointer to an array (D4).
+//
+// @Ensures True
+func WriteGlobalHolder(h *Holder) {
+	globalHolder = h // want `globalHolder has type \*arrayptrs\.Holder, which is or reaches a pointer to an array`
+}
+
+// SliceOfArrPtr takes a slice of pointers to arrays (refused by elemLayout).
+//
+// @Requires |xs| > 0
+// @Ensures True
+func SliceOfArrPtr(xs []*[4]int) (r *[4]int) {
+	return xs[0] // want `indexing a \[\]\*\[4\]int is not supported`
+}
+
+// MapOfArrPtr takes a map whose values are pointers to arrays.
+//
+// @Ensures True
+func MapOfArrPtr(m map[int]*[4]int) (r *[4]int) {
+	return m[0] // want `indexing a map\[int\]\*\[4\]int is not supported`
+}
+
+// ArrPtrFn is a named function type whose signature names *[4]int (refused
+// by signatureHoldsArray).
+//
+// @Requires p != nil
+// @Ensures True
+type ArrPtrFn func(p *[4]int)
+
+// HolderFn is a named function type whose signature reaches *[4]int through
+// *Holder (D4).
+//
+// @Requires h != nil
+// @Ensures True
+type HolderFn func(h *Holder)
+
+// CallArrPtrFn takes a function value whose signature names *[4]int.
+//
+// @Requires f != nil
+// @Ensures True
+func CallArrPtrFn(f ArrPtrFn) {
+	f(nil) // want `the contract of ArrPtrFn cannot be used: its signature takes or returns an array`
+}
+
+// CallHolderFn takes a function value whose signature reaches *[4]int (D4).
+//
+// @Requires f != nil
+// @Ensures True
+func CallHolderFn(f HolderFn) {
+	f(nil) // want `the contract of HolderFn cannot be used: its signature takes or returns an array`
+}
+
+// HolderIface is an interface whose method signature reaches *[4]int (D4).
+type HolderIface interface {
+	// @Requires h != nil
+	// @Ensures True
+	Take(h *Holder)
+}
+
+// CallHolderIface calls a method of an interface whose signature reaches
+// *[4]int (D4).
+//
+// @Requires x != nil And h != nil
+// @Ensures True
+func CallHolderIface(x HolderIface, h *Holder) {
+	x.Take(h) // want `the contract of HolderIface\.Take cannot be used: its signature takes or returns an array`
+}
+
+// ModifiesDeref lists *p in Modifies instead of p.
+//
+// @Requires p != nil
+// @Modifies *p // want `in Modifies annotation: Modifies names what a pointer points to by the pointer: write p, not \*p`
+// @Ensures True
+func ModifiesDeref(p *[4]int) {
+	p[0] = 1
+}
+
+// ZeroEq compares two pointers to zero-length arrays in code.
+//
+// @Ensures True
+func ZeroEq(p, q *[0]int) (r bool) {
+	return p == q // want `pointers to values of size zero may or may not be equal`
+}
+
+// ZeroEqFormula compares two pointers to zero-length arrays in a formula.
+//
+// @Ensures p = q // want `pointers to values of size zero may or may not be equal`
+func ZeroEqFormula(p, q *[0]int) {}
+
+// ZeroFresh claims new([0]int) is fresh (in Go it points to zerobase).
+//
+// @Ensures fresh(r)
+func ZeroFresh() (r *[0]int) {
+	return new([0]int) // want `vego: postcondition may not hold: fresh\(r\)`
+}
+
+// NilFresh claims a nil pointer to an array is fresh (D1).
+//
+// @Ensures fresh(r)
+func NilFresh() (r *[4]int) {
+	return nil // want `vego: postcondition may not hold: fresh\(r\)`
+}
+
+// NilWithin claims a nil pointer to an array lies within a block (D1).
+//
+// @Requires b != nil
+// @Ensures True
+func NilWithin(b *Block) {
+	var p *[4]uint32
+	// @Assert within(p, b) // want `vego: assertion may not hold: within\(p, b\)`
+	_ = p
 }
 
 // NilRangeWrite writes through a nil pointer to an array in a range over

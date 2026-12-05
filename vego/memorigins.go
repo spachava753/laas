@@ -358,7 +358,7 @@ func (v *fnVerifier) storePlace(e ast.Expr) (*types.Var, bool) {
 			}
 			e = x.X
 		case *ast.IndexExpr:
-			if t := v.info.TypeOf(x.X); isSlice(t) || isMap(t) {
+			if t := v.info.TypeOf(x.X); sliceLike(t) || isMap(t) {
 				return nil, true
 			}
 			e = x.X
@@ -1425,6 +1425,9 @@ func typeReaches(from, target types.Type, seen map[string]bool) bool {
 	case *types.Basic:
 		return u.Kind() == types.UnsafePointer
 	case *types.Pointer:
+		if arr, ok := u.Elem().Underlying().(*types.Array); ok && holdsArrayInline(target, arr.Elem(), map[string]bool{}) {
+			return true
+		}
 		return holdsInline(u.Elem(), target, map[string]bool{}) || holdsInline(target, u.Elem(), map[string]bool{}) || typeReaches(u.Elem(), target, seen)
 	case *types.Slice:
 		return holdsInline(u.Elem(), target, map[string]bool{}) || holdsArrayInline(target, u.Elem(), map[string]bool{}) || typeReaches(u.Elem(), target, seen)

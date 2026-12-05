@@ -211,7 +211,7 @@ func (v *fnVerifier) directTargets(fn *funcInfo, args map[*types.Var]value) []ta
 		}
 		t := param.Type()
 		switch {
-		case isSlice(t):
+		case sliceLike(t):
 			if cells := v.cellsOf(elemType(t)); len(cells) > 0 {
 				elem := elemType(t)
 				direct = append(direct, target{cells: cells, elem: elem, ref: val[0], span: v.extent(val, t)})

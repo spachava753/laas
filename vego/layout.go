@@ -311,15 +311,14 @@ func elemType(t types.Type) types.Type {
 }
 
 // arrayPointer reports whether a type is a pointer to an array of numbers
-// or booleans, and returns the array type (F42, step 3a). Such a pointer is
-// held as the slice of the whole array it points to: the array's
+// or booleans, and returns the array type (F42, steps 3a and 3d). Such a
+// pointer is held as the slice of the whole array it points to: the array's
 // reference, the position of its first element, and its length as length
 // and capacity, all four zero for nil. Every walk of what a value refers to
 // takes it for that slice, which refers to the same elements; Go reads it
 // otherwise in three ways, which the operations on it follow and not the
 // slice's: len and cap of a nil pointer are N, range over one without its
-// values runs N times, and every other use of a nil one panics. It is
-// supported in local variables only (arrayPointerWhy).
+// values runs N times, and every other use of a nil one panics.
 func arrayPointer(t types.Type) (*types.Array, bool) {
 	if t == nil {
 		return nil, false
@@ -339,15 +338,35 @@ func sliceLike(t types.Type) bool {
 	return ok || isSlice(t)
 }
 
-// holdsArrayPointer reports whether a value of the type is or holds a
-// pointer to an array, by value through structs.
-func holdsArrayPointer(t types.Type) bool {
+// reachesArrayPointer reports whether a value of the type is or can reach
+// a pointer to an array through structs, pointers, slices, maps, or arrays
+// (F42, step 3d: boundaries where pointers to arrays stay refused).
+func reachesArrayPointer(t types.Type, seen map[types.Type]bool) bool {
+	if t == nil {
+		return false
+	}
 	if _, ok := arrayPointer(t); ok {
 		return true
 	}
-	if u, ok := t.Underlying().(*types.Struct); ok {
+	if seen == nil {
+		seen = map[types.Type]bool{}
+	}
+	if seen[t] {
+		return false
+	}
+	seen[t] = true
+	switch u := t.Underlying().(type) {
+	case *types.Pointer:
+		return reachesArrayPointer(u.Elem(), seen)
+	case *types.Slice:
+		return reachesArrayPointer(u.Elem(), seen)
+	case *types.Array:
+		return reachesArrayPointer(u.Elem(), seen)
+	case *types.Map:
+		return reachesArrayPointer(u.Key(), seen) || reachesArrayPointer(u.Elem(), seen)
+	case *types.Struct:
 		for field := range u.Fields() {
-			if holdsArrayPointer(field.Type()) {
+			if field.Name() != "_" && reachesArrayPointer(field.Type(), seen) {
 				return true
 			}
 		}
@@ -356,10 +375,11 @@ func holdsArrayPointer(t types.Type) bool {
 }
 
 // arrayPointerRefusal is the message for a pointer to an array where it is
-// not supported: anywhere but in a local variable.
+// not supported: interface values, errors, function or interface signatures,
+// package-level variables, and slice or map elements.
 func arrayPointerRefusal(what string, t types.Type) string {
-	return fmt.Sprintf("%s has type %s, a pointer to an array, and pointers to arrays are supported only in local variables yet; "+
-		"pass or keep a slice of the array, as in p[:]", what, t)
+	return fmt.Sprintf("%s has type %s, which is or reaches a pointer to an array, and pointers to arrays are not supported there yet; "+
+		"use a slice of the array, as in p[:]", what, t)
 }
 
 // layoutOf lists the leaves of a type, and reports whether the type is
@@ -496,9 +516,10 @@ func elemLayout(t types.Type) ([]leaf, bool) {
 
 // fieldLayout is layoutOf for the type of a struct field. An array there is
 // modelled when its elements are numbers or booleans (numberArray), and
-// not otherwise.
+// not otherwise; a pointer to such an array is modelled as a slice
+// (arrayPointer).
 func fieldLayout(t types.Type) ([]leaf, bool) {
-	if _, ok := arrayPointer(t); ok || isArray(t) && !numberArray(t) {
+	if isArray(t) && !numberArray(t) {
 		return nil, false
 	}
 	return layoutOf(t)
@@ -562,6 +583,9 @@ func holdsArrayValue(t types.Type) bool {
 func heldReason(t types.Type) string {
 	if _, ok := layoutOf(t); !ok {
 		return "values of its type are not modelled"
+	}
+	if reachesArrayPointer(t, nil) {
+		return "an interface value or an error cannot hold or reach a pointer to an array yet"
 	}
 	if holdsArrayValue(t) {
 		return "an interface value or an error cannot hold an array yet"

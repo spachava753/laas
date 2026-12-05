@@ -74,7 +74,7 @@ func (v *fnVerifier) place(e ast.Expr) lvalue {
 			return lv
 		}
 		variable, ok := v.info.ObjectOf(e).(*types.Var)
-		if ok && variable.Pkg() != nil && variable.Parent() == variable.Pkg().Scope() && holdsArrayPointer(variable.Type()) {
+		if ok && variable.Pkg() != nil && variable.Parent() == variable.Pkg().Scope() && reachesArrayPointer(variable.Type(), nil) {
 			v.unsupported(e.Pos(), arrayRefusal(rPointerToArray, variable.Type()), arrayPointerRefusal(e.Name, variable.Type()))
 		}
 		switch {

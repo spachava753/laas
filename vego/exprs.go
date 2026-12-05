@@ -28,7 +28,7 @@ func (v *fnVerifier) variable(id *ast.Ident, st *state, guard []*logic.Term) val
 		return val
 	}
 	if variable != nil && variable.Pkg() != nil && variable.Parent() == variable.Pkg().Scope() {
-		if holdsArrayPointer(variable.Type()) {
+		if reachesArrayPointer(variable.Type(), nil) {
 			v.unsupported(id.Pos(), arrayRefusal(rPointerToArray, variable.Type()), arrayPointerRefusal(id.Name, variable.Type()))
 		}
 		if variable.Pkg() == v.pass.Pkg && v.isBoxedGlobal(variable) {
@@ -235,7 +235,7 @@ func (v *fnVerifier) evalAs(e ast.Expr, want types.Type, st *state, guard []*log
 		return v.eval(e, st, guard)
 	}
 	_, isPointer := pointee(want)
-	if !isError(want) && !isSlice(want) && !isPointer && !isMap(want) && !holdsCodeRef(want) {
+	if !isError(want) && !sliceLike(want) && !isPointer && !isMap(want) && !holdsCodeRef(want) {
 		v.unsupported(e.Pos(), withDetail(rOpNil, want.String()), fmt.Sprintf("nil of type %s is not supported", want))
 	}
 	return zeroValue(want)
@@ -401,6 +401,17 @@ func (v *fnVerifier) unary(e *ast.UnaryExpr, st *state, guard []*logic.Term) val
 		_, isStruct := t.Underlying().(*types.Struct)
 		if lit, ok := ast.Unparen(e.X).(*ast.CompositeLit); ok && isStruct {
 			return v.newObject(st, t, v.literal(lit, t, st, guard))
+		}
+		if lit, ok := ast.Unparen(e.X).(*ast.CompositeLit); ok && numberArray(t) {
+			array := t.Underlying().(*types.Array)
+			val := v.literal(lit, t, st, guard)
+			n := logic.IntLit(array.Len())
+			made := v.allocSlice(st, array.Elem(), nil, n, n)
+			if array.Len() > 0 {
+				only := v.cellsOf(array.Elem())[0]
+				st.storeRow(only.key, only.sort, made[0], val[0])
+			}
+			return made
 		}
 		return v.addressOf(e.X, st, guard)
 	}
@@ -805,11 +816,19 @@ func (v *fnVerifier) callExpr(e *ast.CallExpr, st *state, guard []*logic.Term) v
 		return value{result}
 	case builtin("new"):
 		t := v.info.TypeOf(e.Args[0])
-		if array, ok := t.Underlying().(*types.Array); ok && numberArray(t) && v.info.Types[e.Args[0]].IsType() {
-			// A new array of zeros, held as the slice of all of it
-			// (arrayPointer).
+		if array, ok := t.Underlying().(*types.Array); ok && numberArray(t) {
+			// A new array, held as the slice of all of it (arrayPointer).
+			v.refuseTooLarge(e.Pos(), t)
 			n := logic.IntLit(array.Len())
-			return v.allocSlice(st, array.Elem(), nil, n, n)
+			made := v.allocSlice(st, array.Elem(), nil, n, n)
+			if !v.info.Types[e.Args[0]].IsType() {
+				val := v.settled(st, guard, v.eval(e.Args[0], st, guard), t)
+				if array.Len() > 0 {
+					only := v.cellsOf(array.Elem())[0]
+					st.storeRow(only.key, only.sort, made[0], val[0])
+				}
+			}
+			return made
 		}
 		if _, isStruct := t.Underlying().(*types.Struct); !isStruct && !boxable(t) {
 			v.unsupported(e.Pos(), pointerClass(t), fmt.Sprintf("new(%s) is not supported; only structs, numbers, booleans, strings, slices, maps, pointers, interface values, errors, and functions can be pointed to", t))

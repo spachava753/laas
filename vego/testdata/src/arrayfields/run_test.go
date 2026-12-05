@@ -53,6 +53,13 @@ func TestPlaces(t *testing.T) {
 	if s.B == 1 {
 		t.Error("ElementChangedPlace: writing C[0] changed B")
 	}
+	s = &Shorts{B: 5}
+	if PlaceEqElement(s) {
+		t.Error("PlaceEqElement: &s.B == &s.C[0]")
+	}
+	if !PlaceNeqElement(s) {
+		t.Error("PlaceNeqElement: &s.B == &s.C[0]")
+	}
 	var x int16 = 4
 	keepsWithout(&x, &x)
 	if x == 4 {

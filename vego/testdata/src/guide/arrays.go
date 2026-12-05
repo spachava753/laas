@@ -179,7 +179,8 @@ func (b *block) setWord() {
 }
 
 // @Requires p != nil
-// @Ensures True
-func clearWords(p *[4]uint32) { // want `cannot verify clearWords: parameter p has type \*\[4\]uint32, a pointer to an array, and pointers to arrays are supported only in local variables yet; pass or keep a slice of the array, as in p\[:\]`
+// @Modifies p
+// @Ensures Forall i in [0, 4) : p'[i] = 0
+func clearWords(p *[4]uint32) {
 	*p = [4]uint32{}
 }

@@ -79,6 +79,8 @@ func (pv *pkgVerifier) assignedWhy(variable *types.Var) string {
 		return fmt.Sprintf("%s %s; package-level arrays that are changed are not supported yet", spelled, pv.ownChanges[variable])
 	case holdsArrayValue(t):
 		return fmt.Sprintf("%s %s; package-level variables that hold an array and are changed are not supported yet", spelled, pv.ownChanges[variable])
+	case reachesArrayPointer(t, nil):
+		return fmt.Sprintf("%s %s; package-level variables that hold or reach a pointer to an array and are changed are not supported yet", spelled, pv.ownChanges[variable])
 	}
 	if _, ok := layoutOf(t); !ok {
 		return fmt.Sprintf("%s has type %s, which is not supported%s", spelled, t, unsupportedHint(t))

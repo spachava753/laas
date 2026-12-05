@@ -72,6 +72,8 @@ func (pv *pkgVerifier) boxedWhy(variable *types.Var) string {
 		return fmt.Sprintf("%s %s; package-level arrays that are changed or sliced are not supported yet", spelled, pv.addressAt(variable))
 	case holdsArrayValue(t):
 		return fmt.Sprintf("%s %s; package-level structs that hold an array and whose address is taken are not supported yet", spelled, pv.addressAt(variable))
+	case reachesArrayPointer(t, nil):
+		return fmt.Sprintf("%s %s; package-level variables that hold or reach a pointer to an array and whose address is taken are not supported yet", spelled, pv.addressAt(variable))
 	case !isStructType(t) && !boxable(t):
 		return fmt.Sprintf("%s %s; only a package-level variable of a struct type, a number, a boolean, or a string may have its address taken, since pointers to anything "+
 			"else are not supported yet", spelled, pv.addressAt(variable))

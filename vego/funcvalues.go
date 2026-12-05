@@ -361,7 +361,7 @@ func (v *fnVerifier) canBeMet(entry *state) bool {
 	var made []*logic.Term
 	if len(listedHomes) > 0 {
 		for i, result := range fn.results {
-			if _, isPointer := pointee(result.Type()); (isPointer || isSlice(result.Type()) || isMap(result.Type())) && results[i] != nil && results[i][0].Op == logic.OpConst {
+			if _, isPointer := pointee(result.Type()); (isPointer || sliceLike(result.Type()) || isMap(result.Type())) && results[i] != nil && results[i][0].Op == logic.OpConst {
 				made = append(made, results[i][0])
 			}
 		}

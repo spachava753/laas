@@ -802,12 +802,15 @@ func (v *fnVerifier) ownKindOfAny(fl *ownFlow, e ast.Expr, f *ownFact) ownKind {
 		return base
 	case *ast.IndexExpr:
 		v.ownKindOf(fl, x.Index, f)
-		if t := v.info.TypeOf(x.X); isSlice(t) || isMap(t) {
+		if t := v.info.TypeOf(x.X); sliceLike(t) || isMap(t) {
 			v.ownKindOf(fl, x.X, f)
 			return ownKind{}
 		}
 		return v.ownKindOf(fl, x.X, f)
 	case *ast.SliceExpr:
+		if isArray(v.info.TypeOf(x.X)) {
+			return v.ownAddress(fl, x.X, f)
+		}
 		return v.ownKindOf(fl, x.X, f)
 	case *ast.StarExpr:
 		v.ownKindOf(fl, x.X, f)
@@ -1578,7 +1581,7 @@ func (v *fnVerifier) ownReturn(fl *ownFlow, ret *ast.ReturnStmt, f *ownFact) {
 					// interface value; a struct value that holds the part
 					// can only be a copy (F33 of the review of step 3a).
 					rt := v.fn.results[i].Type()
-					if _, isPointer := pointee(rt); isPointer || isSlice(rt) || isMap(rt) || isIface(rt) {
+					if _, isPointer := pointee(rt); isPointer || sliceLike(rt) || isMap(rt) || isIface(rt) {
 						fl.refuse(pos, rOwnsReturned, "%s returns memory that %s owns; say so with within(%s, %s) in an Ensures, or return a copy",
 							v.fn.obj.Name(), root.param.Name(), spelledResult(v.fn, i), root.param.Name())
 					} else {
@@ -1822,7 +1825,7 @@ func (v *fnVerifier) ownAddress(fl *ownFlow, e ast.Expr, f *ownFact) ownKind {
 	switch x := ast.Unparen(e).(type) {
 	case *ast.IndexExpr:
 		v.ownKindOf(fl, x.Index, f)
-		if t := v.info.TypeOf(x.X); isSlice(t) {
+		if t := v.info.TypeOf(x.X); sliceLike(t) {
 			return v.ownKindOf(fl, x.X, f)
 		}
 		return v.ownAddress(fl, x.X, f)

@@ -619,7 +619,12 @@ func (v *fnVerifier) forget(st *state, eff *effects) *state {
 		case at.mapType != nil:
 			t.ref = val[0]
 		case at.elem != nil:
-			t.ref, t.span = val[0], v.extent(val, types.NewSlice(at.elem))
+			if v.boxed[at.root] && isArray(at.root.Type()) {
+				n := logic.IntLit(arrayLen(at.root.Type()))
+				t.ref, t.span = val[0], v.extent(value{val[0], logic.IntLit(0), n, n}, types.NewSlice(at.elem))
+			} else {
+				t.ref, t.span = val[0], v.extent(val, types.NewSlice(at.elem))
+			}
 		default:
 			// The cells are counted from where the pointer points, which
 			// is where a single target starts.

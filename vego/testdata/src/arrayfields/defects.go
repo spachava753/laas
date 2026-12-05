@@ -198,3 +198,105 @@ func ConvertedElementKept(s *Hs) {
 	var r Resetter = &s.C[0]
 	r.Reset()
 } // want `vego: postcondition may not hold: s\.C'\[0\] = 5`
+
+// PlaceEqElement claims that a place and an element at colliding position
+// 2 are equal (R3).
+//
+// @Requires s != nil
+// @Ensures result
+func PlaceEqElement(s *Shorts) (result bool) {
+	p, q := &s.B, &s.C[0]
+	return p == q // want `vego: postcondition may not hold: result`
+}
+
+// PlaceEqElementFormula claims the same in a formula (R3).
+//
+// @Requires s != nil
+// @Ensures True
+func PlaceEqElementFormula(s *Shorts) {
+	p, q := &s.B, &s.C[0]
+	// @Assert p = q // want `vego: assertion may not hold: p = q`
+	_, _ = p, q
+}
+
+// ModifiesPlaceWritesElement writes s.C[0] under Modifies s.B despite both
+// lying at position 2 (R5).
+//
+// @Requires s != nil
+// @Modifies s.B
+func ModifiesPlaceWritesElement(s *Shorts) {
+	p := &s.C[0]
+	*p = 1 // want `vego: \*p is assigned, which ModifiesPlaceWritesElement may not modify`
+}
+
+// ModifiesElementWritesPlace writes s.B under Modifies s.C despite both
+// lying at position 2 (R5).
+//
+// @Requires s != nil
+// @Modifies s.C
+func ModifiesElementWritesPlace(s *Shorts) {
+	p := &s.B
+	*p = 1 // want `vego: \*p is assigned, which ModifiesElementWritesPlace may not modify`
+}
+
+// ModifiesPlaceWritesUnknown writes through a pointer within Shorts under
+// Modifies s.B, which does not cover s.C[0] at position 2 (R5).
+//
+// @Requires s != nil And within(p, s)
+// @Modifies s.B
+func ModifiesPlaceWritesUnknown(s *Shorts, p *int16) {
+	*p = 1 // want `vego: \*p is assigned, which ModifiesPlaceWritesUnknown may not modify`
+}
+
+// ElementWithinOnlyPlace claims an element pointer lies within a struct
+// holding only places (#arr in singleIn).
+//
+// @Requires s != nil And op != nil
+// @Ensures True
+func ElementWithinOnlyPlace(s *Shorts, op *OnlyPlace) {
+	p := &s.C[0]
+	// @Assert within(p, op) // want `vego: assertion may not hold: within\(p, op\)`
+	_ = p
+}
+
+// ElementWithinOnlyPlaceSlice claims the same for a slice of OnlyPlace.
+//
+// @Requires s != nil And |xs| > 0
+// @Ensures True
+func ElementWithinOnlyPlaceSlice(s *Shorts, xs []OnlyPlace) {
+	p := &s.C[0]
+	// @Assert within(p, xs) // want `vego: assertion may not hold: within\(p, xs\)`
+	_ = p
+}
+
+// PlaceWithinOnlyArr claims a place pointer lies within a struct holding
+// only an array (#arr in singleIn).
+//
+// @Requires s != nil And oa != nil
+// @Ensures True
+func PlaceWithinOnlyArr(s *Shorts, oa *OnlyArr) {
+	p := &s.B
+	// @Assert within(p, oa) // want `vego: assertion may not hold: within\(p, oa\)`
+	_ = p
+}
+
+// PlaceWithinOnlyArrSlice claims the same for a slice of OnlyArr.
+//
+// @Requires s != nil And |xs| > 0
+// @Ensures True
+func PlaceWithinOnlyArrSlice(s *Shorts, xs []OnlyArr) {
+	p := &s.B
+	// @Assert within(p, xs) // want `vego: assertion may not hold: within\(p, xs\)`
+	_ = p
+}
+
+// PlaceWithinOwnedShorts claims a place pointer lies within an owner of
+// []int16 (#arr in withinOwned).
+//
+// @Requires b != nil And s != nil
+// @Ensures True
+func PlaceWithinOwnedShorts(b *ShortBag, s *Shorts) {
+	p := &s.B
+	// @Assert within(p, b) // want `vego: assertion may not hold: within\(p, b\)`
+	_ = p
+}

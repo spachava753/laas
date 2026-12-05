@@ -94,18 +94,6 @@ func (v *fnVerifier) binary(op token.Token, x, y *logic.Term, t types.Type, pos 
 // clauses list is forgotten, and its postcondition is assumed. The callee's
 // body is never inspected, so an unannotated callee tells the caller nothing.
 func (v *fnVerifier) call(call *ast.CallExpr, st *state, guard []*logic.Term) []value {
-	// A pointer to an array stays in the function that holds it: no call
-	// takes or returns one (arrayPointer).
-	if sig, ok := v.info.TypeOf(call.Fun).Underlying().(*types.Signature); ok {
-		for _, tuple := range []*types.Tuple{sig.Params(), sig.Results()} {
-			for variable := range tuple.Variables() {
-				if holdsArrayPointer(variable.Type()) {
-					v.unsupported(call.Pos(), arrayRefusal(rPointerToArray, variable.Type()),
-						arrayPointerRefusal("a parameter or a result of "+types.ExprString(call.Fun), variable.Type()))
-				}
-			}
-		}
-	}
 	if lit := v.literalOf(call); lit != nil {
 		return v.callLiteral(call, lit, st, guard)
 	}
@@ -1091,7 +1079,7 @@ func (v *fnVerifier) apply(call *ast.CallExpr, fn *funcInfo, args map[*types.Var
 			// A write through what a trusted function returned that the
 			// caller may not make is reported with the function's name.
 			_, isPointer := pointee(sig.Results().At(i).Type())
-			if isSlice(sig.Results().At(i).Type()) || isPointer || isIface(sig.Results().At(i).Type()) || isMap(sig.Results().At(i).Type()) {
+			if sliceLike(sig.Results().At(i).Type()) || isPointer || isIface(sig.Results().At(i).Type()) || isMap(sig.Results().At(i).Type()) {
 				for _, leaf := range results[i] {
 					if leaf.Sort == logic.Ref && leaf.Op == logic.OpConst {
 						from := returned{fn: fn, result: i, call: name, at: call.Pos()}
@@ -1277,6 +1265,13 @@ func (v *fnVerifier) receiver(call *ast.CallExpr, recv *types.Var, st *state, gu
 	// is inside a struct, a slice, an array, or a package-level variable,
 	// and a pointer to it would be an interior pointer (A4 of the design
 	// review of F37).
+	if wantPointer && len(path) == 1 && numberArray(t) {
+		if !v.memArray(sel.X) {
+			v.unsupported(call.Pos(), pointerClass(t), fmt.Sprintf("calling %s takes the address of %s, which is an array that does not lie in memory",
+				sel.Sel.Name, types.ExprString(sel.X)))
+		}
+		return v.arrayHeader(sel.X, st, guard)
+	}
 	if wantPointer && len(path) == 1 && boxable(t) && !isPointerType(t) {
 		if id, ok := ast.Unparen(sel.X).(*ast.Ident); ok {
 			if variable, ok := v.info.ObjectOf(id).(*types.Var); ok && v.boxed[variable] && st.vals[variable] != nil {
@@ -1297,6 +1292,25 @@ func (v *fnVerifier) receiver(call *ast.CallExpr, recv *types.Var, st *state, gu
 		where := value{lv.ref, logic.Add(lv.at, logic.IntLit(lv.offset))}
 		for _, index := range path[:len(path)-1] {
 			field := t.Underlying().(*types.Struct).Field(index).Type()
+			if array, isArrPtr := arrayPointer(field); isArrPtr {
+				if _, _, ok := fieldLeaves(t, index); !ok {
+					v.unsupported(sel.Sel.Pos(), fieldClass(field), fmt.Sprintf("this field has type %s, which is not supported", field))
+				}
+				from, at := types.NewPointer(t), where
+				cur := v.readAt(st, guard, start, what, sel.Sel.Pos(), func(sink *state, mem memory) value {
+					read, _, _ := v.member(sink, mem, at, from, index)
+					return read
+				})
+				if wantPointer {
+					return cur
+				}
+				v.checkNil(st, guard, cur[0], sel.Pos())
+				slice := types.NewSlice(array.Elem())
+				return v.readAt(st, guard, start, what, sel.Pos(), func(sink *state, mem memory) value {
+					elements, _ := v.view(sink, mem, cur, slice)
+					return value{logic.Subseq(elements, logic.IntLit(0), logic.IntLit(array.Len()))}
+				})
+			}
 			object, isPointer := pointee(field)
 			if !isPointer {
 				where = value{where[0], logic.Add(where[1], logic.IntLit(v.fieldOffset(t, index)))}
@@ -1313,6 +1327,11 @@ func (v *fnVerifier) receiver(call *ast.CallExpr, recv *types.Var, st *state, gu
 			})
 			v.checkNil(st, guard, where[0], sel.Sel.Pos())
 			t = object
+		}
+		if wantPointer && numberArray(t) {
+			run := v.cellsOf(t)[0]
+			n := logic.IntLit(arrayLen(t))
+			return value{where[0], run.start(where[1]), n, n}
 		}
 		if wantPointer && boxable(t) && !isPointerType(t) {
 			// The embedded field the method is promoted from, which is
@@ -1357,9 +1376,15 @@ func (v *fnVerifier) receiver(call *ast.CallExpr, recv *types.Var, st *state, gu
 		cur, t = next, fieldType
 	}
 	object, havePointer := pointee(t)
+	array, haveArrPtr := arrayPointer(t)
+	havePointer = havePointer || haveArrPtr
 	switch {
 	case wantPointer == havePointer:
 		return cur
+	case wantPointer && where != nil && numberArray(t):
+		run := v.cellsOf(t)[0]
+		n := logic.IntLit(arrayLen(t))
+		return value{where[0], run.start(where[1]), n, n}
 	case wantPointer && where != nil && boxable(t) && !isPointerType(t):
 		// An embedded field of the struct a pointer points to, which is
 		// addressable since its type has a pointer method (F42).
@@ -1371,6 +1396,13 @@ func (v *fnVerifier) receiver(call *ast.CallExpr, recv *types.Var, st *state, gu
 			"calling %s takes the address of %s, which is not supported", sel.Sel.Name, types.ExprString(sel.X)))
 	}
 	v.checkNil(st, guard, cur[0], sel.Pos())
+	if haveArrPtr {
+		slice := types.NewSlice(array.Elem())
+		return v.readAt(st, guard, start, what, sel.Pos(), func(sink *state, mem memory) value {
+			elements, _ := v.view(sink, mem, cur, slice)
+			return value{logic.Subseq(elements, logic.IntLit(0), logic.IntLit(array.Len()))}
+		})
+	}
 	return v.readAt(st, guard, start, what, sel.Pos(), func(sink *state, mem memory) value {
 		return v.pointedIn(sink, mem, object, cur)
 	})
@@ -1396,6 +1428,12 @@ func (v *fnVerifier) contentFacts(mem memory, val value, t types.Type, brk *logi
 			return v.elementFacts(val[0], types.Typ[types.Uint8])
 		}
 	case *types.Pointer:
+		if arr, isArrPtr := arrayPointer(t); isArrPtr {
+			index := v.bound("k")
+			inRange := logic.And(logic.Le(logic.IntLit(0), index), logic.Lt(index, val[2]))
+			element, _ := v.element(nil, mem, val, t, index)
+			return logic.Forall(index, logic.Implies(inRange, v.wellFormed(element, arr.Elem(), brk)))
+		}
 		if !isPointer || !follow {
 			break
 		}

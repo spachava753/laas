@@ -941,28 +941,33 @@ func (v *fnVerifier) alloc(st *state, sized bool) *logic.Term {
 // slice of the array with the given length and capacity.
 func (v *fnVerifier) allocSlice(st *state, elem types.Type, elements []value, length, capacity *logic.Term) value {
 	noArrayElements(types.NewSlice(elem))
-	// An array of elements without size takes no memory and need not be
-	// apart from any other.
-	ref := v.alloc(st, v.pass.TypesSizes.Sizeof(elem) > 0)
-	cells, leaves := v.cellsOf(elem), mustLayout(elem)
-	zeroed := map[string]bool{}
-	for i, c := range cells {
-		if !zeroed[c.key] {
-			zeroed[c.key] = true
-			// The run of an array of a struct lies in the region of its
-			// elements, one position per element, whose zero is the
-			// element's and not the array's.
-			zero := zeroLeaf(leaves[i])
-			if c.isRun() {
-				zero = zeroLeaf(leaf{sort: c.sort})
+	// An array of elements without size, or of length zero, takes no memory
+	// and need not be apart from any other. A zero-capacity array holds no
+	// elements, so its allocation writes no row in memory (which could
+	// otherwise alias an existing allocation's reference).
+	zeroCap := capacity.Op == logic.OpIntLit && capacity.Big == nil && capacity.Val == 0
+	ref := v.alloc(st, v.pass.TypesSizes.Sizeof(elem) > 0 && !zeroCap)
+	if !zeroCap {
+		cells, leaves := v.cellsOf(elem), mustLayout(elem)
+		zeroed := map[string]bool{}
+		for i, c := range cells {
+			if !zeroed[c.key] {
+				zeroed[c.key] = true
+				// The run of an array of a struct lies in the region of its
+				// elements, one position per element, whose zero is the
+				// element's and not the array's.
+				zero := zeroLeaf(leaves[i])
+				if c.isRun() {
+					zero = zeroLeaf(leaf{sort: c.sort})
+				}
+				st.storeRow(c.key, c.sort, ref, logic.Fill(logic.IntLit(0), zero))
 			}
-			st.storeRow(c.key, c.sort, ref, logic.Fill(logic.IntLit(0), zero))
 		}
+		for i, element := range elements {
+			v.put(st, cells, ref, logic.IntLit(int64(i)*v.span(elem)), element)
+		}
+		v.noteBorn(st, ref, rowKeys(cells))
 	}
-	for i, element := range elements {
-		v.put(st, cells, ref, logic.IntLit(int64(i)*v.span(elem)), element)
-	}
-	v.noteBorn(st, ref, rowKeys(cells))
 	return value{ref, logic.IntLit(0), length, capacity}
 }
 
@@ -1187,7 +1192,7 @@ func (v *fnVerifier) parameterPath(st *state, guard []*logic.Term, w written) st
 			continue
 		}
 		t := param.Type()
-		if isSlice(t) {
+		if sliceLike(t) {
 			if v.quickly(st, guard, logic.Eq(w.ref, entry[0])) {
 				return ", as " + param.Name()
 			}
@@ -1310,7 +1315,7 @@ func (v *fnVerifier) writtenThrough(e ast.Expr) string {
 			e = x.X
 			continue
 		case *ast.IndexExpr:
-			if isSlice(v.info.TypeOf(x.X)) {
+			if sliceLike(v.info.TypeOf(x.X)) {
 				return types.ExprString(x.X)
 			}
 			e = x.X
@@ -1319,7 +1324,7 @@ func (v *fnVerifier) writtenThrough(e ast.Expr) string {
 			return types.ExprString(x.X)
 		}
 		t := v.info.TypeOf(e)
-		if _, isPointer := pointee(t); isPointer || isSlice(t) || isMap(t) || isIface(t) {
+		if _, isPointer := pointee(t); isPointer || sliceLike(t) || isMap(t) || isIface(t) {
 			return types.ExprString(e)
 		}
 		return ""

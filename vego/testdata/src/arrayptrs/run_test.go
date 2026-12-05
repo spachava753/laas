@@ -27,4 +27,32 @@ func TestDefects(t *testing.T) {
 	if NilRange() != 4 || NilLen() != 4 {
 		t.Error("a nil pointer to an array has no length 4")
 	}
+	a := &[4]int{5, 0, 0, 0}
+	TwoParamsMayAlias(a, a)
+	if a[0] == 5 {
+		t.Error("TwoParamsMayAlias: writing through aliased a kept b[0]")
+	}
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Error("NilRecvValueMethod(nil) did not panic")
+			}
+		}()
+		NilRecvValueMethod(nil)
+	}()
+	s2 := &Stack{items: []int{9, 0}}
+	PassOwnedSliceAsArrPtr(s2)
+	if s2.items[0] == 9 {
+		t.Error("PassOwnedSliceAsArrPtr: aliased array pointer kept its value")
+	}
+	bx := &Box{blk: &Block{Word: [4]uint32{9, 0, 0, 0}}}
+	PassOwnedStructArrPtr(bx)
+	if bx.blk.Word[0] == 9 {
+		t.Error("PassOwnedStructArrPtr: aliased block array kept its value")
+	}
+	bx2 := &Box{blk: &Block{Word: [4]uint32{9, 0, 0, 0}}}
+	PassOwnedStructSliceConv(bx2)
+	if bx2.blk.Word[0] == 9 {
+		t.Error("PassOwnedStructSliceConv: aliased block array slice conv kept its value")
+	}
 }

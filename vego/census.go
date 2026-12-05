@@ -542,9 +542,6 @@ func typeClassOf(t types.Type) refusal {
 // fieldClass is typeClass for the type of a field, where an array of
 // anything but numbers and booleans is not modelled (fieldLayout).
 func fieldClass(t types.Type) refusal {
-	if _, ok := arrayPointer(t); ok {
-		return arrayRefusal(rPointerToArray, t)
-	}
 	if isArray(t) {
 		return arrayRefusal(rTypeArrayStruct, t)
 	}

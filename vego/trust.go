@@ -1376,12 +1376,13 @@ func (v *fnVerifier) checkPrimed(fn *funcInfo, c *clause, path *logic.Node, chan
 				target{mapType: t}.regions(func(key string, _ logic.Sort) { read, own = append(read, cell{key: key}), append(own, false) })
 				_, t = mapParts(t)
 				inMemory, owned = false, false
-			case isSlice(t):
+			case sliceLike(t):
+				isArrPtr := !isSlice(t)
 				t = elemType(t)
 				if _, modelled := layoutOf(t); !modelled {
 					return
 				}
-				owned = i == 0
+				owned = i == 0 && !isArrPtr
 				elements(t, owned)
 				inMemory = true
 			case isString(t):
@@ -1417,6 +1418,8 @@ func (v *fnVerifier) checkPrimed(fn *funcInfo, c *clause, path *logic.Node, chan
 		for _, c := range v.cellsOf(object) {
 			read, own = append(read, c), append(own, false)
 		}
+	} else if _, isArrPtr := arrayPointer(t); isArrPtr && derefs == 1 {
+		elements(elemType(t), false)
 	}
 	if object, viaPointer := pointee(t); viaPointer && state != "" && state != lengthRead {
 		if u, isStruct := object.Underlying().(*types.Struct); isStruct {
@@ -1446,9 +1449,9 @@ func (v *fnVerifier) checkPrimed(fn *funcInfo, c *clause, path *logic.Node, chan
 	switch {
 	case isMap(t) && mapModelled(t):
 		target{mapType: t}.regions(func(key string, _ logic.Sort) { read, own = append(read, cell{key: key}), append(own, false) })
-	case isSlice(t):
+	case sliceLike(t):
 		if _, modelled := elemLayout(elemType(t)); modelled {
-			elements(elemType(t), len(steps.steps) == 0)
+			elements(elemType(t), len(steps.steps) == 0 && isSlice(t))
 		}
 	}
 	reached := false
