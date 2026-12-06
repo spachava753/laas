@@ -844,6 +844,9 @@ func wanted(targets []lvalue) []types.Type {
 // the string t when s is a []byte. Go copies them as memmove does, so when t
 // shares the array of s what is added is what t held before the write.
 func (v *fnVerifier) appendTo(call *ast.CallExpr, st *state, k func(*state, value)) {
+	if _, _, multi := multiArgCall(v.info, call); multi {
+		v.unsupported(call.Pos(), rCallMultiArgs, "a call with several results as the arguments of append is not supported yet; bind the results to variables first")
+	}
 	t := v.info.TypeOf(call)
 	elem := elemType(t)
 	if _, ok := elemLayout(elem); !ok {
@@ -1090,6 +1093,9 @@ func (v *fnVerifier) isCopy(e ast.Expr) bool {
 // src held before the write, also when the two share an array. The write
 // must be one the function may make, of the elements of dst it covers.
 func (v *fnVerifier) copyInto(call *ast.CallExpr, st *state) value {
+	if _, _, multi := multiArgCall(v.info, call); multi || len(call.Args) < 2 {
+		v.unsupported(call.Pos(), rCallMultiArgs, "a call with several results as the arguments of copy is not supported yet; bind the results to variables first")
+	}
 	dstType, srcType := v.info.TypeOf(call.Args[0]), v.info.TypeOf(call.Args[1])
 	elem := elemType(dstType)
 	if _, plain := plainElem(elem); !plain && !isOpaqueTypeParam(elem) {

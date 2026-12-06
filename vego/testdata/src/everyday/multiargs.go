@@ -3,6 +3,8 @@ package everyday
 import (
 	"errors"
 	"fmt"
+
+	"everydaylib"
 )
 
 // --- Helpers for g(f()) ---
@@ -308,4 +310,104 @@ func callFirst(fn UnitFn, n int) {
 // @Ensures True
 func MultiArgCycleCaught() {
 	callFirst(returnFnAndInt(MultiArgCycleCaught)) // want `cannot verify MultiArgCycleCaught`
+}
+
+// --- S2-2: Multi-value calls to builtins (delete, copy, append, min) ---
+
+// makeMapKeyPair returns (m, k).
+//
+// @Ensures out = m And key = k
+func makeMapKeyPair(m map[int]int, k int) (out map[int]int, key int) {
+	return m, k
+}
+
+// MultiArgDeleteRefused refuses delete(f()) without panicking (S2-2).
+//
+// @Modifies m
+// @Ensures True
+func MultiArgDeleteRefused(m map[int]int, k int) {
+	delete(makeMapKeyPair(m, k)) // want `a call with several results as the arguments of delete is not supported yet`
+}
+
+// makeSlicePair returns (a, b).
+//
+// @Ensures outA = a And outB = b
+func makeSlicePair(a, b []int) (outA, outB []int) {
+	return a, b
+}
+
+// MultiArgCopyRefused refuses copy(f()) without panicking (S2-2).
+//
+// @Modifies a
+// @Ensures True
+func MultiArgCopyRefused(a, b []int) {
+	copy(makeSlicePair(a, b)) // want `a call with several results as the arguments of copy is not supported yet`
+}
+
+// makeSliceElemPair returns (s, x).
+//
+// @Ensures out = s And v = x
+func makeSliceElemPair(s []int, x int) (out []int, v int) {
+	return s, x
+}
+
+// MultiArgAppendRefused refuses append(f()) without panicking (S2-2).
+//
+// @Modifies s
+// @Ensures True
+func MultiArgAppendRefused(s []int, x int) (r []int) {
+	return append(makeSliceElemPair(s, x)) // want `a call with several results as the arguments of append is not supported yet`
+}
+
+// MultiArgMinRefused refuses min(f()) cleanly (S2-2).
+//
+// @Ensures True
+func MultiArgMinRefused(x, y int) (r int) {
+	return min(makePair(x, y)) // want `a call with several results as the arguments of min is not supported yet`
+}
+
+// --- T2-1: Interface-to-interface conversion (ssa.ChangeInterface) in g(f()) ---
+
+type SubAdder interface {
+	TwoAdder
+	// @Ensures r = 0
+	Zero() (r int)
+}
+
+// makeSubAndInt returns (s, x).
+//
+// @Ensures out = s And n = x
+func makeSubAndInt(s SubAdder, x int) (out SubAdder, n int) {
+	return s, x
+}
+
+// takeTwoAdderAndInt takes (TwoAdder, int).
+//
+// @Ensures True
+func takeTwoAdderAndInt(a TwoAdder, n int) {}
+
+// MultiArgIfaceToIfaceRefused refuses implicit interface-to-interface conversion
+// (ssa.ChangeInterface) in g(f()), directly guarding evalMultiArgs (T2-1).
+//
+// @Ensures True
+func MultiArgIfaceToIfaceRefused(s SubAdder, x int) {
+	takeTwoAdderAndInt(makeSubAndInt(s, x)) // want `passing a result of makeSubAndInt\(s, x\) that converts from .*SubAdder to .*TwoAdder is not supported yet`
+}
+
+// --- T2-2: Cross-package trusted-call g(f()) cycle (callgraph.go bindArgsLoose) ---
+
+// returnIntAndCallback returns (0, fn) so the callback is in result 1.
+//
+// @Ensures n = 0 And (fn = nil -> f = nil)
+func returnIntAndCallback(fn everydaylib.Callback) (n int, f everydaylib.Callback) {
+	return 0, fn
+}
+
+// MultiArgTrustedCycleCaught catches a non-terminating cycle through a
+// cross-package trusted call g(f()), directly exercising bindArgsLoose tuple
+// expansion in handedCode (T2-2).
+//
+// @Ensures True
+func MultiArgTrustedCycleCaught() {
+	everydaylib.RunWith(returnIntAndCallback(MultiArgTrustedCycleCaught)) // want `cannot verify MultiArgTrustedCycleCaught`
 }

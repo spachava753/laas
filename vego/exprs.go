@@ -828,6 +828,9 @@ func (v *fnVerifier) callExpr(e *ast.CallExpr, st *state, guard []*logic.Term) v
 		}
 		return value{operand[3]}
 	case builtin("min"), builtin("max"):
+		if _, _, multi := multiArgCall(v.info, e); multi {
+			v.unsupported(e.Pos(), rCallMultiArgs, fmt.Sprintf("a call with several results as the arguments of %s is not supported yet; bind the results to variables first", ast.Unparen(e.Fun).(*ast.Ident).Name))
+		}
 		result := v.expr(e.Args[0], st, guard)
 		for _, arg := range e.Args[1:] {
 			other := v.expr(arg, st, guard)

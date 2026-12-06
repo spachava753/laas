@@ -14,3 +14,13 @@ func (b Box) Get() (r int) {
 }
 
 var ReadOnlyBox = Box{X: 7}
+
+// @Ensures True
+type Callback func()
+
+// RunWith runs fn if non-nil, ignoring n.
+func RunWith(n int, fn Callback) {
+	if fn != nil {
+		fn()
+	}
+}

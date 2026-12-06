@@ -630,6 +630,12 @@ func heldCode(t types.Type, seen map[types.Type]bool) string {
 				return what
 			}
 		}
+	case *types.Tuple:
+		for variable := range u.Variables() {
+			if what := heldCode(variable.Type(), seen); what != "" {
+				return what
+			}
+		}
 	}
 	return ""
 }
@@ -665,6 +671,12 @@ func holdsCode(t types.Type, seen map[types.Type]bool) bool {
 	case *types.Struct:
 		for field := range u.Fields() {
 			if holdsCode(field.Type(), seen) {
+				return true
+			}
+		}
+	case *types.Tuple:
+		for variable := range u.Variables() {
+			if holdsCode(variable.Type(), seen) {
 				return true
 			}
 		}

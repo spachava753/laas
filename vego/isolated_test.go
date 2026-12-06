@@ -3,7 +3,9 @@ package vego
 import (
 	"bytes"
 	"errors"
+	"go/ast"
 	"go/importer"
+	"go/parser"
 	"go/token"
 	"go/types"
 	"slices"
@@ -12,6 +14,8 @@ import (
 	"testing"
 	"unicode"
 	"unicode/utf8"
+
+	"golang.org/x/tools/go/analysis"
 )
 
 // isolatedHooks lists, for each package with a shipped entry that claims to
@@ -145,4 +149,68 @@ func TestIsolatedHooks(t *testing.T) {
 	_ = strconv.AppendInt(nil, 5, 10)
 	_ = utf8.RuneCountInString("aé") + utf8.RuneLen('é')
 	_ = unicode.IsSpace(' ')
+}
+
+// TestMultiArgIsolatedCall verifies that isolatedCall expands multi-value call
+// arguments (g(f())) when checking both holdsCode and concrete-to-interface
+// method conversions on every tuple slot (S2-1).
+func TestMultiArgIsolatedCall(t *testing.T) {
+	parallel(t)
+	fset := token.NewFileSet()
+	src := `package p
+
+import "fmt"
+
+type Shown struct{}
+
+func (Shown) String() string { return "shown" }
+
+type Plain struct{ N int }
+
+func pairShown() (int, Shown) { return 0, Shown{} }
+func pairPlain() (int, Plain) { return 0, Plain{} }
+
+func calls() {
+	_ = fmt.Sprint(pairShown())
+	_ = fmt.Sprint(pairPlain())
+}
+`
+	file, err := parser.ParseFile(fset, "p.go", src, 0)
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	info := &types.Info{
+		Types:      map[ast.Expr]types.TypeAndValue{},
+		Defs:       map[*ast.Ident]types.Object{},
+		Uses:       map[*ast.Ident]types.Object{},
+		Selections: map[*ast.SelectorExpr]*types.Selection{},
+	}
+	conf := types.Config{Importer: importer.ForCompiler(fset, "source", nil)}
+	pkg, err := conf.Check("p", fset, []*ast.File{file}, info)
+	if err != nil {
+		t.Fatalf("typecheck: %v", err)
+	}
+	pv := &pkgVerifier{
+		pass: &analysis.Pass{Fset: fset, Pkg: pkg, Files: []*ast.File{file}, TypesInfo: info},
+		info: info,
+	}
+	var calls []*ast.CallExpr
+	ast.Inspect(file, func(n ast.Node) bool {
+		if call, ok := n.(*ast.CallExpr); ok {
+			if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "Sprint" {
+				calls = append(calls, call)
+			}
+		}
+		return true
+	})
+	if len(calls) != 2 {
+		t.Fatalf("expected 2 Sprint calls, got %d", len(calls))
+	}
+	callee := info.Uses[calls[0].Fun.(*ast.SelectorExpr).Sel].(*types.Func)
+	if pv.isolatedCall(calls[0], callee) {
+		t.Errorf("isolatedCall(fmt.Sprint(pairShown())) = true, want false (Shown.String is not isolated)")
+	}
+	if !pv.isolatedCall(calls[1], callee) {
+		t.Errorf("isolatedCall(fmt.Sprint(pairPlain())) = false, want true (Plain has no exported methods)")
+	}
 }

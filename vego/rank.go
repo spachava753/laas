@@ -4382,19 +4382,19 @@ func (w *rankWalker) evalCall(call *ast.CallExpr, env *rankEnv) []rankSet {
 	// Builtin call.
 	if tv.IsBuiltin() {
 		id, _ := ast.Unparen(call.Fun).(*ast.Ident)
-		w.evalCallArgs(call, nil, env)
+		_, _, argTypes := w.evalCallArgs(call, nil, env)
 		if id != nil {
 			switch id.Name {
 			case "append":
 				// Reviewer reminder #1: EVERY append to a callable-reaching slice
 				// invalidates mutable callable containers (no unaliased exemption).
-				if len(call.Args) > 0 && sliceElemHoldsCode(w.pv.info.TypeOf(call.Args[0])) {
+				if len(argTypes) > 0 && sliceElemHoldsCode(argTypes[0]) {
 					w.invalidateMutableContainers(env, "append into callable-reaching slice")
 					return []rankSet{unboundedRankSet("append into callable-reaching slice")}
 				}
 				return []rankSet{zeroRankSet()}
 			case "copy":
-				if len(call.Args) > 0 && sliceElemHoldsCode(w.pv.info.TypeOf(call.Args[0])) {
+				if len(argTypes) > 0 && sliceElemHoldsCode(argTypes[0]) {
 					w.invalidateMutableContainers(env, "copy into callable-reaching slice")
 				}
 				return []rankSet{zeroRankSet()}

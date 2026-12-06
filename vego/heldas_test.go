@@ -76,4 +76,13 @@ func TestHeldAs(t *testing.T) {
 			t.Errorf("codeless(%s) = %v, want %v", tc.what, !got, !tc.holds)
 		}
 	}
+	// Tuples from multi-value calls (g(f())) must report code in any slot (S2-1).
+	plainTuple := types.NewTuple(types.NewVar(token.NoPos, nil, "", types.Typ[types.Int]), types.NewVar(token.NoPos, nil, "", plain))
+	codeTuple := types.NewTuple(types.NewVar(token.NoPos, nil, "", types.Typ[types.Int]), types.NewVar(token.NoPos, nil, "", callback))
+	if holdsCode(plainTuple, map[types.Type]bool{}) || heldCode(plainTuple, map[types.Type]bool{}) != "" {
+		t.Errorf("plain tuple reported as holding code")
+	}
+	if !holdsCode(codeTuple, map[types.Type]bool{}) || heldCode(codeTuple, map[types.Type]bool{}) == "" {
+		t.Errorf("tuple with callback field not reported as holding code")
+	}
 }

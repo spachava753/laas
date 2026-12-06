@@ -351,6 +351,9 @@ func (v *fnVerifier) havocEntry(st *state, t target, skipped *logic.Term, guarde
 // deleteKey executes delete(m, k), which does nothing when the key is absent
 // or the map is nil.
 func (v *fnVerifier) deleteKey(call *ast.CallExpr, st *state) {
+	if _, _, multi := multiArgCall(v.info, call); multi || len(call.Args) < 2 {
+		v.unsupported(call.Pos(), rCallMultiArgs, "a call with several results as the arguments of delete is not supported yet; bind the results to variables first")
+	}
 	t := v.info.TypeOf(call.Args[0])
 	if !isMap(t) || !mapModelled(t) {
 		v.unsupported(call.Pos(), mapClass(t), fmt.Sprintf("delete on a %s is not supported", t))

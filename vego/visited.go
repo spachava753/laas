@@ -385,6 +385,9 @@ type activeRange struct {
 // of the current iteration, which puts it in skip mode.
 func (v *fnVerifier) deletesOtherKeys(eff *effects, t types.Type, key *types.Var) bool {
 	for _, call := range eff.deletes {
+		if len(call.Args) < 2 {
+			return true
+		}
 		if mapOwner(v.info.TypeOf(call.Args[0])) != mapOwner(t) {
 			continue
 		}

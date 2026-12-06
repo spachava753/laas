@@ -1178,6 +1178,9 @@ func (v *fnVerifier) stmt(s ast.Stmt, st *state, c ctrl, k func(*state)) {
 			break
 		}
 		if isBuiltin(v.info, call, "delete") {
+			if _, _, multi := multiArgCall(v.info, call); multi || len(call.Args) < 2 {
+				v.unsupported(call.Pos(), rCallMultiArgs, "a call with several results as the arguments of delete is not supported yet; bind the results to variables first")
+			}
 			v.refuseWriteThroughAs(&ast.IndexExpr{X: call.Args[0], Index: call.Args[1]}, types.ExprString(call))
 			v.deleteKey(call, st)
 			break

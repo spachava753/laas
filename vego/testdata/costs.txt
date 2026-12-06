@@ -1856,21 +1856,27 @@ everyday	everyday.ForeignGlobalValMethod	2	120	0
 everyday	everyday.Grid2DValMethod	1	168	0
 everyday	everyday.LiteralValMethod	6	728	0
 everyday	everyday.LocalGlobalValMethod	6	491	0
+everyday	everyday.MultiArgAppendRefused	2	1111	0
+everyday	everyday.MultiArgCopyRefused	2	1948	0
 everyday	everyday.MultiArgCycleCaught	1	46	0
 everyday	everyday.MultiArgDefer	10	8523	0
+everyday	everyday.MultiArgDeleteRefused	2	773	0
 everyday	everyday.MultiArgErrorfRefused	1	46	0
 everyday	everyday.MultiArgErrorsIsRefused	1	46	0
 everyday	everyday.MultiArgFuncValue	9	5501	0
 everyday	everyday.MultiArgIfaceConvRefused	1	168	0
 everyday	everyday.MultiArgIfaceMethod	9	9601	0
+everyday	everyday.MultiArgIfaceToIfaceRefused	1	559	0
 everyday	everyday.MultiArgLiteral	4	2260	0
 everyday	everyday.MultiArgMemOriginPollutes	12	33794	0
 everyday	everyday.MultiArgMethod	8	4088	0
+everyday	everyday.MultiArgMinRefused	1	168	0
 everyday	everyday.MultiArgNested	6	4332	0
 everyday	everyday.MultiArgOwnsAliasRefused	3	2077	0
 everyday	everyday.MultiArgPlain	6	3113	0
 everyday	everyday.MultiArgPostcondFails	6	3217	0
 everyday	everyday.MultiArgPrecondFails	5	2270	0
+everyday	everyday.MultiArgTrustedCycleCaught	1	46	0
 everyday	everyday.MultiArgVariadic	13	17884	0
 everyday	everyday.MultiArgVariadicEmpty	5	2165	0
 everyday	everyday.NestedStructEq	2	5656	0
@@ -1914,6 +1920,7 @@ everyday	everyday.StructZeroPtrNilNeq	2	809	0
 everyday	everyday.StructZeroPtrNonNilNotUnequal	2	1498	0
 everyday	everyday.StructZeroPtrNonNilOpaque	2	1506	0
 everyday	everyday.StructZeroPtrTwoHeapStructs	4	880	0
+everyday	everyday.SubAdder.Zero	3	404	0
 everyday	everyday.SwitchBoxedPointer	4	958	0
 everyday	everyday.SwitchPointer	7	989	0
 everyday	everyday.SwitchSliceNil	5	943	0
@@ -1936,9 +1943,13 @@ everyday	everyday.exposeOwned	7	4649	0
 everyday	everyday.makeErrPair	9	4696	0
 everyday	everyday.makeFmtArgs	5	2008	0
 everyday	everyday.makeHolder	5	811	0
+everyday	everyday.makeMapKeyPair	3	296	0
 everyday	everyday.makePair	3	263	0
 everyday	everyday.makePoint	3	420	0
 everyday	everyday.makeSelfWrap	3	283	0
+everyday	everyday.makeSliceElemPair	4	2570	0
+everyday	everyday.makeSlicePair	5	5025	0
+everyday	everyday.makeSubAndInt	3	1018	0
 everyday	everyday.makeTargetAndVals	5	640	0
 everyday	everyday.makeTriple	4	412	0
 everyday	everyday.makeWrap	3	283	0
@@ -1946,6 +1957,7 @@ everyday	everyday.mutateInnerPtr	4	648	0
 everyday	everyday.mutateRuneSlice	5	1518	0
 everyday	everyday.recordInto	6	2780	0
 everyday	everyday.returnFnAndInt	3	93	0
+everyday	everyday.returnIntAndCallback	3	89	0
 everyday	everyday.returnIntAndGlobal	4	261	0
 everyday	everyday.returnTargetIntGlobal	6	747	0
 everyday	everyday.storeSecondInto	5	2181	0
@@ -1955,10 +1967,14 @@ everyday	everyday.swapPair	3	263	0
 everyday	everyday.takeAnyInt	1	559	0
 everyday	everyday.takeOwnerAndSlice	1	747	0
 everyday	everyday.takeStrInt	2	660	0
+everyday	everyday.takeTwoAdderAndInt	1	559	0
 everyday	everyday.the initialiser of localReadOnlyPoint	0	0	0
 everyday	everyday.the initialiser of sharedInner	0	0	0
 everyday	everyday.useStoreWithHolder	7	5687	0
+everyday	everydaylib.RunWith	1	154	0
 everydaylib	(everydaylib.Box).Get	2	141	0
+everydaylib	everydaylib.Callback	3	255	0
+everydaylib	everydaylib.RunWith	1	154	0
 everydaylib	everydaylib.the initialiser of ReadOnlyBox	0	0	0
 exits	exits.Between	3	1090	0
 exits	exits.BetweenSwapped	3	1089	0
@@ -5108,13 +5124,16 @@ isolatedg	isolatedg.Check	5	3691	0
 isolatedg	isolatedg.Formats	15	10837	0
 isolatedg	isolatedg.FormatsShown	15	10381	0
 isolatedg	isolatedg.Hands	16	12307	0
+isolatedg	isolatedg.HandsMulti	15	13638	0
 isolatedg	isolatedg.Logs	15	11245	0
 isolatedg	isolatedg.Plain	13	11234	0
 isolatedg	isolatedg.Upper	13	17095	0
 isolatedg	isolatedg.init of count, total	2	1059	0
+isolatedg	isolatedg.pairBox	4	343	0
 isolatedg	isolatedg.the initialiser of errCheck	1	51	0
 isolatedg	isolatedg.the initialiser of total	0	0	0
 isolatedg	isolatedq.Hand	1	384	0
+isolatedg	isolatedq.HandTwo	1	450	0
 isolatedg	isolatedq.Look	1	1014	0
 isolatedg	log.Print	1	2741	0
 isolatedg	strings.ToUpper	1	2096	0

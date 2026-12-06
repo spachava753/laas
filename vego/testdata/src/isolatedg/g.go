@@ -120,3 +120,22 @@ func Builds() (r string) {
 	count = total - 1
 	return b.String()
 }
+
+// pairBox returns (0, b) so the code-holding box is in result 1 of a tuple.
+//
+// @Ensures n = 0 And out = b
+func pairBox(b *isolatedq.BoxStr) (n int, out *isolatedq.BoxStr) {
+	return 0, b
+}
+
+// HandsMulti hands an isolated entry a box holding a function through a
+// multi-value call g(f()) while the invariant is broken (S2-1).
+//
+// @Requires b != nil
+// @Modifies count
+// @Ensures True
+func HandsMulti(b *isolatedq.BoxStr) {
+	count = total
+	isolatedq.HandTwo(pairBox(b)) // want `vego: invariant of count, total may not hold before the call to HandTwo, which may assume it: count < total`
+	count = total - 1
+}

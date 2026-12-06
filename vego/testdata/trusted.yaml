@@ -2537,10 +2537,22 @@ trusted:
     isolated: true
     modifies: []
 
+  isolatedq.HandTwo:
+    reason: Test helper that runs what b holds, and nothing else.
+    requires: ["b != nil"]
+    runs: [b]
+    isolated: true
+    modifies: []
+
   isolatedq.Look:
     reason: Test helper that reads b and runs nothing.
     requires: ["b != nil"]
     isolated: true
+    modifies: []
+
+  everydaylib.RunWith:
+    reason: Test helper that calls fn when non-nil and changes nothing itself.
+    runs: [fn]
     modifies: []
 
   hiddenlookq.Look:

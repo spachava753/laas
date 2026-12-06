@@ -586,12 +586,23 @@ func (pv *pkgVerifier) isolatedCall(call *ast.CallExpr, callee *types.Func) bool
 	// its type, which it may run, as fmt runs String and the Write of the
 	// writer it prints to: each must be isolated too.
 	sig := callee.Type().(*types.Signature)
-	args := call.Args
-	if pv.methodExpression(call) && len(args) > 0 {
-		// The receiver is the first argument, and no parameter.
-		args = args[1:]
+	var argTypes []types.Type
+	if _, tuple, multi := multiArgCall(pv.info, call); multi {
+		argTypes = make([]types.Type, tuple.Len())
+		for i := range tuple.Len() {
+			argTypes[i] = tuple.At(i).Type()
+		}
+	} else {
+		argTypes = make([]types.Type, len(call.Args))
+		for i, arg := range call.Args {
+			argTypes[i] = pv.info.TypeOf(arg)
+		}
 	}
-	for i, arg := range args {
+	if pv.methodExpression(call) && len(argTypes) > 0 {
+		// The receiver is the first argument, and no parameter.
+		argTypes = argTypes[1:]
+	}
+	for i, t := range argTypes {
 		param := sig.Params().Len() - 1
 		if i < param || !sig.Variadic() {
 			param = min(i, sig.Params().Len()-1)
@@ -603,7 +614,6 @@ func (pv *pkgVerifier) isolatedCall(call *ast.CallExpr, callee *types.Func) bool
 		if sig.Variadic() && param == sig.Params().Len()-1 && !call.Ellipsis.IsValid() {
 			want = want.(*types.Slice).Elem()
 		}
-		t := pv.info.TypeOf(arg)
 		if !isIface(want) || t == nil || isIface(t) {
 			continue
 		}
