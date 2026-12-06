@@ -114,6 +114,22 @@ func F[T, U any](
 		}
 	})
 
+	t.Run("unknown region fails closed", func(t *testing.T) {
+		unk := regionMeta{key: "unregistered", unknown: true, hasTypeParam: true}
+		mapReg := regionMeta{key: "map map[K]V#val", isMap: true, hasTypeParam: true}
+		concMapReg := regionMeta{key: "map map[string]int#val", isMap: true, hasTypeParam: false}
+		elemReg := regionMeta{key: "elem int", addressable: true, cellType: types.Typ[types.Int]}
+		if !regionsMayOverlap(unk, mapReg) || !regionsMayOverlap(mapReg, unk) {
+			t.Errorf("unknown region must fail closed against generic map region (S1-6)")
+		}
+		if !regionsMayOverlap(unk, concMapReg) || !regionsMayOverlap(concMapReg, unk) {
+			t.Errorf("unknown region must fail closed against concrete map region (S1-6)")
+		}
+		if !regionsMayOverlap(unk, elemReg) || !regionsMayOverlap(elemReg, unk) {
+			t.Errorf("unknown region must fail closed against non-map region (S1-6)")
+		}
+	})
+
 	t.Run("constraints", func(t *testing.T) {
 		pkg := typecheckTestSrc(t, `package p
 type Stringer interface { String() string }

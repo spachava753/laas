@@ -142,13 +142,16 @@ func (v *fnVerifier) materialize(name string, sort logic.Sort) {
 	}
 	if len(e.written) > 0 {
 		flat := !sort.Elem().IsSeq()
-		rm, ok := lookupRegion(key)
-		overlaps := !ok
-		if ok {
-			for _, wm := range e.written {
-				if regionsMayOverlap(wm, rm) {
-					overlaps = true
-					break
+		overlaps := false
+		if !isVarRegion(key) {
+			rm, ok := lookupRegion(key)
+			overlaps = !ok
+			if ok {
+				for _, wm := range e.written {
+					if regionsMayOverlap(wm, rm) {
+						overlaps = true
+						break
+					}
 				}
 			}
 		}

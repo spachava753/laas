@@ -1850,6 +1850,7 @@ func (v *fnVerifier) havoc(st *state, t target, guard []*logic.Term) {
 	case t.mapType != nil && t.key != nil:
 		v.havocEntry(st, t, skipped, len(guard) > 0)
 	case t.mapType != nil:
+		v.registerMapRegions(t.mapType)
 		owner := mapOwner(t.mapType)
 		var writtenKeys []string
 		t.regions(func(key string, sort logic.Sort) {

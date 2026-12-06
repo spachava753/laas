@@ -2802,6 +2802,7 @@ genericfn	genericfn.Swap	13	9936	0
 genericfn	genericfn.SwitchComparable	7	856	0
 genericfn	slices.Sort	1	5294	0
 genericfnbad	(*genericfnbad.Box[T]).Get	0	0	0
+genericfnbad	(net/http.Header).Del	1	6058	0
 genericfnbad	encoding/json.Marshal	1	3404	0
 genericfnbad	fmt.Sprintf	1	4468	0
 genericfnbad	genericfnbad.AliasParamConcrete	5	4796	0
@@ -2826,6 +2827,7 @@ genericfnbad	genericfnbad.ClobberViaNamedConv	4	2318	0
 genericfnbad	genericfnbad.CopyAlias	3	19510	1
 genericfnbad	genericfnbad.FalseApartStruct	2	841	0
 genericfnbad	genericfnbad.FmtT	1	220	0
+genericfnbad	genericfnbad.HavocMapViaTrusted	7	381895	4
 genericfnbad	genericfnbad.JsonT	1	111	0
 genericfnbad	genericfnbad.MakeSliceApart	8	2831	0
 genericfnbad	genericfnbad.MaybeNew	5	1121	0

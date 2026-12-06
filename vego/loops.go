@@ -681,6 +681,9 @@ func (v *fnVerifier) forget(st *state, eff *effects) *state {
 				t.base = ptrTo(v.structAt(struct_, val[0], val[1]))
 			}
 		}
+		if t.mapType != nil {
+			v.registerMapRegions(t.mapType)
+		}
 		t.regions(func(key string, sort logic.Sort) {
 			if regions[key] == nil {
 				// The count of a map is one number for each map; every

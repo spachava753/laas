@@ -491,6 +491,7 @@ type regionMeta struct {
 	mapKey       types.Type
 	mapElem      types.Type
 	isState      bool
+	unknown      bool       // set for unregistered fallback keys; always fails closed (S1-6)
 	holder       types.Type // enclosing struct type for struct-field regions; nil for elem/place
 	fieldName    string
 	cellType     types.Type // Go type of the value stored in the region
@@ -691,6 +692,9 @@ func regionsMayOverlap(w, r regionMeta) bool {
 	if w.isState || r.isState {
 		return false
 	}
+	if w.unknown || r.unknown {
+		return true
+	}
 	if !w.hasTypeParam && !r.hasTypeParam {
 		return false
 	}
@@ -753,7 +757,7 @@ func (v *fnVerifier) havocOverlapping(st *state, writtenKeys []string, ref *logi
 		if wm, ok := lookupRegion(wk); ok {
 			wms = append(wms, wm)
 		} else {
-			wms = append(wms, regionMeta{key: wk, hasTypeParam: true})
+			wms = append(wms, regionMeta{key: wk, unknown: true, hasTypeParam: true})
 		}
 	}
 	e := v.fresh("gepoch", logic.Int)

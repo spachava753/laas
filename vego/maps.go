@@ -225,6 +225,7 @@ func isZero(held *logic.Term, lf leaf) *logic.Term {
 
 // newMap creates an empty map and returns it.
 func (v *fnVerifier) newMap(st *state, t types.Type) value {
+	v.registerMapRegions(t)
 	ref := v.alloc(st, true)
 	_, elem := mapParts(t)
 	leaves, _ := layoutOf(elem)

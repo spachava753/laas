@@ -3,6 +3,7 @@ package genericfnbad
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"sort"
 )
 
@@ -461,3 +462,16 @@ func MaybeSlicePolarity[T any](s []T) (r []T, ok bool) {
 func MakeSliceApart[T any](s []T) (r []T) {
 	return make([]T, 1) // want `postcondition may not hold: apart\(r, s\)`
 }
+
+// --- S1-6: Trusted map havoc + fail-closed unknown region fallback ---
+
+// HavocMapViaTrusted modifies h (http.Header, underlying map[string][]string,
+// never read/written directly before this call) via a shipped trusted method
+// (v.havoc mapType branch) beside m2 map[K]V (S1-6).
+//
+// @Requires h != nil And m2 != nil
+// @Modifies h
+// @Ensures m2'[k] = m2[k]
+func HavocMapViaTrusted[K comparable, V any](h http.Header, m2 map[K]V, k K) {
+	h.Del("X")
+} // want `postcondition may not hold: m2'\[k\] = m2\[k\]`
