@@ -10,51 +10,50 @@ Not a target: numerical, scientific, graphics, and machine-learning code, where 
 
 Design choices should be judged against the first group. A feature that only helps the second can wait.
 
-## What stops vego on real code: the census (F41, rerun after F44 and F45)
+## What stops vego on real code: the census (F41, rerun after F47)
 
-Measured on 2026-12-05 after F42 (pointers, append-in-a-loop, `json.Unmarshal`, arrays in structs and non-local `*[N]T`), F43 (census speedups and recursion-class accuracy; see The census under By area), F45 (package-level variables: `hiddenInitCode` precision, code-holding globals, changed/addressed arrays, struct/array field targets in package state and callbacks, and zero-ref fixed skipping; see Package-level variables), and F44 (value-rank stratification across values, immutable-field footprints, rank-aware call graph, and strictly scoped `*bufio.Writer` conversions; see A measure across values (F44)): every function with a body of four corpora was looked at as if it carried `// @Ensures True`, nothing was proved, and every refusal it met was recorded by its class, past the first. A function that gets through met no refusal on the weakest contract; it is not verified, and the obligations of its body (bounds, nil, overflow, sizes) were not judged. The census ran as a project that declares `sizes` (256 GB) and `inputs` (1 TB), the trial under its own trust file. Each later feature reruns it (`TRIAL=DIR vego/census-all.sh LAAS VEGOCENSUS OUTDIR`, which runs `vego/census.sh` over the four corpora like for like, with the lists `census.list`, `census-laas.list`, `census-trial.list`, and `census-std.list` and F41's skip pattern and bounds, then `go run ./cmd/vegocensus summary`) to show what it bought; the whole summary of this run, with every greedy order per corpus and per module, is `vego/census-summary.md`.
+Measured on 2026-12-05 after F42 (pointers, append-in-a-loop, `json.Unmarshal`, arrays in structs and non-local `*[N]T`), F43 (census speedups and recursion-class accuracy; see The census under By area), F45 (package-level variables: `hiddenInitCode` precision, code-holding globals, changed/addressed arrays, struct/array field targets in package state and callbacks, and zero-ref fixed skipping; see Package-level variables), F44 (value-rank stratification across values, immutable-field footprints, rank-aware call graph, and strictly scoped `*bufio.Writer` conversions; see A measure across values (F44)), and F47 (verb-aware formatting verification and bounds, verb-aware formatting call graph and rank demand, and unexported non-escaping variadic formatting forwarders; see Variadic calls and formatting): every function with a body of four corpora was looked at as if it carried `// @Ensures True`, nothing was proved, and every refusal it met was recorded by its class, past the first. A function that gets through met no refusal on the weakest contract; it is not verified, and the obligations of its body (bounds, nil, overflow, sizes) were not judged. The census ran as a project that declares `sizes` (256 GB) and `inputs` (1 TB), the trial under its own trust file. Each later feature reruns it (`TRIAL=DIR vego/census-all.sh LAAS VEGOCENSUS OUTDIR`, which runs `vego/census.sh` over the four corpora like for like, with the lists `census.list`, `census-laas.list`, `census-trial.list`, and `census-std.list` and F41's skip pattern and bounds, then `go run ./cmd/vegocensus summary`) to show what it bought; the whole summary of this run, with every greedy order per corpus and per module, is `vego/census-summary.md`.
 
-The corpora (2026-12-05, combined post-F44 and F45; total runtime 12 min 39 s):
+The corpora (2026-12-05, post-F47; total runtime 13 min 18 s):
 
-- **laas without its vego package**: 2,324 functions (1,974 not loaded in `vego`); 350 looked at, of which 189 get through (up from 186 after F45 and 170 at F41), 1 not looked at in full (5 statements). It is left out of the weighted merged ranking (ruled by the orchestrator): the verifier's own code is unlike the code the tool is for.
-- **The trial** at 7746bd0, with its own annotations and trust file, without `findings/`: 191 functions (37 not loaded in `findings/`); 154 looked at, of which 133 get through (69.6%, up from 127 / 66.5% after F45; `recursion:through-method` drops from 3 / 3 to 0 / 0 and `func-value:calls-values` from 3 / 3 to 1 / 0; the trial's own measure proves 98 of 152 as-is), 1 not looked at in full (5 statements).
-- **The standard library** of go1.27.3, `go list std` without cmd, runtime, internal, vendor, syscall, and unsafe, in 7 groups (170 packages): 10,825 functions (116 not loaded in `text/template`), 4,691 get through (43.3%, up from 4,575 / 42.3% after F42+F43: +116 functions), 279 not looked at in full (3,089 statements), 802 of generated files left out.
-- **33 modules of the module cache** (`vego/census.list`, with their versions; eight that do not load offline are replaced and listed there): parsers (BurntSushi/toml, pelletier/go-toml, hashicorp/hcl, go-version, Masterminds/semver, jsonparser, two shlex, ssh_config, magiconair/properties, regexp2, jsonpointer), libraries (go-humanize, google/uuid, mapstructure, backoff, sergi/go-diff, gods, golang-lru, structtag, go-cmp, go-colorful, go-udiff, jsonschema-go), web, clients, services, and SDKs (gorilla/websocket, go-sql-driver/mysql, the MCP go-sdk, golang-jwt, go-oidc, httpsnoop, coder/acp-go-sdk), and commands (errcheck, gocyclo): 5,015 functions, 2,538 get through (50.6%, up from 2,496 / 49.8% after F45, 2,458 / 49.0% after F42+F43, and 2,160 / 43.1% at F41: +42 functions in F44, +80 across F44+F45, +378 since F41; crossing 50%), 181 not looked at in full (1,314 statements), 4,853 of generated files left out, httpsnoop's 4,641 among them.
-- **All four**: 18,355 functions (2,127 not loaded), 7,551 get through (41.1%, up from 7,500 after F45 and 7,346 / 40.4% after F42+F43: +51 in F44, +205 across F44+F45); weighting each module equally and leaving laas out, 17.7 of 36.0 (49.1%, up from 17.4 / 48.3% after F45, 17.2 / 47.7% after F42+F43, and 16.3 / 46.6% at F41).
+- **laas without its vego package**: 2,357 functions (2,007 not loaded in `vego`); 350 looked at, of which 190 get through (up from 189 after F44+F45, 186 after F45, and 170 at F41), 1 not looked at in full (5 statements). It is left out of the weighted merged ranking (ruled by the orchestrator): the verifier's own code is unlike the code the tool is for.
+- **The trial** at 7746bd0, with its own annotations and trust file, without `findings/`: 191 functions (37 not loaded in `findings/`); 154 looked at, of which 133 get through (69.6%, unchanged from post-F44+F45; the trial's own measure proves 98 of 152 as-is), 1 not looked at in full (5 statements).
+- **The standard library** of go1.27.3, `go list std` without cmd, runtime, internal, vendor, syscall, and unsafe, in 7 groups (170 packages): 10,825 functions (116 not loaded in `text/template`), 4,714 get through (43.5%, up from 4,691 / 43.3% after F44+F45 and 4,575 / 42.3% after F42+F43: +23 functions in F47), 279 not looked at in full (3,089 statements), 802 of generated files left out.
+- **33 modules of the module cache** (`vego/census.list`, with their versions; eight that do not load offline are replaced and listed there): parsers (BurntSushi/toml, pelletier/go-toml, hashicorp/hcl, go-version, Masterminds/semver, jsonparser, two shlex, ssh_config, magiconair/properties, regexp2, jsonpointer), libraries (go-humanize, google/uuid, mapstructure, backoff, sergi/go-diff, gods, golang-lru, structtag, go-cmp, go-colorful, go-udiff, jsonschema-go), web, clients, services, and SDKs (gorilla/websocket, go-sql-driver/mysql, the MCP go-sdk, golang-jwt, go-oidc, httpsnoop, coder/acp-go-sdk), and commands (errcheck, gocyclo): 5,015 functions, 2,575 get through (51.3%, up from 2,538 / 50.6% after F44+F45, 2,496 / 49.8% after F45, 2,458 / 49.0% after F42+F43, and 2,160 / 43.1% at F41: +37 functions in F47, +415 since F41; weighted 16.6 / 50.4%, crossing 50% weighted too), 181 not looked at in full (1,314 statements), 4,853 of generated files left out, httpsnoop's 4,641 among them.
+- **All four**: 18,388 functions (2,160 not loaded), 7,612 get through (41.4%, up from 7,551 / 41.1% after F44+F45 and 7,346 / 40.4% after F42+F43: +61 functions in F47); weighting each module equally and leaving laas out, 17.8 of 36.0 (49.6%, up from 17.7 / 49.1% after F44+F45, 17.4 / 48.3% after F45, 17.2 / 47.7% after F42+F43, and 16.3 / 46.6% at F41).
 
-What F44 and F45 moved against post-F42+F43 across all four corpora (stopped / stopped alone):
+What F47 moved against post-F44+F45 across all four corpora (stopped / stopped alone):
 
-- `trial` get-through: 127 (66.5%) -> **133 (69.6%)**, with `recursion:through-method` **3 / 3 -> 0 / 0** and `func-value:calls-values` **3 / 3 -> 1 / 0** (F44)
-- `modules` get-through: 2,458 (49.0%) -> 2,496 (49.8%, F45) -> **2,538 (50.6%, F44+F45; weighted 16.5 / 49.9%)**
-- `recursion:through-value`: 883 / 292 -> **840 / 275** (`modules` 300 / 141 -> 256 / 120; F44)
-- `recursion:through-format`: 230 / 52 -> **210 / 63** (`modules` 120 / 30 -> 104 / 39; F44)
-- `func-value:calls-values`: 1,055 / 252 -> **1,046 / 256** (`trial` 3 / 3 -> 1 / 0; F44)
-- `convert:iface-wraps-writer`: 15 / 0 -> **10 / 1** (`std` 13 -> 8; F44)
-- `global` group: 1,057 / 199 -> **441 / 80** (`global:read` 874 / 170 -> **292 / 73**, `address-of:global` 91 / 0 -> **0 / 0**, `error:sentinel` 177 / 25 -> **72 / 14**, `global:assign` 72 / 9 -> **19 / 4**, `global:followed-code` 159 / 1 -> **127 / 0** with 0 / 0 in `modules`, `laas`, and `trial`; F45 + F44)
-- `limit:internal`: **10** (all 10 pre-existing from F41/F42: 8 in `std`, 2 in `modules`; 0 new panics from F44 or F45).
+- `modules` get-through: 2,538 (50.6%) -> **2,575 (51.3%)** (+37 functions; weighted 16.5 / 49.9% -> **16.6 / 50.4%**)
+- `std` get-through: 4,691 (43.3%) -> **4,714 (43.5%)** (+23 functions)
+- `laas` get-through: 189 -> **190** (+1 function)
+- `format` group: 320 / 110 -> **235 / 88** (`format:runs-code` 261 / 88 -> **167 / 61**: `modules` 181 / 72 -> **133 / 51**, `std` 74 / 14 -> **32 / 10**, `laas` 5 / 2 -> **1 / 0**)
+- `recursion` group: 5,364 / 2,836 -> **5,278 / 2,798** (`modules` 1,048 / 397 -> **995 / 372**, `std` 4,263 / 2,423 -> **4,229 / 2,409**)
+- `recursion:through-format` in `modules`: 104 / 39 -> **51 / 14** (more than halved; weighted 0.3 / 0.1 -> **0.2 / 0.0**, dropping out of the top 20 weighted greedy classes). In `std`, total `recursion` dropped by 34 / 14 (`recursion:through-call` 2,784 / 1,136 -> **2,664 / 1,059**), while `recursion:through-format` rose from 106 / 24 to 274 / 60 because cross-package `fmtImportedTargets` (S2-3) and external-method closure now attribute imported `String`/`Error`/`Format` formatting cycles directly to `recursion:through-format` instead of falling through to `ambientAt` (`recursion:through-call`).
+- `limit:internal`: **10** (all 10 pre-existing from F41/F42: 8 in `std`, 2 in `modules`; 0 new panics from F47).
 
-How to read the tables: each cell is the functions a class (or group) stops and the functions it stops alone, the only class of a function looked at in full, which is what fixing that class lets through by itself. A census of std takes every callee of std with the weakest contract, so std has no `no-entry` cause; in the modules, callees of the module are taken so, and are counted as assumed (2,756 of 5,015 functions assume one). The column "all, each module equal" gives each module one unit, std counting as one module.
+How to read the tables: each cell is the functions a class (or group) stops and the functions it stops alone, the only class of a function looked at in full, which is what fixing that class lets through by itself. A census of std takes every callee of std with the weakest contract, so std has no `no-entry` cause; in the modules, callees of the module are taken so, and are counted as assumed. The column "all, each module equal" gives each module one unit, std counting as one module.
 
 ### By group
 
 | group | laas without vego | trial | std | modules | all | all, each module equal |
 | --- | --- | --- | --- | --- | --- | --- |
-| `recursion` | 53 / 16 | 0 / 0 | 4263 / 2423 | 1048 / 397 | 5364 / 2836 | 5.9 / 2.4 |
-| `func-value` | 12 / 2 | 2 / 0 | 1085 / 260 | 394 / 102 | 1493 / 364 | 1.8 / 0.6 |
-| `no-entry` | 85 / 40 | 9 / 2 | 0 / 0 | 845 / 282 | 939 / 324 | 7.7 / 3.6 |
-| `type` | 17 / 6 | 0 / 0 | 805 / 216 | 98 / 29 | 920 / 251 | 0.5 / 0.1 |
-| `convert` | 7 / 1 | 1 / 0 | 658 / 68 | 239 / 59 | 905 / 128 | 1.4 / 0.6 |
-| `generic` | 14 / 1 | 3 / 0 | 445 / 79 | 291 / 39 | 753 / 119 | 1.8 / 0.2 |
-| `dyntype` | 11 / 0 | 0 / 0 | 455 / 60 | 81 / 4 | 547 / 64 | 0.5 / 0.0 |
-| `error` | 23 / 4 | 7 / 1 | 244 / 34 | 222 / 20 | 496 / 59 | 1.2 / 0.2 |
+| `recursion` | 54 / 17 | 0 / 0 | 4229 / 2409 | 995 / 372 | 5278 / 2798 | 5.7 / 2.3 |
+| `func-value` | 12 / 2 | 2 / 0 | 1092 / 266 | 396 / 116 | 1502 / 384 | 1.8 / 0.6 |
+| `no-entry` | 85 / 40 | 9 / 2 | 0 / 0 | 845 / 286 | 939 / 328 | 7.7 / 3.6 |
+| `type` | 17 / 6 | 0 / 0 | 805 / 218 | 98 / 29 | 920 / 253 | 0.5 / 0.1 |
+| `convert` | 7 / 1 | 1 / 0 | 658 / 67 | 239 / 61 | 905 / 129 | 1.4 / 0.6 |
+| `generic` | 14 / 1 | 3 / 0 | 445 / 80 | 291 / 39 | 753 / 120 | 1.8 / 0.2 |
+| `dyntype` | 11 / 0 | 0 / 0 | 455 / 62 | 81 / 4 | 547 / 66 | 0.5 / 0.0 |
+| `error` | 23 / 4 | 7 / 1 | 244 / 35 | 222 / 17 | 496 / 57 | 1.2 / 0.2 |
+| `global` | 2 / 0 | 1 / 0 | 365 / 61 | 87 / 26 | 455 / 87 | 0.5 / 0.2 |
 | `assign` | 13 / 1 | 0 / 0 | 313 / 85 | 128 / 34 | 454 / 120 | 0.7 / 0.2 |
-| `global` | 2 / 0 | 1 / 0 | 366 / 61 | 72 / 19 | 441 / 80 | 0.4 / 0.1 |
-| `format` | 5 / 2 | 1 / 0 | 114 / 25 | 200 / 83 | 320 / 110 | 1.6 / 0.6 |
 | `channel` | 10 / 0 | 0 / 0 | 145 / 16 | 115 / 20 | 270 / 36 | 0.5 / 0.1 |
-| `handover` | 12 / 0 | 2 / 0 | 112 / 18 | 101 / 27 | 227 / 45 | 0.4 / 0.1 |
+| `format` | 2 / 0 | 1 / 0 | 75 / 23 | 157 / 65 | 235 / 88 | 1.3 / 0.4 |
+| `handover` | 12 / 0 | 2 / 0 | 112 / 23 | 101 / 27 | 227 / 50 | 0.4 / 0.1 |
 | `iface-method` | 6 / 0 | 8 / 6 | 7 / 2 | 204 / 29 | 225 / 37 | 1.7 / 0.2 |
 | `call` | 4 / 0 | 1 / 0 | 151 / 49 | 65 / 38 | 221 / 87 | 0.5 / 0.3 |
-| `expr` | 11 / 0 | 0 / 0 | 144 / 35 | 50 / 11 | 205 / 46 | 0.4 / 0.1 |
+| `expr` | 11 / 0 | 0 / 0 | 144 / 35 | 50 / 12 | 205 / 47 | 0.4 / 0.1 |
 | `stmt` | 5 / 0 | 0 / 0 | 88 / 5 | 49 / 11 | 142 / 16 | 0.2 / 0.0 |
 | `scoped` | 0 / 0 | 1 / 0 | 70 / 3 | 59 / 1 | 130 / 4 | 0.4 / 0.0 |
 | `json` | 6 / 2 | 4 / 1 | 12 / 5 | 107 / 38 | 129 / 46 | 0.6 / 0.2 |
@@ -65,7 +64,7 @@ How to read the tables: each cell is the functions a class (or group) stops and 
 | `limit` | 0 / 0 | 0 / 0 | 52 / 0 | 15 / 0 | 67 / 0 | 0.1 / 0.0 |
 | `copy` | 0 / 0 | 0 / 0 | 35 / 8 | 26 / 16 | 61 / 24 | 0.3 / 0.2 |
 | `func-literal` | 1 / 0 | 0 / 0 | 31 / 6 | 29 / 1 | 61 / 7 | 0.3 / 0.0 |
-| `recover` | 4 / 1 | 0 / 0 | 35 / 10 | 8 / 0 | 47 / 11 | 0.0 / 0.0 |
+| `recover` | 4 / 1 | 0 / 0 | 35 / 6 | 8 / 0 | 47 / 7 | 0.0 / 0.0 |
 | `contract` | 3 / 1 | 0 / 0 | 38 / 4 | 2 / 0 | 43 / 5 | 0.0 / 0.0 |
 | `address-of` | 3 / 0 | 0 / 0 | 0 / 0 | 35 / 0 | 38 / 0 | 0.1 / 0.0 |
 | `defer` | 0 / 0 | 0 / 0 | 11 / 1 | 7 / 1 | 18 / 2 | 0.0 / 0.0 |
@@ -74,33 +73,33 @@ How to read the tables: each cell is the functions a class (or group) stops and 
 
 | class | laas without vego | trial | std | modules | all | all, each module equal |
 | --- | --- | --- | --- | --- | --- | --- |
-| `recursion:through-call` | 25 / 4 | 0 / 0 | 2784 / 1136 | 568 / 145 | 3377 / 1285 | 3.8 / 1.0 |
-| `recursion:through-method` | 25 / 9 | 0 / 0 | 1965 / 699 | 311 / 58 | 2301 / 766 | 1.2 / 0.3 |
-| `func-value:calls-values` | 0 / 0 | 1 / 0 | 792 / 186 | 253 / 70 | 1046 / 256 | 0.9 / 0.4 |
-| `no-entry:std` | 85 / 38 | 9 / 2 | 0 / 0 | 822 / 275 | 916 / 315 | 7.6 / 3.5 |
-| `recursion:through-value` | 12 / 0 | 0 / 0 | 572 / 155 | 256 / 120 | 840 / 275 | 1.3 / 0.7 |
-| `func-value:no-contract` | 12 / 2 | 1 / 0 | 339 / 64 | 157 / 25 | 509 / 91 | 0.8 / 0.1 |
-| `error:unknown-origin` | 23 / 4 | 7 / 1 | 180 / 22 | 220 / 18 | 430 / 45 | 1.2 / 0.2 |
+| `recursion:through-call` | 26 / 5 | 0 / 0 | 2664 / 1059 | 563 / 146 | 3253 / 1210 | 3.7 / 1.0 |
+| `recursion:through-method` | 25 / 9 | 0 / 0 | 1979 / 707 | 309 / 58 | 2313 / 774 | 1.2 / 0.3 |
+| `func-value:calls-values` | 0 / 0 | 1 / 0 | 799 / 189 | 255 / 84 | 1055 / 273 | 1.0 / 0.4 |
+| `no-entry:std` | 85 / 38 | 9 / 2 | 0 / 0 | 822 / 279 | 916 / 319 | 7.6 / 3.5 |
+| `recursion:through-value` | 12 / 0 | 0 / 0 | 566 / 157 | 254 / 120 | 832 / 277 | 1.3 / 0.7 |
+| `func-value:no-contract` | 12 / 2 | 1 / 0 | 339 / 65 | 157 / 25 | 509 / 92 | 0.8 / 0.1 |
+| `error:unknown-origin` | 23 / 4 | 7 / 1 | 180 / 22 | 220 / 15 | 430 / 42 | 1.2 / 0.2 |
 | `assign:target` | 13 / 0 | 0 / 0 | 301 / 77 | 112 / 25 | 426 / 102 | 0.6 / 0.1 |
-| `dyntype:assert` | 8 / 0 | 0 / 0 | 354 / 39 | 62 / 4 | 424 / 43 | 0.3 / 0.0 |
+| `dyntype:assert` | 8 / 0 | 0 / 0 | 354 / 40 | 62 / 4 | 424 / 44 | 0.3 / 0.0 |
 | `type:uintptr` | 0 / 0 | 0 / 0 | 388 / 86 | 10 / 1 | 398 / 87 | 0.1 / 0.0 |
-| `convert:to-error` | 5 / 0 | 0 / 0 | 272 / 34 | 63 / 19 | 340 / 53 | 0.3 / 0.1 |
+| `convert:to-error` | 5 / 0 | 0 / 0 | 272 / 32 | 63 / 19 | 340 / 51 | 0.3 / 0.1 |
+| `recursion:through-format` | 0 / 0 | 0 / 0 | 274 / 60 | 51 / 14 | 325 / 74 | 0.2 / 0.0 |
 | `generic:declared` | 1 / 0 | 1 / 0 | 163 / 0 | 150 / 0 | 315 / 0 | 1.2 / 0.0 |
-| `global:read` | 2 / 0 | 0 / 0 | 232 / 55 | 58 / 18 | 292 / 73 | 0.3 / 0.1 |
+| `global:read` | 2 / 0 | 0 / 0 | 232 / 55 | 73 / 26 | 307 / 81 | 0.4 / 0.2 |
 | `channel:use` | 10 / 0 | 0 / 0 | 145 / 16 | 115 / 20 | 270 / 36 | 0.5 / 0.1 |
-| `generic:called` | 3 / 0 | 1 / 0 | 165 / 38 | 96 / 27 | 265 / 65 | 0.3 / 0.2 |
-| `format:runs-code` | 5 / 2 | 1 / 0 | 74 / 14 | 181 / 72 | 261 / 88 | 1.4 / 0.4 |
+| `generic:called` | 3 / 0 | 1 / 0 | 165 / 39 | 96 / 27 | 265 / 66 | 0.3 / 0.2 |
 | `convert:value` | 1 / 1 | 0 / 0 | 182 / 6 | 47 / 30 | 230 / 37 | 0.6 / 0.4 |
-| `handover:unknown-code` | 12 / 0 | 1 / 0 | 111 / 18 | 97 / 27 | 221 / 45 | 0.4 / 0.1 |
+| `handover:unknown-code` | 12 / 0 | 1 / 0 | 111 / 23 | 97 / 27 | 221 / 50 | 0.4 / 0.1 |
 | `iface-method:no-contract` | 6 / 0 | 8 / 6 | 0 / 0 | 198 / 28 | 212 / 34 | 1.7 / 0.2 |
-| `convert:iface-no-contract` | 1 / 0 | 0 / 0 | 127 / 19 | 82 / 6 | 210 / 25 | 0.2 / 0.1 |
-| `recursion:through-format` | 0 / 0 | 0 / 0 | 106 / 24 | 104 / 39 | 210 / 63 | 0.4 / 0.1 |
+| `convert:iface-no-contract` | 1 / 0 | 0 / 0 | 127 / 20 | 82 / 6 | 210 / 26 | 0.2 / 0.1 |
 | `type:unsafe-pointer` | 0 / 0 | 0 / 0 | 201 / 15 | 7 / 1 | 208 / 16 | 0.1 / 0.0 |
 | `type:map-key` | 14 / 2 | 0 / 0 | 119 / 17 | 66 / 18 | 199 / 37 | 0.3 / 0.0 |
-| `dyntype:switch` | 0 / 0 | 0 / 0 | 141 / 21 | 24 / 0 | 165 / 21 | 0.2 / 0.0 |
+| `format:runs-code` | 1 / 0 | 1 / 0 | 32 / 10 | 133 / 51 | 167 / 61 | 1.1 / 0.2 |
+| `dyntype:switch` | 0 / 0 | 0 / 0 | 141 / 20 | 24 / 0 | 165 / 20 | 0.2 / 0.0 |
 | `call:builtin` | 2 / 0 | 0 / 0 | 136 / 44 | 24 / 4 | 162 / 48 | 0.1 / 0.0 |
-| `expr:index` | 11 / 0 | 0 / 0 | 91 / 3 | 30 / 5 | 132 / 8 | 0.3 / 0.1 |
-| `global:followed-code` | 0 / 0 | 0 / 0 | 127 / 0 | 0 / 0 | 127 / 0 | 0.0 / 0.0 |
+| `expr:index` | 11 / 0 | 0 / 0 | 91 / 3 | 30 / 6 | 132 / 9 | 0.3 / 0.1 |
+| `global:followed-code` | 0 / 0 | 0 / 0 | 126 / 0 | 0 / 0 | 126 / 0 | 0.0 / 0.0 |
 | `type:array-in-struct` | 0 / 0 | 0 / 0 | 119 / 57 | 0 / 0 | 119 / 57 | 0.0 / 0.0 |
 | `select:statement` | 5 / 0 | 0 / 0 | 62 / 4 | 47 / 0 | 114 / 4 | 0.2 / 0.0 |
 | `scoped:kept` | 0 / 0 | 1 / 0 | 40 / 1 | 57 / 1 | 98 / 2 | 0.4 / 0.0 |
@@ -109,40 +108,40 @@ How to read the tables: each cell is the functions a class (or group) stops and 
 | `recursion:through-trusted` | 0 / 0 | 0 / 0 | 80 / 21 | 0 / 0 | 80 / 21 | 0.0 / 0.0 |
 | `append:in-expression` | 11 / 0 | 1 / 0 | 47 / 15 | 20 / 6 | 79 / 21 | 0.1 / 0.0 |
 | `type:array` | 2 / 2 | 0 / 0 | 64 / 12 | 8 / 7 | 74 / 21 | 0.0 / 0.0 |
-| `error:sentinel` | 0 / 0 | 0 / 0 | 70 / 12 | 2 / 2 | 72 / 14 | 0.0 / 0.0 |
+| `error:sentinel` | 0 / 0 | 0 / 0 | 70 / 13 | 2 / 2 | 72 / 15 | 0.0 / 0.0 |
 | `expr:value-shape` | 0 / 0 | 0 / 0 | 54 / 32 | 16 / 6 | 70 / 38 | 0.1 / 0.0 |
+| `format:slice-pack` | 1 / 0 | 0 / 0 | 43 / 13 | 24 / 14 | 68 / 27 | 0.3 / 0.2 |
 | `assign:multi-value` | 3 / 0 | 0 / 0 | 36 / 1 | 28 / 7 | 67 / 8 | 0.1 / 0.0 |
 | `json:encode` | 2 / 0 | 2 / 0 | 3 / 0 | 59 / 27 | 66 / 27 | 0.2 / 0.1 |
-| `format:slice-pack` | 0 / 0 | 0 / 0 | 40 / 11 | 19 / 11 | 59 / 22 | 0.2 / 0.2 |
 
-The proof classes, made only when a proof fails, are kept out of these counts (summary, "Refusals made only when a proof fails"): `error:compare-unproved` is met in 35 functions, `global:unreliable` in 30 (11 alone), `format:length-unknown` in 3 (1 alone), `handover:apart-unproved` in 1 (1 alone). The stops (`limit:*`) are 68 functions: `limit:paths` 45, `limit:facts` 8, `limit:attempts` 3, and `limit:formula` 2 are bounds of the census, and 10 functions stopped for `limit:internal`, all 10 pre-existing panics of the verifier listed in the summary (6 in `compress/flate`, `crypto/tls`'s `(*permanentError).Unwrap`, `os.Getwd`, `mcp`'s `(*streamableServerConn).Write`, and `acp`'s example `main`; 0 new panics from F44 or F45). `generic:declared` (315) stops a function before its body.
+The proof classes, made only when a proof fails, are kept out of these counts (summary, "Refusals made only when a proof fails"): `error:compare-unproved` is met in 35 functions, `global:unreliable` in 30 (11 alone), `format:length-unknown` in 10 (1 alone), `handover:apart-unproved` in 1 (1 alone). The stops (`limit:*`) are 68 functions: `limit:paths` 45, `limit:facts` 8, `limit:attempts` 3, and `limit:formula` 2 are bounds of the census, and 10 functions stopped for `limit:internal`, all 10 pre-existing panics of the verifier listed in the summary (6 in `compress/flate`, `crypto/tls`'s `(*permanentError).Unwrap`, `os.Getwd`, `mcp`'s `(*streamableServerConn).Write`, and `acp`'s example `main`; 0 new panics from F47). `generic:declared` (315) stops a function before its body.
 
 ### Greedy order, merged
 
-Each step fixes the class or group that lets the most more functions through, with those before it fixed; a function not looked at in full is never let through. The cell is the class and the functions that get through in all after it; with nothing fixed, 7,551 get through (7,562 with what the project writes for other modules left out), and 17.7 of 36.0 modules weighted equally. The orders of each corpus are in the summary; that of the modules alone begins `no-entry:std`, `recursion:through-call`, `recursion:through-value`, `recursion:through-method`, `func-value:calls-values`, `iface-method:no-contract`, `format:runs-code`, `recursion:through-format`, `error:unknown-origin`, `convert:iface-no-contract`, and that of std `recursion:through-call`, `recursion:through-method`, `func-value:calls-values`, `recursion:through-value`, `func-value:no-contract`, `dyntype:assert`, `type:uintptr`, `convert:to-error`, `global:read`, `assign:target`.
+Each step fixes the class or group that lets the most more functions through, with those before it fixed; a function not looked at in full is never let through. The cell is the class and the functions that get through in all after it; with nothing fixed, 7,612 get through (7,623 with what the project writes for other modules left out), and 17.8 of 36.0 modules weighted equally. The orders of each corpus are in the summary; that of the modules alone begins `no-entry:std`, `recursion:through-call`, `recursion:through-value`, `func-value:calls-values`, `recursion:through-method`, `iface-method:no-contract`, `format:runs-code`, `error:unknown-origin`, `convert:iface-no-contract`, `func-value:no-contract`, and that of std `recursion:through-call`, `recursion:through-method`, `func-value:calls-values`, `recursion:through-value`, `func-value:no-contract`, `dyntype:assert`, `recursion:through-format`, `type:uintptr`, `convert:to-error`, `global:read`.
 
 | step | classes | classes, without -other | groups | groups, without -other | classes, each module equal |
 | --- | --- | --- | --- | --- | --- |
-| 1 | `recursion:through-call` 8836 | `recursion:through-call` 8850 | `recursion` 10387 | `recursion` 10402 | `no-entry:std` 21.2 |
-| 2 | `recursion:through-method` 9846 | `recursion:through-method` 9861 | `func-value` 11142 | `func-value` 11160 | `recursion:through-call` 22.7 |
-| 3 | `func-value:calls-values` 10332 | `func-value:calls-values` 10348 | `no-entry` 11579 | `no-entry` 11591 | `recursion:through-value` 23.5 |
-| 4 | `recursion:through-value` 10768 | `recursion:through-value` 10784 | `convert` 11962 | `convert` 11974 | `iface-method:no-contract` 24.1 |
-| 5 | `no-entry:std` 11167 | `no-entry:std` 11186 | `type` 12520 | `type` 12539 | `format:runs-code` 24.8 |
-| 6 | `func-value:no-contract` 11374 | `func-value:no-contract` 11393 | `dyntype` 12788 | `dyntype` 12808 | `recursion:through-method` 25.5 |
-| 7 | `dyntype:assert` 11535 | `error:unknown-origin` 11565 | `generic` 13063 | `generic` 13086 | `func-value:calls-values` 26.0 |
-| 8 | `error:unknown-origin` 11700 | `dyntype:assert` 11733 | `error` 13341 | `error` 13371 | `error:unknown-origin` 26.6 |
-| 9 | `assign:target` 11852 | `assign:target` 11885 | `global` 13626 | `global` 13660 | `convert:value` 27.0 |
-| 10 | `global:read` 12007 | `global:read` 12043 | `assign` 13910 | `assign` 13952 | `func-value:no-contract` 27.3 |
-| 11 | `convert:to-error` 12164 | `convert:to-error` 12201 | `format` 14149 | `format` 14193 | `recursion:through-format` 27.6 |
-| 12 | `type:uintptr` 12363 | `type:uintptr` 12400 | `call` 14332 | `call` 14378 | `scoped:kept` 27.9 |
-| 13 | `generic:called` 12528 | `generic:called` 12568 | `iface-method` 14510 | `iface-method` 14554 | `assign:target` 28.1 |
-| 14 | `convert:iface-no-contract` 12677 | `convert:iface-no-contract` 12717 | `handover` 14667 | `handover` 14716 | `generic:called` 28.3 |
-| 15 | `format:runs-code` 12818 | `format:runs-code` 12861 | `expr` 14820 | `expr` 14872 | `call:multi-value-args` 28.5 |
-| 16 | `recursion:through-format` 12971 | `recursion:through-format` 13014 | `json` 14914 | `json` 14993 | `format:slice-pack` 28.8 |
-| 17 | `iface-method:no-contract` 13111 | `iface-method:no-contract` 13158 | `channel` 15000 | `channel` 15081 | `convert:iface-no-contract` 29.0 |
-| 18 | `handover:unknown-code` 13232 | `handover:unknown-code` 13284 | `stmt` 15102 | `scoped` 15170 | `global:read` 29.2 |
-| 19 | `dyntype:switch` 13339 | `dyntype:switch` 13391 | `scoped` 15191 | `select` 15247 | `handover:unknown-code` 29.4 |
-| 20 | `call:builtin` 13424 | `type:map-key` 13480 | `select` 15266 | `append` 15321 | `channel:use` 29.6 |
+| 1 | `recursion:through-call` 8822 | `recursion:through-call` 8836 | `recursion` 10410 | `recursion` 10425 | `no-entry:std` 21.4 |
+| 2 | `recursion:through-method` 9827 | `recursion:through-method` 9842 | `func-value` 11170 | `func-value` 11188 | `recursion:through-call` 22.9 |
+| 3 | `func-value:calls-values` 10315 | `func-value:calls-values` 10331 | `no-entry` 11608 | `no-entry` 11620 | `recursion:through-value` 23.7 |
+| 4 | `recursion:through-value` 10743 | `recursion:through-value` 10759 | `convert` 11996 | `convert` 12008 | `iface-method:no-contract` 24.3 |
+| 5 | `no-entry:std` 11147 | `no-entry:std` 11166 | `type` 12554 | `type` 12573 | `recursion:through-method` 24.9 |
+| 6 | `func-value:no-contract` 11352 | `func-value:no-contract` 11371 | `dyntype` 12832 | `dyntype` 12852 | `func-value:calls-values` 25.5 |
+| 7 | `recursion:through-format` 11517 | `recursion:through-format` 11536 | `generic` 13111 | `generic` 13134 | `format:runs-code` 26.1 |
+| 8 | `dyntype:assert` 11685 | `error:unknown-origin` 11715 | `error` 13392 | `error` 13422 | `error:unknown-origin` 26.6 |
+| 9 | `error:unknown-origin` 11857 | `dyntype:assert` 11891 | `global` 13691 | `global` 13725 | `convert:value` 27.0 |
+| 10 | `convert:to-error` 12015 | `global:read` 12052 | `assign` 13980 | `assign` 14022 | `func-value:no-contract` 27.4 |
+| 11 | `type:uintptr` 12202 | `assign:target` 12219 | `call` 14161 | `call` 14205 | `global:read` 27.7 |
+| 12 | `global:read` 12371 | `convert:to-error` 12387 | `format` 14332 | `format` 14378 | `scoped:kept` 27.9 |
+| 13 | `assign:target` 12548 | `type:uintptr` 12586 | `iface-method` 14510 | `iface-method` 14554 | `assign:target` 28.2 |
+| 14 | `generic:called` 12718 | `generic:called` 12759 | `handover` 14667 | `handover` 14716 | `format:slice-pack` 28.4 |
+| 15 | `convert:iface-no-contract` 12867 | `convert:iface-no-contract` 12908 | `expr` 14820 | `expr` 14872 | `generic:called` 28.6 |
+| 16 | `iface-method:no-contract` 12994 | `iface-method:no-contract` 13039 | `json` 14914 | `json` 14993 | `call:multi-value-args` 28.8 |
+| 17 | `handover:unknown-code` 13111 | `handover:unknown-code` 13161 | `channel` 15000 | `channel` 15081 | `convert:iface-no-contract` 29.0 |
+| 18 | `format:runs-code` 13227 | `format:runs-code` 13279 | `stmt` 15102 | `scoped` 15170 | `handover:unknown-code` 29.2 |
+| 19 | `dyntype:switch` 13334 | `dyntype:switch` 13386 | `scoped` 15191 | `select` 15246 | `channel:use` 29.4 |
+| 20 | `call:builtin` 13419 | `type:map-key` 13475 | `select` 15265 | `append` 15320 | `dyntype:assert` 29.6 |
 
 ### The fifty callees without an entry that stop the most functions
 
@@ -1222,12 +1221,17 @@ Decisions:
 - **Writers and loggers.** `Fprintf`, `Fprint`, and `Fprintln` take `runs: [w]` and `requires: w != nil` (F5); the methods of `*log.Logger` take `runs: [l]` and `requires: l != nil`, so the claim of `(io.Writer).Write` covers the writer the logger holds, and stratification counts them (F4). `fmt.Print*` write to `os.Stdout` and `log.Print*` to the standard logger's output, which code that is not verified sets (`os.Stdout`, `log.SetOutput`, `slog.SetDefault`); "What a proof assumes" says that such a write returns and writes nothing verified code can see, and what that rules out (a writer that logs again deadlocks on the logger's lock) (O3, F4).
 - **A logger is `ready`, and the entries of its methods require it** (F15, a soundness repair decided by the orchestrator). The entries of `Printf`, `Print`, and `Println` of `*log.Logger` required only `l != nil`, and a logger made as `&log.Logger{}`, or by `log.New(nil, ...)`, or whose output was set to nil, panics in them: `formatting.LogsToZero` verified and panicked. `log.Logger` now has the shipped state `ready`: its output is a writer that is not nil, whichever of `New` and `SetOutput` set it last, and its prefix is at most 4096 bytes, whichever of `New` and `SetPrefix` set it last. It is False in the zero value. The methods require it; `log.New` requires `out != nil` and `|prefix| <= 4096`, keeps `out` in its result, vouches for it, and ensures `fresh(result)` and `ready(result)`. A logger from code that is not verified needs `@Requires ready(l)`, which narrowed `formatting.Logs` and `guide.Inventory`; that is the Requires an unverified caller is assumed to meet, and an assumption about such callers would not cover a zero logger that verified code makes. Since the prefix is bounded, the formatting bound at a method of `*log.Logger` counts 4096 bytes more (`slackOf`), so what verified code sets is not assumed (F5 of the design review); `formatting.LoggerPrintsLong` holds the bound of `log.Println` and is refused. What stays assumed is the file name of a header and the prefix of the standard logger. Tested by a sequence harness (`wrappers_test.go`): loggers made by `New` over writers that record each call, with output and prefix changed as code that is not verified may, the methods called only when `ready` holds of the harness's ghost; the writer must run only during a method, on its goroutine, and only through `Write` (it has `WriteString`, `ReadFrom`, and `WriteTo`, whose calls fail the test), and `New` must run nothing. `fmt.Fprintf`, `Fprint`, and `Fprintln` are held to the same writers (F8 of the design review). Without `ready(l)` in the requires of `Printf`, the harness panics on a nil output.
 - **Functions that end the process have entries since F37.** `log.Fatal`, `log.Fatalf`, and `log.Fatalln` ship with `exits` (see Trusted contracts for unproved code, Functions that end the process). `log.Panic*` are left out: they panic, so deferred calls run and a caller may recover, and an entry would only be an obligation of unreachability.
+- **Verb-aware formatting, call-graph precision, and variadic formatting forwarders (F47, 2026-12-05).** Built in four reviewed steps (D1–D8, orchestrator rulings Q1a–Q4a):
+  - **Constant format-string verb parser and per-operand classification (`formatting.go`, `fmtsize.go`):** For constant format strings in shipped `formats:` entries and `fmt.Errorf` (D4: non-shipped user entries still assume unknown verbs because their bodies may rewrite the format), `parseFormatVerbs` mirrors Go's `fmt/print.go:doPrintf` (explicit `[n]` indexing, `*` width/precision, multi-verb/mixed-verb operands, extra/missing args, `%#v`, `%w`/`%#w` in `fmt.Errorf`). `classifyFormatArg` handles `%T` (runs no method on any type, including interfaces; Q1a: concrete `%T` counts `fmtTypeName` via `writeUnaliasedType`, interface `%T` sets `complete = false` with `pad + 64` and is documented in "What a proof assumes"), `%p` on pointer-kind values (prints address, 20 bytes + pad, no method calls; `%p` on an interface is refused because `badVerb` walks the dynamic value), `*` width/precision (`int`), non-stringable verbs (do not call `String`/`Error`/`GoString`), exact `fmt.Formatter` signature `Format(fmt.State, rune)` (so `time.Time.Format(string) string` is not a formatter), `reflect.Value` unwrapping refusal, `flagStickyRO` vs `flagEmbedRO` (D1: unexported non-embedded fields set `stickyRO`, while unexported embedded structs clear `flagEmbedRO` on exported fields), promoted `String`/`Error` refusal (D2), pointers to basic types / pointers / depth > 0 embedded pointers under safe pointer verbs (D3), `*types.TypeParam` pointer refusal at all depths (S3-1), concrete `String`/`Error` with pure contract exempting fields when every verb invokes the method (D5), and `fmt.Errorf` `%w` wrapping check (D5.2: concrete error types refused only under `%w`/`%#w` or unknown format). External trusted `String`/`Error` entries with code-holding receivers omitted from `runs` are refused by `checkFormattable`, treated as non-pure by `isPureExternalFmtMethod`, and marked unbounded in `rank.go` (S2-1).
+  - **Verb-aware formatting call graph and rank demand (`callgraph.go`, `runs.go`, `rank.go`, `errorigins.go`):** `analyzeFormatOperand` and `formatTargetsFor` track exact verb-active fmt interfaces, `stickyRO` vs `flagEmbedRO`, promoted interface methods, `*types.TypeParam` pointers (S3-1), per-operand own-method stripping (S2-2), cross-package `runsIndexFact` closure via `fmtImportedTargets` (S2-3), and `verifiedNode`-gated `error` `{Format, Error}` short-circuit vs unverified `catchPanic` targets (D6). `foldFormatDemand` in `rank.go` mirrors `classifyFormatArg` and emits `unboundedRankSet` for unfolded operands (D7).
+  - **Unexported non-escaping variadic formatting forwarders (`forwarders.go`, `callgraph.go`, `rank.go`, `funcvalues.go`, D8):** Package-local unexported, non-annotated (except synthetic census contracts `fn.censusMade`), non-generic, non-trusted, non-`//go:linkname` functions/methods whose last parameter is `args ...any`, whose name appears in no interface in the package (`pkgIfaceMethodNames`), which never escape outside direct calls (`directCallIdents` rejects func values, method values, and method expressions), and whose body uses `args` only in builtin `len(args)` or `args...` spreads into `fmt.Errorf`, external single-variadic `entry.formats` calls (disjoint from `runs`/`keeps`/`calls`/`encodes`/`decodes`), or acyclic chains of other forwarders (never captured in a nested `FuncLit` or mutated) have `args...` formatting moved from inside the wrapper to its call sites (keeping non-`args` operands like `w io.Writer` intact inside the wrapper, computing multi-site union `(hasFormat, formatParam, formatClean, wrapErrs, allShipped)`, passing `verifiedNode = false` and `includeOwn = true` at call sites per S3-2, and syncing `rank.go` and `funcvalues.go`).
 
 Not built yet:
 
-- **A verified logging function that forwards `args...`** (`@Formats args`). The Requires of a String method is proved in the caller's state, which the wrapper may change before it forwards; the way in would keep the wrapper from writing before it formats, as for `formats` in an entry. Today such a function is trusted with `formats`.
+- **A verified logging function that forwards `args...`** (`@Formats args`, deferred per Q2a of F47; call-graph forwarders handle `recursion:through-format` without a new annotation keyword). The Requires of a String method is proved in the caller's state, which the wrapper may change before it forwards; the way in would keep the wrapper from writing before it formats, as for `formats` in an entry. Today such a function is trusted with `formats`.
+- **`fmt.Append`, `fmt.Appendf`, and `fmt.Appendln`** (deferred per Q3a of F47).
 - **Nested Stringers**: a field or element whose type has String or Error. fmt calls those at depth for exported fields and elements.
-- **Format and GoString methods**, a String or Error with a non-empty Modifies, and pointers to anything but a struct.
+- **Format and GoString methods**, a String or Error with a non-empty Modifies, and pointers to slices, maps, channels, or arrays under non-`%T`/`%p` verbs.
 - **`log.Default()`** needs an entry with `result != nil` and `ready(result)`, whose reason must say that the standard logger's output and prefix are set by code that is not verified, so that `ready` of it is a claim about that code. **A package-level logger**, `var logger = log.New(...)`, cannot be read: `log.New` ships since F15, but a variable of a type that can hold code, and an initialiser that calls a trusted function, wait for part 3 of package-level variables.
 - **Generic variadic functions** (`slices.Concat`), with generics.
 

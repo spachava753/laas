@@ -18,6 +18,16 @@ func Announce(host string, port int, done, total int) (addr string) {
 	return addr
 }
 
+type Node struct {
+	Val  int
+	Next *Node
+}
+
+// @Ensures True
+func FormatMeta(v any, p *int, n Node) (s string) {
+	return fmt.Sprintf("type=%T ptr=%p node=%v", v, p, n)
+}
+
 // @Ensures True
 func Display(v any) {
 	_, _ = fmt.Println(v) // want `vego:\ cannot\ verify\ Display:\ Println\ formats\ v,\ a\ value\ of\ type\ any,\ and\ that\ may\ run\ code\ nobody\ has\ checked:\ any\ is\ an\ interface,\ which\ can\ hold\ a\ value\ with\ methods\ that\ fmt\ would\ call;\ only\ numbers,\ booleans,\ strings,\ and\ slices\ and\ structs\ of\ them,\ pointers\ to\ such\ structs,\ errors\ of\ known\ origin,\ and\ values\ whose\ String\ or\ Error\ method\ has\ a\ contract\ that\ modifies\ nothing\ can\ be\ formatted`

@@ -820,7 +820,7 @@ The variants do not help, because nothing compares them across `s.Next()`. A `*R
   - An `unsafe.Pointer` may run the same, since that code can convert it back to the type of what it points to and call that. The three types described in [Arguments that carry code](#arguments-that-carry-code), `sync/atomic.Pointer[T]`, `runtime.Pinner`, and `*strings.Replacer`, count as what their package lets them hold instead.
   - A value of another type converted to an interface there may run the exported methods of its type and of the types it holds.
   - A function or a literal written as the argument may run only itself.
-  - A value that `fmt` formats may run the methods named `String`, `Error`, `Format`, and `GoString` of what it holds through exported fields, and of every type of the package through an interface value.
+  - A value that `fmt` formats may run the methods named `String`, `Error`, `Format(fmt.State, rune)`, and `GoString` of what it holds through exported fields, and of every type of the package through an interface value or a pointer to a type parameter. When the format string is a constant in a shipped formatting call or `fmt.Errorf`, `vego` follows only the methods that the verbs for that operand can run: `%T`, `%p` on pointer-kind values, and `*` width or precision operands run no methods, and non-stringable verbs such as `%d` do not run `String`, `Error`, or `GoString`. When a package-local unexported variadic function or method forwards `args...` into formatting calls without escaping as a value or matching an interface of the package, `vego` checks the formatting effect of `args...` at each call to that wrapper rather than inside it.
   - `errors.Is`, `errors.As`, `errors.AsType`, and `errors.Unwrap` run only `Is` or `As` and `Unwrap` on their first argument.
   - An error of known origin made at the call, `nil`, and a sentinel of the package run nothing of the package.
   - For a function of another package that has verified code, `vego` reads a summary of what that function's body may run and intersects it with what the call hands it. If that function may run code it reads from a package-level variable or receives from a trusted call, `vego` follows everything in the summary whether or not the call hands it code.
@@ -4233,7 +4233,6 @@ A field that no code takes the address of is not one a pointer can point to. Suc
 These are not supported:
 
 - pointers to arrays in interface values, errors, function or interface signatures, slice elements, map keys or values, package-level variables, or `@Owns` fields (see [Pointers to arrays](#pointers-to-arrays), and [Pointers to slices, maps, pointers, and interface values](#pointers-to-slices-maps-pointers-and-interface-values) for the other kinds);
-- formatting such a pointer, which `fmt` prints as an address; `%d` of `*p` formats the value;
 - such a pointer as a field of a value that `encoding/json` encodes or decodes, and decoding into one other than `&x` of a variable, a field, or a non-numeric element;
 
 ### Pointers to slices, maps, pointers, and interface values
@@ -7381,16 +7380,39 @@ The shipped contracts of `fmt.Sprintf`, `fmt.Sprint`, `fmt.Sprintln`, `fmt.Print
 
 ### What can be formatted
 
-`fmt` calls the `Format`, `GoString`, `Error`, and `String` methods of what it formats. Code that `vego` has not checked could run that way, so `vego` checks every value at each call. These values can be formatted:
+`fmt` can call the `Format(fmt.State, rune)`, `GoString`, `Error`, and `String` methods of what it formats. Code that `vego` has not checked could run that way, so `vego` checks every operand at each call.
+
+When the format string is a constant in a shipped `fmt`, `log`, or `testing` call, or in `fmt.Errorf`, `vego` parses the format string and checks each operand for the verbs that format it:
+
+- `%T` prints only the type name of any value, including interface values, function values, maps, channels, and values with `Format`, `GoString`, `String`, or `Error` methods. It runs no method of the value.
+- `%p` prints the address of a pointer, slice, map, channel, function value, or `unsafe.Pointer` without calling any method or dereferencing the pointer. `%p` on an interface value is still refused, because `fmt` falls back to printing a bad-verb error on the dynamic value.
+- `*` width and precision operands (as in `%*d` or `%.*f`) are checked as `int` values and run no method.
+- Verbs that do not call `String` or `Error` (such as `%d`, `%b`, `%o`, `%t`, `%f`, `%g`, `%e`, `%c`, and `%U`) do not require checking `String`, `Error`, or `GoString`. Verbs other than `%#v` do not call `GoString`.
+- Only the exact `fmt.Formatter` signature `Format(fmt.State, rune)` counts as a `Format` method. A method such as `Format(string) string` does not.
+
+```go
+type Node struct {
+	Val  int
+	Next *Node
+}
+
+// @Ensures True
+func FormatMeta(v any, p *int, n Node) (s string) {
+	return fmt.Sprintf("type=%T ptr=%p node=%v", v, p, n)
+}
+```
+
+When a verb walks a value, these values can be formatted:
 
 - numbers, booleans, and strings, of named types too;
-- slices and structs whose elements and fields can be formatted, when their types have none of these four methods;
+- pointers to basic types (other than `unsafe.Pointer`) and pointers to pointers, which `fmt` prints as addresses without dereferencing;
+- slices and structs whose elements and fields can be formatted, when their types have none of the active methods; a pointer field inside a struct or a slice element under `%v`, `%p`, `%b`, `%o`, `%d`, `%x`, or `%X` is printed as an address without dereferencing, so a recursive struct such as `Node` above can be formatted with `%v`;
 - a pointer to such a struct, which `fmt` prints as `&` and the fields, or as `<nil>`;
 - `nil`;
 - errors of known origin, described in [Wrapping errors](#wrapping-errors);
 - a value whose `String` or `Error` method has a contract that modifies nothing, described in [Values with a String or Error method](#values-with-a-string-or-error-method).
 
-Methods of a pointer to a type do not count for a value of the type, because `fmt` does not call them on a value. A type that holds itself, such as `type Tree []Tree`, cannot be formatted, since such a slice can hold itself and `fmt` would then not stop. Maps, interface values, function values, and pointers to anything but a struct cannot be formatted, and neither can a value of a type with a `Format` or `GoString` method.
+Methods of a pointer to a type do not count for a value of the type, because `fmt` does not call them on a value. A slice type that holds itself, such as `type Tree []Tree`, cannot be formatted with verbs that walk it, since such a slice can hold itself and `fmt` would then not stop. `reflect.Value` is refused because `fmt` unwraps it. Maps, interface values, function values, and pointers to slices, maps, channels, or arrays cannot be formatted with verbs other than `%T` (and `%p` for pointer-kind values). Neither can a value of a type with an active `Format(fmt.State, rune)` or `GoString` method.
 
 Anything else is reported as `cannot verify`:
 
@@ -7445,11 +7467,12 @@ vego: precondition of String may not hold where Println formats t: t >= -273
 These conditions apply:
 
 - The method must modify nothing. `fmt` may call it any number of times, and the proof of the call assumes it changes nothing.
-- What the type holds must be plain, because `fmt` prints it instead of calling the method for verbs such as `%d`. A struct with a field whose type has a `String` method cannot be formatted.
+- The method must be declared on the type itself. A `String` or `Error` method promoted from an embedded field or embedded interface is refused.
+- When the format is a constant and every verb for the operand calls the method (`%v`, `%s`, `%x`, `%X`, `%q`, or `%w` in `fmt.Errorf`), the type does not need to hold only plain fields. When a verb does not call the method, or when the format is not a constant, `fmt` walks what the type holds, so its fields must be plain.
 - A type with both `Error` and `String` is an error to `fmt`, so only `Error` is called and checked.
 - A pointer can be formatted when `*T` has the method. A method with a pointer receiver is called with the pointer, also when it is `nil`, so its `Requires` decides. A method with a value receiver is called on what the pointer points to, so `vego` proves that the pointer is not `nil`.
-- `fmt.Errorf` cannot format a value whose type is an error other than `error` itself, because `%w` would put it into the tree of the new error.
-- A method of a type of another package needs a contract too, in the trust file if the package is not verified, as in `(time.Duration).String`.
+- `fmt.Errorf` refuses formatting a concrete error type (an error type other than `error` itself) with `%w` or with a non-constant format string, because `%w` would put it into the tree of the new error. Formatting it with `%v` or `%s` does not wrap it.
+- A method of a type of another package needs a contract too, in the trust file if the package is not verified, as in `(time.Duration).String`. Its receiver cannot hold code unless the entry lists it under `runs`.
 
 What the method returns has no term in the logic. It counts as one of the parts whose length is assumed, as described in [How long a formatted string can be](#how-long-a-formatted-string-can-be).
 
@@ -7477,9 +7500,9 @@ The bound that `vego` proves is larger than what `fmt` writes, for these reasons
 - A width or a precision can be as large as ten million.
 - Each verb may format any operand, and the buffer that `fmt` grows may be given twice the room it needs.
 
-The string that `fmt.Sprintf`, `fmt.Sprint`, and `fmt.Sprintln` return is known to be no longer than the bound proved at the call, so you can format it again. That is not known when the call formats an error or a slice of strings, whose lengths `vego` does not know.
+The string that `fmt.Sprintf`, `fmt.Sprint`, and `fmt.Sprintln` return is known to be no longer than the bound proved at the call, so you can format it again. That is not known when the call formats an error, a slice of strings, or an interface value under `%T`, whose lengths `vego` does not know. For `%T` on a concrete type, `vego` counts the length of the type's name. For `%p`, `vego` counts 20 bytes plus the verb's width.
 
-Some lengths have no term in the logic: the text of an error, the strings in a slice of strings or in a slice of structs, the name of a file in a logger's header, and the prefix of the standard logger. For these the proof assumes that they do not make what is built longer than can be allocated. See [What a proof assumes](#what-a-proof-assumes).
+Some lengths have no term in the logic: the text of an error, what a `String` or `Error` method returns, the strings in a slice of strings or in a slice of structs, the name of a dynamic type printed by `%T` on an interface value, the name of a file in a logger's header, and the prefix of the standard logger. For these the proof assumes that they do not make what is built longer than can be allocated. See [What a proof assumes](#what-a-proof-assumes).
 
 ### Writing to a writer or a logger
 
@@ -11231,7 +11254,7 @@ This table lists the most common messages.
 
 A function that uses any of the following is reported as `cannot verify`:
 
-- pointers to arrays in interface values, errors, function or interface signatures, slice elements, map keys or values, package-level variables, or `@Owns` fields; a pointer to a number, a boolean, or a string that would point to a package-level variable of another package; formatting such a pointer, and such a pointer in a value that `encoding/json` encodes or decodes (see [Pointers to numbers, booleans, and strings](#pointers-to-numbers-booleans-and-strings));
+- pointers to arrays in interface values, errors, function or interface signatures, slice elements, map keys or values, package-level variables, or `@Owns` fields; a pointer to a number, a boolean, or a string that would point to a package-level variable of another package; and such a pointer in a value that `encoding/json` encodes or decodes (see [Pointers to numbers, booleans, and strings](#pointers-to-numbers-booleans-and-strings));
 - a call that may end the process in a function literal used as a value, in a function handed to a trusted function, or in a deferred call, and a function value made of a function that may end the process (see [Functions that end the process](#functions-that-end-the-process));
 - calls of a method of an interface that has no contract, in source or in the trust file, and converting a value to an interface with such a method, unless the method is declared by the value's own type of another module, which is not generic, holds no function value, error, or interface value whose methods all have contracts, and is converted to an interface without states (see [Interfaces](#interfaces) and [Values of another module's types](#values-of-another-modules-types)), and a call of a trusted function whose entry writes such a value; of the standard library, only `(io.Writer).Write`, `(io.Reader).Read`, `(io.Closer).Close`, and `(context.Context).Err` have shipped contracts (see [Interfaces and function types of other packages](#interfaces-and-function-types-of-other-packages));
 - an entry in the trust file for a type of the module of the analysed package, or one with `runs`, `keeps`, or `calls`;
@@ -11294,7 +11317,7 @@ A function that uses any of the following is reported as `cannot verify`:
 - `copy` of slices of anything but numbers and booleans, and `copy` inside a larger expression (see [Copying between slices](#copying-between-slices));
 - in `encoding/json`, anything but `Marshal`, `MarshalIndent`, `Unmarshal`, and `json.NewEncoder(w).Encode(v)` and `json.NewDecoder(io.LimitReader(r, n)).Decode(&x)` written as one expression, and values that hold an interface value, a method that `encoding/json` would call, or one of the other types listed in [What is not supported in encoding/json](#what-is-not-supported-in-encodingjson);
 - annotations on a type declared inside a function body, such as an invariant on a local struct or a contract on a local interface;
-- formatting a value whose type has a method `Format`, `GoString`, `Error`, or `String`, a pointer, a map, an interface value other than an error of known origin, a function value, or a value of a type that holds itself, with `fmt.Errorf` or a function whose entry lists it under `formats`, and passing such a function a slice with `...` for the values it formats (see [What can be formatted](#what-can-be-formatted));
+- formatting with `fmt.Errorf` or a function whose entry lists it under `formats` a value whose active verbs would run an unchecked `Format(fmt.State, rune)`, `GoString`, `Error`, or `String` method, dereference a pointer to a slice, map, channel, or array, walk a map, interface value (other than an error of known origin), function value, `reflect.Value`, or self-referential slice, or passing such a function a slice with `...` for the values it formats (see [What can be formatted](#what-can-be-formatted));
 - printing through a logger in an exported package-level variable, in a variable of another package, or in one used other than to print with `Printf`, `Print`, and `Println`, and `log.Default()`;
 - a call in the target of an assignment whose right-hand side is an `append` that may write into the array of its slice, unless the call modifies nothing and refers to no memory or a call among the operands of the `append` orders it (see [An append beside a call](#an-append-beside-a-call));
 - a call with several results as the arguments of another call, as in `g(f())`;
@@ -11380,6 +11403,7 @@ A proof by `vego` depends on the following assumptions. Each concerns something 
   - the text of an error, also when verified code reads it with `Error`: the string `err.Error()` returns is taken to be short enough that `2 * (|s| + 4096) + 65536 <= MaxAlloc`, which on a 32-bit target means under about 2 GB. `errors.New` requires this of the text it is given, and `fmt.Errorf` proves it of what it builds, so only the text of errors from code that is not verified, and of the parts of a wrapped error that have no length in the logic, is assumed;
   - what a `String` or `Error` method returns;
   - the strings and slices held in the elements of a slice, such as the strings of a `[]string`, when the slice is formatted;
+  - the name of a dynamic type printed by `%T` on an interface value;
   - the name of a file that a logger's header shows, with `log.Lshortfile` or `log.Llongfile`;
   - the prefix of the standard logger, which code that is not verified sets with `log.SetPrefix`.
 

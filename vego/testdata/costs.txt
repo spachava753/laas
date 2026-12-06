@@ -3425,6 +3425,7 @@ guide	guide.FirstSize	4	1439	0
 guide	guide.FirstWrong	4	1630	0
 guide	guide.FlatPricer	5	1343	0
 guide	guide.Forgot	6	11929	0
+guide	guide.FormatMeta	6	116676	2
 guide	guide.FormatToBuffer	11	43815	0
 guide	guide.Free	0	0	0
 guide	guide.Fresh	7	4910	0
