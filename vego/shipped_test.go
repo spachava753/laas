@@ -2972,7 +2972,8 @@ func checkShipped(t *testing.T, files bool, run func(key string) bool) {
 				if entry := file.entries[key]; len(entry.asserts) > 0 {
 					callee, ok := pkg.Scope().Lookup(name).(*types.Func)
 					if receiver, method, isMethod := strings.Cut(strings.TrimPrefix(strings.TrimPrefix(name, "("), "*"), ")."); isMethod {
-						typeName := pkg.Scope().Lookup(receiver).(*types.TypeName)
+						baseRecv, _, _ := strings.Cut(receiver, "[")
+						typeName := pkg.Scope().Lookup(baseRecv).(*types.TypeName)
 						found, _, _ := types.LookupFieldOrMethod(types.NewPointer(typeName.Type()), true, pkg, method)
 						callee, ok = found.(*types.Func)
 					}
@@ -3017,6 +3018,10 @@ func checkShipped(t *testing.T, files bool, run func(key string) bool) {
 				}
 				if key == "(*sync/atomic.Value).Load" {
 					checkValueLoad(t, pv, pkg, key)
+					return
+				}
+				if key == "(*sync/atomic.Pointer[T]).Load" {
+					checkPointerLoad(t, pv, pkg, key)
 					return
 				}
 				if key == "context.WithoutCancel" {
@@ -3076,7 +3081,8 @@ func checkShipped(t *testing.T, files bool, run func(key string) bool) {
 				}
 				callee, ok := pkg.Scope().Lookup(name).(*types.Func)
 				if receiver, method, isMethod := strings.Cut(strings.TrimPrefix(strings.TrimPrefix(name, "("), "*"), ")."); isMethod {
-					typeName := pkg.Scope().Lookup(receiver).(*types.TypeName)
+					baseRecv, _, _ := strings.Cut(receiver, "[")
+					typeName := pkg.Scope().Lookup(baseRecv).(*types.TypeName)
 					found, _, _ := types.LookupFieldOrMethod(types.NewPointer(typeName.Type()), true, pkg, method)
 					callee, ok = found.(*types.Func)
 				}

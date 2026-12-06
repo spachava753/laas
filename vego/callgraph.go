@@ -1556,7 +1556,11 @@ func (pv *pkgVerifier) handedCode(call *ast.CallExpr, sig *types.Signature, entr
 	byTypeParams := map[*types.Var]bool{}
 	if made := pv.instanceOf[pv.staticCalleeAt(call)]; made != nil && entry != nil {
 		claimedTP := typeParamClaims(entry, made.origin)
-		originParams := made.origin.Type().(*types.Signature).Params()
+		originSig := made.origin.Type().(*types.Signature)
+		if originSig.Recv() != nil && sig.Recv() != nil && onlyTypeParams(originSig.Recv().Type(), claimedTP) {
+			byTypeParams[sig.Recv()] = true
+		}
+		originParams := originSig.Params()
 		for i := range min(originParams.Len(), sig.Params().Len()) {
 			if onlyTypeParams(originParams.At(i).Type(), claimedTP) {
 				byTypeParams[sig.Params().At(i)] = true

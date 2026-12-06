@@ -384,9 +384,16 @@ func (h *harnessTypes) typeArgs(generic *types.Func, class, key string) []types.
 		return []types.Type{m, k, v}
 	case *types.Slice:
 		if class == "named slice" {
+			if params.Len() == 4 {
+				return []types.Type{h.ids, h.ids, types.Typ[types.Int], types.Typ[types.Int]}
+			}
 			return []types.Type{h.ids, types.Typ[types.Int]}
 		}
 		e := h.classType(class)
+		if params.Len() == 4 {
+			s := types.NewSlice(e)
+			return []types.Type{s, s, e, e}
+		}
 		return []types.Type{types.NewSlice(e), e}
 	default:
 		_ = core
@@ -469,6 +476,8 @@ func orderedHarness[S ~[]E, E cmp.Ordered](key string, gen func(*rand.Rand) S, e
 	switch key {
 	case "slices.Sort":
 		return sliceCall(gen, func(s S) []any { slices.Sort(s); return nil })
+	case "slices.IsSorted":
+		return sliceCall(sortedOf(gen), func(s S) []any { return one(slices.IsSorted(s)) })
 	case "slices.BinarySearch":
 		return sliceValueCall(sortedOf(gen), elem, func(s S, v E) []any {
 			i, found := slices.BinarySearch(s, v)
@@ -500,6 +509,17 @@ func comparableHarness[S ~[]E, E comparable](key string, gen func(*rand.Rand) S,
 		return pairCall(gen, func(a, b S) []any { return one(slices.Equal(a, b)) })
 	case "slices.Compact":
 		return sliceCall(gen, func(s S) []any { return one(slices.Compact(s)) })
+	case "cmp.Or":
+		return func(rng *rand.Rand) sample {
+			vals := make([]E, rng.Intn(5))
+			for i := range vals {
+				if rng.Intn(2) == 0 {
+					vals[i] = elem(rng)
+				}
+			}
+			before := snapshot(vals)
+			return sample{before: before, after: []any{vals}, results: one(cmp.Or(vals...))}
+		}
 	}
 	return anyHarness(key, gen, elem)
 }
@@ -513,6 +533,21 @@ func anyHarness[S ~[]E, E any](key string, gen func(*rand.Rand) S, elem func(*ra
 		return sliceFuncCall(gen, "f", func(s S, f func(E) bool) []any { return one(slices.IndexFunc(s, f)) })
 	case "slices.DeleteFunc":
 		return sliceFuncCall(gen, "del", func(s S, f func(E) bool) []any { return one(slices.DeleteFunc(s, f)) })
+	case "slices.EqualFunc":
+		return func(rng *rand.Rand) sample {
+			a, b := gen(rng), gen(rng)
+			if rng.Intn(3) == 0 {
+				b = slices.Clone(a)
+			}
+			calls := map[string][][]any{}
+			eq := func(x, y E) bool {
+				calls["eq"] = append(calls["eq"], []any{x, y})
+				return rng.Intn(2) == 0
+			}
+			before := snapshot(a, b)
+			res := slices.EqualFunc(a, b, eq)
+			return sample{before: []any{before[0], before[1], eq}, after: []any{a, b, eq}, results: one(res), calls: calls}
+		}
 	case "slices.SortFunc":
 		return sliceCmpCall(gen, func(s S, cmp func(a, b E) int) { slices.SortFunc(s, cmp) })
 	case "slices.SortStableFunc":
@@ -558,7 +593,7 @@ func mapHarness[M ~map[K]V, K comparable, V any](key string, gen func(*rand.Rand
 // class, or "" where it must be usable.
 func refusedAt(key, class string) string {
 	equality := []string{"slices.Contains", "slices.Index", "slices.Equal"}
-	order := []string{"slices.Max", "slices.Min", "slices.BinarySearch"}
+	order := []string{"slices.Max", "slices.Min", "slices.BinarySearch", "slices.IsSorted"}
 	switch {
 	case slices.Contains(equality, key) && (class == "struct" || class == "zero struct"):
 		return "is a struct, and a formula cannot compare a struct"

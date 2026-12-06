@@ -146,24 +146,27 @@ func checkGenericConstraint(tp *types.TypeParam) string {
 	return fmt.Sprintf("type parameter %s has union constraint %s; multi-term union constraints are not supported yet", tp.Obj().Name(), tp.Constraint())
 }
 
-// checkGenericTypeParams validates all type parameters of a generic function or
-// generic receiver declaration. Returns "" when all constraints are supported.
-func checkGenericTypeParams(sig *types.Signature) string {
-	if rtp := sig.RecvTypeParams(); rtp != nil {
-		for i := range rtp.Len() {
-			if msg := checkGenericConstraint(rtp.At(i)); msg != "" {
-				return msg
-			}
-		}
+// checkGenericTypeParamList validates every type parameter in list, returning
+// "" when all constraints are supported.
+func checkGenericTypeParamList(list *types.TypeParamList) string {
+	if list == nil {
+		return ""
 	}
-	if tp := sig.TypeParams(); tp != nil {
-		for i := range tp.Len() {
-			if msg := checkGenericConstraint(tp.At(i)); msg != "" {
-				return msg
-			}
+	for i := range list.Len() {
+		if msg := checkGenericConstraint(list.At(i)); msg != "" {
+			return msg
 		}
 	}
 	return ""
+}
+
+// checkGenericTypeParams validates all type parameters of a generic function or
+// generic receiver declaration. Returns "" when all constraints are supported.
+func checkGenericTypeParams(sig *types.Signature) string {
+	if msg := checkGenericTypeParamList(sig.RecvTypeParams()); msg != "" {
+		return msg
+	}
+	return checkGenericTypeParamList(sig.TypeParams())
 }
 
 // paramZero returns the deterministic zero value constant for an opaque type

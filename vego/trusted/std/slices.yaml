@@ -84,6 +84,26 @@ trusted:
     ensures:
       - "result <-> (|s1| = |s2| And (Forall i in [0, |s1|) : s1[i] = s2[i]))"
 
+  slices.EqualFunc:
+    reason: >-
+      "EqualFunc reports whether two slices are equal using an equality
+      function on each pair of elements. If the lengths are different,
+      EqualFunc returns false. Otherwise, the elements are compared in
+      increasing index order, and the comparison stops at the first index for
+      which eq returns false." Read from the source of Go 1.26.6 and 1.27.3,
+      which is the same (slices.go): when the lengths match it calls eq on
+      pairs (s1[i], s2[i]), on the calling goroutine, while the call lasts,
+      and keeps it nowhere. Not said: which pairs made eq return true, since a
+      formula cannot apply eq to elements of every type.
+    asserts: {S1: [], S2: [], E1: [], E2: []}
+    runs: [eq]
+    calls:
+      eq(e1, e2): {}
+    modifies: []
+    ensures:
+      - "result -> |s1| = |s2|"
+      - "(|s1| = 0 And |s2| = 0) -> result"
+
   slices.Clone:
     reason: >-
       "Clone returns a copy of the slice. The elements are copied using
@@ -231,6 +251,18 @@ trusted:
       before.
     asserts: {S: [], E: []}
     modifies: [x]
+
+  slices.IsSorted:
+    reason: >-
+      "IsSorted reports whether x is sorted in ascending order." Read from the
+      source of Go 1.26.6 and 1.27.3, which is the same (sort.go): it checks
+      cmp.Less(x[i], x[i-1]) for each adjacent pair and calls no method of a
+      value of S or E. A formula orders integers only, so the call is refused
+      at strings and floats.
+    asserts: {S: [], E: []}
+    modifies: []
+    ensures:
+      - "result <-> (Forall i in [0, |x| - 1) : x[i] <= x[i + 1])"
 
   slices.SortFunc:
     reason: >-

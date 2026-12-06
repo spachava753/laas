@@ -78,7 +78,7 @@ func OldOf(n int) (r bool) {
 // @Requires b != nil
 // @Ensures True
 func GetOf(b *genericslib.Box[int]) (r int) {
-	return b.Get() // want `calls of methods of generic types are not supported yet`
+	return b.Get() // want `a method of a generic type with no contract`
 }
 
 // LoadOf calls a method of a generic type of the standard library.
@@ -86,7 +86,7 @@ func GetOf(b *genericslib.Box[int]) (r int) {
 // @Requires p != nil
 // @Ensures True
 func LoadOf(p *atomic.Pointer[Point]) (r bool) {
-	return p.Load() != nil // want `calls of methods of generic types are not supported yet`
+	return p.Load() != nil
 }
 
 // SetIt calls a function whose modifies names a field of a value of a type

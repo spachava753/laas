@@ -279,7 +279,7 @@ func (pv *pkgVerifier) computeExposed(im *pkgImmutability) {
 					walk(m.Type(), via+"."+m.Name())
 				}
 			}
-			if named.TypeParams() == nil {
+			if named.TypeParams() == nil || named.TypeArgs() != nil {
 				for _, recv := range []types.Type{named, types.NewPointer(named)} {
 					for sel := range types.NewMethodSet(recv).Methods() {
 						if m, ok := sel.Obj().(*types.Func); ok && m.Exported() {
@@ -1185,6 +1185,9 @@ func (pv *pkgVerifier) immutableStructField(t types.Type, fieldIdx int) (bool, s
 	if named.Obj().Exported() {
 		return false, fmt.Sprintf("type %s is exported, so unverified code could overwrite its fields through a pointer; use an unexported wrapper struct", named.Obj().Name())
 	}
+	if named.TypeParams().Len() > 0 {
+		return false, fmt.Sprintf("generic type %s cannot be proved immutable behind a pointer yet", named.Obj().Name())
+	}
 	im := pv.immutability()
 	if im.allBanned {
 		return false, im.banReason
@@ -1856,7 +1859,7 @@ func (pv *pkgVerifier) solveRanks() *pkgRanks {
 			for m := range iface.Methods() {
 				if sel := types.NewMethodSet(from).Lookup(m.Pkg(), m.Name()); sel != nil {
 					if impl, ok := sel.Obj().(*types.Func); ok && impl.Pkg() == pv.pass.Pkg {
-						addTypeMethod(n, impl)
+						addTypeMethod(n, impl.Origin())
 					}
 				}
 			}
@@ -1870,7 +1873,7 @@ func (pv *pkgVerifier) solveRanks() *pkgRanks {
 			}
 			if s := pv.info.Selections[sel]; s != nil && s.Kind() == types.MethodVal {
 				if m, ok := s.Obj().(*types.Func); ok && m.Pkg() == pv.pass.Pkg {
-					addTypeMethod(rankNodeForType(s.Recv()), m)
+					addTypeMethod(rankNodeForType(s.Recv()), m.Origin())
 				}
 			}
 			return true

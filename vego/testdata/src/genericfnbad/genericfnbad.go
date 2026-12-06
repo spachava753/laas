@@ -208,11 +208,17 @@ func BadArrParam[T any](b BadArr[T]) (r int) { // want `unsupported type`
 	return b.A[0]
 }
 
-// Get refuses methods of generic types in Step 1 (unlocked in Step 3).
+// NumBox is a generic struct with a multi-term union constraint.
+type NumBox[T ~int | ~int64] struct {
+	Val T
+}
+
+// Get refuses methods of generic types whose receiver type parameter has an
+// unsupported multi-term union constraint.
 //
 // @Requires b != nil
 // @Ensures r = b.Val
-func (b *Box[T]) Get() (r T) { // want `methods of generic types are not supported yet`
+func (b *NumBox[T]) Get() (r T) { // want `multi-term union`
 	return b.Val
 }
 

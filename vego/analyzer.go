@@ -1894,6 +1894,9 @@ func (fn *funcInfo) ambiguous(name string, local bool) bool {
 // against: its annotations when it is verified, otherwise its trusted
 // contract. It returns nil for a function that has neither.
 func (pv *pkgVerifier) contractOf(callee *types.Func) *funcInfo {
+	if origin, targs := methodTypeArgs(callee); origin != nil {
+		callee = pv.instantiateMethod(callee, origin, targs)
+	}
 	if made := pv.instanceOf[callee]; made != nil {
 		if inst := pv.instantiatedVerifiedContract(callee, made); inst != nil {
 			return inst

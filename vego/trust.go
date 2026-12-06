@@ -897,13 +897,22 @@ func declares(pkg *types.Package, name string) bool {
 		_, ok := pkg.Scope().Lookup(name).(*types.Func)
 		return ok
 	}
-	typeName, ok := pkg.Scope().Lookup(strings.TrimPrefix(receiver, "*")).(*types.TypeName)
+	rawRecv := strings.TrimPrefix(receiver, "*")
+	baseRecv, _, _ := strings.Cut(rawRecv, "[")
+	typeName, ok := pkg.Scope().Lookup(baseRecv).(*types.TypeName)
 	if !ok {
 		return false
 	}
 	found, _, _ := types.LookupFieldOrMethod(types.NewPointer(typeName.Type()), true, pkg, method)
-	_, ok = found.(*types.Func)
-	return ok
+	fn, ok := found.(*types.Func)
+	if !ok {
+		return false
+	}
+	if strings.Contains(rawRecv, "[") {
+		_, wantName, _ := splitFuncName(fn.Origin().FullName())
+		return wantName == name
+	}
+	return true
 }
 
 // entryFor returns the entry of the trust files for a key, or nil. A
@@ -1003,7 +1012,7 @@ func (pv *pkgVerifier) trustedContract(callee *types.Func) *funcInfo {
 	// The method of an interface has no code of its own to trust: an
 	// entry for one is a contract of the interface, read by
 	// methodContract.
-	key := callee.FullName()
+	key := pv.originOf(callee).FullName()
 	entry := pv.entryFor(key)
 	if entry == nil || isIfaceMethod(callee) {
 		pv.trusted[callee] = nil
@@ -1242,6 +1251,25 @@ func (pv *pkgVerifier) checkTrusted(fn *funcInfo) {
 						"may speak only of values", cb.param.Name(), cb.param.Name())
 				}
 			}
+		}
+		// An ensures under compares that cannot compare its values at this
+		// instantiation is dropped, matching calleeFormula and cb.requires.
+		if slices.ContainsFunc(fn.ensures, func(c *clause) bool { return c.compares }) {
+			st := entry.clone()
+			results := make([]value, len(fn.results))
+			for i, r := range fn.results {
+				if _, ok := layoutOf(r.Type()); ok {
+					results[i] = v.unknown("out", r.Type(), st)
+				}
+			}
+			env := &specEnv{v: v, sink: st, fn: fn, args: v.entry, outs: v.unknownOuts(fn, st), results: results, now: memory{}, post: st.mem, before: entry.brk}
+			fn.ensures = slices.DeleteFunc(slices.Clone(fn.ensures), func(c *clause) bool {
+				if !c.compares {
+					return false
+				}
+				_, err := v.resolverOf(c).Formula(c.node, env)
+				return errors.Is(err, errIncomparable) || errors.As(err, new(*logic.IncomparableError))
+			})
 		}
 		// The one contradiction an entry may state is that its function
 		// never returns, which exits says how: by ending the process. Its

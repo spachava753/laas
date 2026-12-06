@@ -308,7 +308,7 @@ func copyRemedy(why string) string {
 func (v *fnVerifier) contractFor(call *ast.CallExpr, callee *types.Func, st *state, guard []*logic.Term) (*funcInfo, bool) {
 	sig := callee.Type().(*types.Signature)
 	switch {
-	case sig.Recv() != nil && (sig.RecvTypeParams() != nil || genericReceiver(sig.Recv().Type())):
+	case sig.Recv() != nil && sig.RecvTypeParams() != nil:
 		v.unsupported(call.Pos(), rGenericMethod, "calls of methods of generic types are not supported yet")
 	case sig.TypeParams() != nil:
 		v.unsupported(call.Pos(), rGenericCalled, "calls to generic functions are not supported yet")
@@ -529,6 +529,8 @@ func heldAs(t types.Type) (held types.Type, replaced bool) {
 	switch path, name := named.Obj().Pkg().Path(), named.Obj().Name(); {
 	case path == "sync/atomic" && name == "Pointer" && named.TypeArgs().Len() == 1:
 		return types.NewPointer(named.TypeArgs().At(0)), true
+	case path == "sync/atomic" && name == "Pointer" && named.TypeParams().Len() == 1:
+		return types.NewPointer(named.TypeParams().At(0)), true
 	case path == "runtime" && name == "Pinner", path == "strings" && name == "Replacer":
 		return nil, true
 	}
@@ -1267,18 +1269,20 @@ func (v *fnVerifier) apply(call *ast.CallExpr, fn *funcInfo, args map[*types.Var
 		if fn.trust == nil && fn.valueOf == nil && fn.methodOf == nil {
 			for _, param := range fn.params {
 				if args[param] != nil {
-					if fn.genericTypes != nil && hasTypeParam(fn.genericTypes[param]) {
-						continue
+					var origType types.Type
+					if fn.genericTypes != nil {
+						origType = fn.genericTypes[param]
 					}
-					v.assumeInvariants(st, guard, st.mem, args[param], param.Type(), "the call to "+name+" at "+v.placeOf(call.Pos()))
+					v.assumeInvariantsOrig(st, guard, st.mem, args[param], param.Type(), origType, "the call to "+name+" at "+v.placeOf(call.Pos()))
 				}
 			}
 			for i, result := range results {
 				if result != nil {
-					if fn.genericTypes != nil && i < len(fn.results) && hasTypeParam(fn.genericTypes[fn.results[i]]) {
-						continue
+					var origType types.Type
+					if fn.genericTypes != nil && i < len(fn.results) {
+						origType = fn.genericTypes[fn.results[i]]
 					}
-					v.assumeInvariants(st, guard, st.mem, result, sig.Results().At(i).Type(), "the call to "+name+" at "+v.placeOf(call.Pos()))
+					v.assumeInvariantsOrig(st, guard, st.mem, result, sig.Results().At(i).Type(), origType, "the call to "+name+" at "+v.placeOf(call.Pos()))
 				}
 			}
 		}

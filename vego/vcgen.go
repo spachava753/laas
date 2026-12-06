@@ -764,10 +764,7 @@ func (v *fnVerifier) verify() {
 		v.unsupported(fn.decl.Pos(), rNoBody, "the function has no body")
 	}
 	sig := fn.obj.Type().(*types.Signature)
-	if sig.RecvTypeParams() != nil {
-		v.unsupported(fn.decl.Pos(), rGenericDeclared, "methods of generic types are not supported yet")
-	}
-	if sig.TypeParams() != nil {
+	if sig.TypeParams() != nil || sig.RecvTypeParams() != nil {
 		if why := checkGenericTypeParams(sig); why != "" {
 			v.unsupported(fn.decl.Pos(), rGenericConstraint, why)
 		}

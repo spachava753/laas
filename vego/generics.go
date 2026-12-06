@@ -63,10 +63,68 @@ func instanceAt(info *types.Info, fun ast.Expr) (types.Instance, bool) {
 	return types.Instance{}, false
 }
 
+// sigTypeParams returns the type parameters of a generic function or method
+// declaration (TypeParams for functions, RecvTypeParams for methods of generic
+// types).
+func sigTypeParams(sig *types.Signature) *types.TypeParamList {
+	if tp := sig.TypeParams(); tp.Len() > 0 {
+		return tp
+	}
+	return sig.RecvTypeParams()
+}
+
+// methodTypeArgs returns the origin generic method and receiver type arguments
+// of an instantiated method of a generic type, or (nil, nil) otherwise. It
+// works identically on Go 1.26.6 (where sig.RecvTypeParams() stays non-nil on
+// instantiated methods) and Go 1.27.3 (where sig.RecvTypeParams() is nil).
+func methodTypeArgs(f *types.Func) (origin *types.Func, targs []types.Type) {
+	if f == nil {
+		return nil, nil
+	}
+	sig := f.Type().(*types.Signature)
+	if sig.Recv() == nil {
+		return nil, nil
+	}
+	orig := f.Origin()
+	if orig == nil || orig == f {
+		return nil, nil
+	}
+	if orig.Type().(*types.Signature).RecvTypeParams().Len() == 0 {
+		return nil, nil
+	}
+	recv := sig.Recv().Type()
+	if p, ok := types.Unalias(recv).(*types.Pointer); ok {
+		recv = p.Elem()
+	}
+	named, ok := types.Unalias(recv).(*types.Named)
+	if !ok || named.TypeArgs().Len() == 0 {
+		return nil, nil
+	}
+	return orig, slices.Collect(named.TypeArgs().Types())
+}
+
+// instantiateMethod normalizes an instantiated method of a generic type into
+// a cached instantiation object with RecvTypeParams stripped, so Go 1.26.6 and
+// Go 1.27.3 present identical signatures and pv.instanceOf tracks it.
+func (pv *pkgVerifier) instantiateMethod(callee, origin *types.Func, targs []types.Type) *types.Func {
+	sig := callee.Type().(*types.Signature)
+	instSig := types.NewSignatureType(sig.Recv(), nil, nil, sig.Params(), sig.Results(), sig.Variadic())
+	return pv.instantiate(origin, targs, instSig)
+}
+
 // calleeAt returns the function a call calls, as typeutil.Callee does, but
-// for a call of a generic function the function object of its
-// instantiation. It returns nil where Callee gives no function.
+// for a call of a generic function or a method of a generic type the function
+// object of its instantiation. It returns nil where Callee gives no function.
 func (pv *pkgVerifier) calleeAt(call *ast.CallExpr) *types.Func {
+	if sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr); ok {
+		if selection := pv.info.Selections[sel]; selection != nil && (selection.Kind() == types.MethodVal || selection.Kind() == types.MethodExpr) {
+			if raw, ok := selection.Obj().(*types.Func); ok {
+				if origin, targs := methodTypeArgs(raw); origin != nil {
+					return pv.instantiateMethod(raw, origin, targs)
+				}
+			}
+		}
+	}
 	callee, _ := typeutil.Callee(pv.info, call).(*types.Func)
 	if callee == nil {
 		return nil
@@ -74,6 +132,9 @@ func (pv *pkgVerifier) calleeAt(call *ast.CallExpr) *types.Func {
 	sig := callee.Type().(*types.Signature)
 	if view := pv.sortSliceAt(call, callee); view != nil {
 		return view
+	}
+	if origin, targs := methodTypeArgs(callee); origin != nil {
+		return pv.instantiateMethod(callee, origin, targs)
 	}
 	if sig.TypeParams() == nil || sig.Recv() != nil {
 		return callee
@@ -145,9 +206,23 @@ func byFunc[V any](m map[*types.Func]V, f *types.Func) V {
 
 // byFuncOK is byFunc that also reports whether the map holds the function.
 func byFuncOK[V any](m map[*types.Func]V, f *types.Func) (V, bool) {
-	if f != nil && f.Pkg() != nil && f.Type().(*types.Signature).Recv() == nil {
-		if declared, ok := f.Pkg().Scope().Lookup(f.Name()).(*types.Func); ok && declared != f && isGeneric(declared) {
-			panic(fmt.Sprintf("vego: internal error: a map of functions is read with an instantiation of %s; read it with originOf", f.FullName()))
+	if f != nil && f.Pkg() != nil {
+		sig := f.Type().(*types.Signature)
+		if sig.Recv() == nil {
+			if declared, ok := f.Pkg().Scope().Lookup(f.Name()).(*types.Func); ok && declared != f && isGeneric(declared) {
+				panic(fmt.Sprintf("vego: internal error: a map of functions is read with an instantiation of %s; read it with originOf", f.FullName()))
+			}
+		} else {
+			if f.Origin() != f {
+				panic(fmt.Sprintf("vego: internal error: a map of functions is read with an instantiated method %s; read it with originOf", f.FullName()))
+			}
+			recv := sig.Recv().Type()
+			if p, ok := types.Unalias(recv).(*types.Pointer); ok {
+				recv = p.Elem()
+			}
+			if named, ok := types.Unalias(recv).(*types.Named); ok && sig.RecvTypeParams().Len() == 0 && named.TypeArgs().Len() > 0 {
+				panic(fmt.Sprintf("vego: internal error: a map of functions is read with a synthetic instantiated method %s; read it with originOf", f.FullName()))
+			}
 		}
 	}
 	v, ok := m[f]
@@ -161,7 +236,7 @@ func (pv *pkgVerifier) typeArgsNamed(f *types.Func) string {
 	if made == nil {
 		return ""
 	}
-	params := made.origin.Type().(*types.Signature).TypeParams()
+	params := sigTypeParams(made.origin.Type().(*types.Signature))
 	var named []string
 	for i, t := range made.targs {
 		named = append(named, params.At(i).Obj().Name()+" = "+types.TypeString(t, types.RelativeTo(pv.pass.Pkg)))
@@ -169,9 +244,9 @@ func (pv *pkgVerifier) typeArgsNamed(f *types.Func) string {
 	return strings.Join(named, ", ")
 }
 
-// genericTypes maps each parameter and result of an instantiation to its
-// type in the generic signature, by position; nil for a function that is
-// not one.
+// genericTypes maps each receiver, parameter, and result of an instantiation
+// to its type in the generic signature, by position; nil for a function that
+// is not one.
 func (pv *pkgVerifier) genericTypes(f *types.Func) map[*types.Var]types.Type {
 	made := pv.instanceOf[f]
 	if made == nil {
@@ -179,6 +254,9 @@ func (pv *pkgVerifier) genericTypes(f *types.Func) map[*types.Var]types.Type {
 	}
 	generic, inst := made.origin.Type().(*types.Signature), f.Type().(*types.Signature)
 	found := map[*types.Var]types.Type{}
+	if generic.Recv() != nil && inst.Recv() != nil {
+		found[inst.Recv()] = generic.Recv().Type()
+	}
 	for _, pair := range [][2]*types.Tuple{{generic.Params(), inst.Params()}, {generic.Results(), inst.Results()}} {
 		for i := range pair[1].Len() {
 			found[pair[1].At(i)] = pair[0].At(i).Type()
@@ -319,7 +397,7 @@ func typeParamClaims(entry *trustEntry, origin *types.Func) map[*types.TypeParam
 	if entry == nil {
 		return claimed
 	}
-	params := origin.Type().(*types.Signature).TypeParams()
+	params := sigTypeParams(origin.Type().(*types.Signature))
 	for i := range params.Len() {
 		for _, item := range entry.asserts {
 			if item.name == params.At(i).Obj().Name() && len(item.dests) == 0 {
@@ -331,13 +409,13 @@ func typeParamClaims(entry *trustEntry, origin *types.Func) map[*types.TypeParam
 }
 
 // isTypeParamName reports whether a name is that of a type parameter of
-// the generic function of an instantiation.
+// the generic function or method of an instantiation.
 func (pv *pkgVerifier) isTypeParamName(f *types.Func, name string) bool {
 	made := pv.instanceOf[f]
 	if made == nil {
 		return false
 	}
-	params := made.origin.Type().(*types.Signature).TypeParams()
+	params := sigTypeParams(made.origin.Type().(*types.Signature))
 	for i := range params.Len() {
 		if params.At(i).Obj().Name() == name {
 			return true
@@ -373,7 +451,7 @@ func (v *fnVerifier) checkTypeArgs(at ast.Node, callee *types.Func, entry *trust
 // typeArgProblem says why checkTypeArgs refuses an instantiation, or
 // returns "".
 func (pv *pkgVerifier) typeArgProblem(made *instance, entry *trustEntry) string {
-	params := made.origin.Type().(*types.Signature).TypeParams()
+	params := sigTypeParams(made.origin.Type().(*types.Signature))
 	claimed := typeParamClaims(entry, made.origin)
 	q := types.RelativeTo(pv.pass.Pkg)
 	name := made.origin.Name()
@@ -412,24 +490,28 @@ func (pv *pkgVerifier) typeArgProblem(made *instance, entry *trustEntry) string 
 // generic function of this package with an entry is called like one of
 // another package; the call graph walks its body as that of any trusted
 // function of the package.
-func (v *fnVerifier) checkGenericCallee(call *ast.CallExpr, callee *types.Func, made *instance) {
+func (v *fnVerifier) checkGenericCallee(at ast.Node, callee *types.Func, made *instance) {
 	origin := made.origin
 	name := v.calleeName(origin)
 	if v.pkgVerifier.isVerifiedGeneric(origin) {
-		v.checkVerifiedTypeArgs(call, callee, made)
+		v.checkVerifiedTypeArgs(at, callee, made)
 		return
 	}
 	entry := v.pkgVerifier.entryFor(origin.FullName())
 	if why := noEntryCan[origin.FullName()]; entry == nil && why != "" {
-		v.unsupported(call.Pos(), withDetail(rEntryImpossible, name), fmt.Sprintf("it calls %s, which is not supported yet: %s", name, why))
+		v.unsupported(at.Pos(), withDetail(rEntryImpossible, name), fmt.Sprintf("it calls %s, which is not supported yet: %s", name, why))
 	}
 	if entry == nil {
-		if origin.Pkg() == v.pass.Pkg {
-			v.unsupported(call.Pos(), withDetail(rNoEntryModule, name), fmt.Sprintf("it calls %s, a generic function with no contract; annotate %s or add an entry in %s", name, name, TrustFileName))
+		kind := "a generic function"
+		if origin.Type().(*types.Signature).Recv() != nil {
+			kind = "a method of a generic type"
 		}
-		v.unsupported(call.Pos(), v.callClass(origin), fmt.Sprintf("it calls %s, a generic function with no contract: %s", name, strings.TrimPrefix(v.addEntryAdvice(origin.FullName()), "or ")))
+		if origin.Pkg() == v.pass.Pkg {
+			v.unsupported(at.Pos(), withDetail(rNoEntryModule, name), fmt.Sprintf("it calls %s, %s with no contract; annotate %s or add an entry in %s", name, kind, name, TrustFileName))
+		}
+		v.unsupported(at.Pos(), v.callClass(origin), fmt.Sprintf("it calls %s, %s with no contract: %s", name, kind, strings.TrimPrefix(v.addEntryAdvice(origin.FullName()), "or ")))
 	}
-	v.checkTypeArgs(call, callee, entry)
+	v.checkTypeArgs(at, callee, entry)
 }
 
 // genericRunsValues reports, for a generic function, whether its entry may
@@ -561,6 +643,9 @@ func (b *byParam[V]) all() iter.Seq2[*types.Var, V] { return maps.All(b.m) }
 // and of types that hold no code: a value of it holds code only in values
 // of those type parameters.
 func onlyTypeParams(t types.Type, claimed map[*types.TypeParam]bool) bool {
+	if held, replaced := heldAs(t); replaced {
+		return onlyTypeParams(held, claimed)
+	}
 	switch u := types.Unalias(t).(type) {
 	case *types.TypeParam:
 		return claimed[u]

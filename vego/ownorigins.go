@@ -1983,7 +1983,7 @@ func (pv *pkgVerifier) ownSummaryOf(fn *funcInfo) *ownSummary {
 		pv.ownSummaries = map[*types.Func]*ownSummary{}
 		var local []*funcInfo
 		for _, f := range pv.order {
-			if f.annotated() && f.decl != nil && f.decl.Body != nil && f.trust == nil && !isGenericMethod(f.obj) {
+			if f.annotated() && f.decl != nil && f.decl.Body != nil && f.trust == nil {
 				local = append(local, f)
 				s := &ownSummary{keeps: make([]bool, len(f.params)), bufioUnsafe: make([]bool, len(f.params))}
 				for range f.results {

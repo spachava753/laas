@@ -147,6 +147,7 @@ var mainCorpus = []string{
 	"fmtcycleslib", "fmtcycles", "fmtcyclesbad",
 	"genericfn", "genericfnbad",
 	"genericcall", "genericcallbad",
+	"genericmethod", "genericmethodbad",
 }
 
 func TestAnalyzer(t *testing.T) {

@@ -21,3 +21,19 @@ trusted:
     ensures:
       - "-1 <= result And result <= 1"
       - "result = 0 <-> x = y"
+
+  cmp.Or:
+    reason: >-
+      "Or returns the first of its arguments that is not equal to the zero
+      value. If no argument is non-zero, it returns the zero value." Read from
+      the source of Go 1.26.6 and 1.27.3, which is the same (cmp.go): it
+      compares each element with a local zero value using != and calls no
+      method of a value of its type parameter's type or of a pointer to one,
+      or of anything such a value holds. The compares clause says that a
+      non-empty call returns one of its arguments, and is dropped at structs,
+      floats, and pointers to values of size zero where a formula cannot
+      compare values.
+    asserts: {T: []}
+    modifies: []
+    compares:
+      - "|vals| > 0 -> (Exists i in [0, |vals|) : result = vals[i])"

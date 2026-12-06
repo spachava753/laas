@@ -172,3 +172,17 @@ trusted:
     reason: "Add atomically adds delta to x and returns the new value (wrapping on overflow; 8-byte aligned via _ align64). Panics on nil x."
     requires: ["x != nil"]
     modifies: [x]
+
+  (*sync/atomic.Pointer[T]).Load:
+    reason: >-
+      Documented: "Load atomically loads and returns the value stored in x."
+      Read from the source of Go 1.26.6 and 1.27.3, which is the same
+      (type.go): it loads x.v with LoadPointer and returns it as *T, calling
+      no method of a value of T or of *T or of anything such a value holds;
+      it panics only on a nil x. Store, Swap, and CompareAndSwap are not
+      shipped because they publish a pointer to concurrent readers without a
+      way to keep verified code from writing through it afterwards.
+    requires:
+      - "x != nil"
+    asserts: {T: []}
+    modifies: []

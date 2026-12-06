@@ -805,7 +805,7 @@ func (pv *pkgVerifier) memSummary(obj *types.Func) memSummary {
 		pv.summaries = map[*types.Func]memSummary{}
 		var local []*funcInfo
 		for _, fn := range pv.order {
-			if fn.annotated() && fn.decl != nil && fn.decl.Body != nil && fn.trust == nil && !isGenericMethod(fn.obj) {
+			if fn.annotated() && fn.decl != nil && fn.decl.Body != nil && fn.trust == nil {
 				local = append(local, fn)
 				pv.summaries[fn.obj] = memSummary{results: true, stores: true}
 			}

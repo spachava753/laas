@@ -76,7 +76,6 @@ const (
 	rGoroutine             refusal = "goroutine:go"
 	rSelect                refusal = "select:statement"
 	rIterator              refusal = "generic:iterator"
-	rGenericDeclared       refusal = "generic:declared"
 	rGenericCalled         refusal = "generic:called"
 	rGenericMethod         refusal = "generic:method-call"
 	rGenericHanded         refusal = "generic:as-value"
@@ -251,7 +250,6 @@ var refusalClasses = map[refusal]string{
 	rGoroutine:             "a go statement (item 11)",
 	rSelect:                "a select statement (item 6 and item 11)",
 	rIterator:              "a range over a function, an iterator (item 10)",
-	rGenericDeclared:       "a generic function or method of the project, verified itself (item 10)",
 	rGenericCalled:         "a call of a generic function of the project, or of one without an entry (item 10)",
 	rGenericMethod:         "a call of a method of a generic type (item 10)",
 	rGenericHanded:         "a generic function used as a value or handed over (item 10)",
@@ -911,7 +909,7 @@ type censusEvent struct {
 
 // censusFatal holds the classes after which an attempt cannot be helped by
 // a stub: a body in type parameters and the bound on paths.
-var censusFatal = map[refusal]bool{rGenericDeclared: true, rGenericConstraint: true, rPaths: true, rFacts: true}
+var censusFatal = map[refusal]bool{rGenericConstraint: true, rPaths: true, rFacts: true}
 
 // censusMaxAttempts bounds the attempts of one function, and
 // censusBranches the branches of all of them together.
@@ -1072,7 +1070,7 @@ func (pv *pkgVerifier) synthesize() {
 		// A generic function is refused where it is looked at, and has no
 		// contract a call could use.
 		if fn.decl != nil && fn.decl.Body != nil && !fn.annotated() && !fn.broken &&
-			(!isGeneric(fn.obj) || !isGenericMethod(fn.obj) && checkGenericTypeParams(fn.obj.Type().(*types.Signature)) == "") {
+			(!isGeneric(fn.obj) || checkGenericTypeParams(fn.obj.Type().(*types.Signature)) == "") {
 			fn.ensures = []*clause{pv.census.ensures}
 			fn.censusMade = true
 			pv.noteAssumedParams(fn)

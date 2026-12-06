@@ -140,7 +140,7 @@ type Primed struct{ x int }
 
 // Number is not a struct.
 //
-// @Invariant True // want `vego: an Invariant can only be declared on a struct type without type parameters`
+// @Invariant True // want `vego: an Invariant can only be declared on a named struct type`
 type Number int
 
 // Wrong carries an annotation that does not belong on a type.

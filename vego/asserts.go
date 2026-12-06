@@ -111,7 +111,7 @@ func (pv *pkgVerifier) assertsClaim(entry *trustEntry, sig *types.Signature, fro
 	claim := map[*types.Var][]types.Type{}
 	typeParams := map[string]bool{}
 	if generic := genericOfEntry(entry, from); generic != nil {
-		for param := range generic.Type().(*types.Signature).TypeParams().TypeParams() {
+		for param := range sigTypeParams(generic.Type().(*types.Signature)).TypeParams() {
 			typeParams[param.Obj().Name()] = true
 		}
 	}
@@ -442,11 +442,28 @@ func genericOfEntry(entry *trustEntry, from *types.Package) *types.Func {
 	if !ok {
 		return nil
 	}
-	f, ok := from.Scope().Lookup(name).(*types.Func)
-	if ok && sortSliceViews[f.FullName()] {
-		return newSliceView(f)
+	var f *types.Func
+	if receiver, method, isMethod := strings.Cut(strings.TrimPrefix(strings.TrimPrefix(name, "("), "*"), ")."); isMethod {
+		baseRecv, _, _ := strings.Cut(receiver, "[")
+		typeName, ok := from.Scope().Lookup(baseRecv).(*types.TypeName)
+		if !ok {
+			return nil
+		}
+		found, _, _ := types.LookupFieldOrMethod(types.NewPointer(typeName.Type()), true, from, method)
+		f, ok = found.(*types.Func)
+		if !ok {
+			return nil
+		}
+	} else {
+		f, ok = from.Scope().Lookup(name).(*types.Func)
+		if ok && sortSliceViews[f.FullName()] {
+			return newSliceView(f)
+		}
+		if !ok {
+			return nil
+		}
 	}
-	if !ok || f.Type().(*types.Signature).TypeParams() == nil {
+	if sigTypeParams(f.Type().(*types.Signature)).Len() == 0 {
 		return nil
 	}
 	return f

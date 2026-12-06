@@ -57,7 +57,8 @@ func TestRestedOn(t *testing.T) {
 				functions = append(functions, entry)
 				continue
 			}
-			obj, _ := lookup(path).Scope().Lookup(strings.TrimPrefix(receiver, "*")).(*types.TypeName)
+			baseRecv, _, _ := strings.Cut(strings.TrimPrefix(receiver, "*"), "[")
+			obj, _ := lookup(path).Scope().Lookup(baseRecv).(*types.TypeName)
 			if obj == nil {
 				t.Fatalf("%s: no type %s in %s", key, receiver, path)
 			}
@@ -80,7 +81,8 @@ func TestRestedOn(t *testing.T) {
 			}
 			return fn.Type().(*types.Signature), pkg
 		}
-		obj := pkg.Scope().Lookup(strings.TrimPrefix(receiver, "*")).(*types.TypeName)
+		baseRecv, _, _ := strings.Cut(strings.TrimPrefix(receiver, "*"), "[")
+		obj := pkg.Scope().Lookup(baseRecv).(*types.TypeName)
 		found, _, _ := types.LookupFieldOrMethod(types.NewPointer(obj.Type()), true, pkg, methodName)
 		fn, _ := found.(*types.Func)
 		if fn == nil {

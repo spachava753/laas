@@ -13,6 +13,46 @@ type Box[T any] struct {
 	Val T
 }
 
+// Get returns the value stored in Box.
+//
+// @Requires b != nil
+// @Ensures r = b.Val
+func (b *Box[T]) Get() (r T) {
+	return b.Val
+}
+
+// Set updates the value stored in Box.
+//
+// @Requires b != nil
+// @Modifies b
+// @Ensures b.Val' = v
+func (b *Box[T]) Set(v T) {
+	b.Val = v
+}
+
+// Bounded is a cross-package generic struct with a type invariant (D8).
+//
+// @Invariant Count > 0
+type Bounded[T any] struct {
+	Count int
+	Val   T
+}
+
+// NewBounded constructs a valid Bounded[T] with Count = 1.
+//
+// @Ensures r != nil And fresh(r) And r.Count = 1 And r.Val = v
+func NewBounded[T any](v T) (r *Bounded[T]) {
+	return &Bounded[T]{Count: 1, Val: v}
+}
+
+// GetCount returns the positive count of Bounded[T] (by value so Bounded[T]
+// satisfies NonNegGetter when boxed by value).
+//
+// @Ensures r = b.Count
+func (b Bounded[T]) GetCount() (r int) {
+	return b.Count
+}
+
 // Entry is a guaranteed-non-zero generic struct (Next is a pointer).
 type Entry[K comparable, V any] struct {
 	Next  *Entry[K, V]

@@ -73,10 +73,16 @@ func (pv *pkgVerifier) addInvariant(name *types.TypeName, c *clause) {
 		pv.unread = true
 		pv.report(c.pos, rAnnotationFault, "%s annotations do not belong on a type; a type can only have Invariant and Owns annotations", c.kind)
 		return
-	case !isStruct || !isNamed || named.TypeParams() != nil:
+	case !isStruct || !isNamed:
 		pv.unread = true
-		pv.report(c.pos, rAnnotationFault, "an Invariant can only be declared on a struct type without type parameters")
+		pv.report(c.pos, rAnnotationFault, "an Invariant can only be declared on a named struct type")
 		return
+	case named.TypeParams() != nil:
+		if why := checkGenericTypeParamList(named.TypeParams()); why != "" {
+			pv.unread = true
+			pv.report(c.pos, rGenericConstraint, "an Invariant on %s cannot be checked: %s", name.Name(), why)
+			return
+		}
 	}
 	set := pv.invariants[name]
 	if set == nil {
@@ -236,8 +242,19 @@ type invariantStep struct {
 // a boundary: its own type's, and, recursively, those of what its owned
 // pointer fields point to and of the owners it holds by value. A type that
 // owns itself is refused where it is declared, so the walk ends; seen
-// guards it anyway.
+// guards it anyway. When origType is non-nil (an instantiated generic
+// boundary), a step is included only if the uninstantiated type either did
+// not mention a type parameter or declared that invariant itself; invariants
+// introduced by instantiating an opaque type parameter are skipped (S2-1).
 func (v *fnVerifier) invariantSteps(sink *state, mem memory, val value, t types.Type, guard []*logic.Term, through string, seen map[types.Type]bool) []invariantStep {
+	return v.invariantStepsOrig(sink, mem, val, t, nil, guard, through, seen)
+}
+
+// invariantStepsOrig walks t (and, when origType is non-nil, its uninstantiated
+// generic counterpart in parallel) to collect each struct invariant step at a
+// boundary, skipping invariants introduced by instantiating an opaque type
+// parameter (S2-1).
+func (v *fnVerifier) invariantStepsOrig(sink *state, mem memory, val value, t, origType types.Type, guard []*logic.Term, through string, seen map[types.Type]bool) []invariantStep {
 	object, viaPointer := pointee(t)
 	if !viaPointer {
 		object = t
@@ -245,9 +262,25 @@ func (v *fnVerifier) invariantSteps(sink *state, mem memory, val value, t types.
 	if viaPointer {
 		guard = append(slices.Clip(guard), logic.Lt(logic.IntLit(0), val[0]))
 	}
+	var origStruct *types.Struct
+	includeSelf := true
+	if origType != nil && hasTypeParam(origType) {
+		origSet, _ := v.invariantsOf(origType)
+		includeSelf = origSet != nil
+		origObj, origPtr := pointee(origType)
+		if !origPtr {
+			origObj = origType
+		}
+		origStruct, _ = origObj.Underlying().(*types.Struct)
+	}
 	var steps []invariantStep
-	if set, _ := v.invariantsOf(t); set != nil {
-		steps = append(steps, invariantStep{set: set, val: val, t: t, guard: guard, through: through})
+	if includeSelf {
+		if set, _ := v.invariantsOf(t); set != nil {
+			steps = append(steps, invariantStep{set: set, val: val, t: t, guard: guard, through: through})
+		}
+	}
+	if origType != nil && hasTypeParam(origType) && origStruct == nil {
+		return steps
 	}
 	u, isStruct := object.Underlying().(*types.Struct)
 	if !isStruct || seen[object] {
@@ -263,6 +296,10 @@ func (v *fnVerifier) invariantSteps(sink *state, mem memory, val value, t types.
 		if !ownedPointer && !(inline && len(sourceOwnedFields(field.Type())) > 0) {
 			continue
 		}
+		var origField types.Type
+		if origStruct != nil && index < origStruct.NumFields() {
+			origField = origStruct.Field(index).Type()
+		}
 		at := field.Name()
 		if through != "" {
 			at = through + "." + at
@@ -270,7 +307,7 @@ func (v *fnVerifier) invariantSteps(sink *state, mem memory, val value, t types.
 		if ownedPointer {
 			fv, ft, ok := v.member(sink, mem, val, t, index)
 			if ok {
-				steps = append(steps, v.invariantSteps(sink, mem, fv, ft, guard, at, seen)...)
+				steps = append(steps, v.invariantStepsOrig(sink, mem, fv, ft, origField, guard, at, seen)...)
 			}
 			continue
 		}
@@ -279,7 +316,11 @@ func (v *fnVerifier) invariantSteps(sink *state, mem memory, val value, t types.
 		// the field's leaves.
 		if viaPointer {
 			inner := value{val[0], logic.Add(val[1], logic.IntLit(v.fieldOffset(object, index)))}
-			steps = append(steps, v.invariantSteps(sink, mem, inner, types.NewPointer(field.Type()), guard, at, seen)...)
+			var origInner types.Type
+			if origField != nil {
+				origInner = types.NewPointer(origField)
+			}
+			steps = append(steps, v.invariantStepsOrig(sink, mem, inner, types.NewPointer(field.Type()), origInner, guard, at, seen)...)
 			continue
 		}
 		// In a value, the field's leaves. Boundaries never meet one, since
@@ -287,7 +328,7 @@ func (v *fnVerifier) invariantSteps(sink *state, mem memory, val value, t types.
 		// the check that a type's invariants do not contradict each other
 		// asks them of a value of the type (F27 of the review of step 2).
 		if lo, hi, ok := fieldLeaves(object, index); ok {
-			steps = append(steps, v.invariantSteps(sink, mem, val[lo:hi], field.Type(), guard, at, seen)...)
+			steps = append(steps, v.invariantStepsOrig(sink, mem, val[lo:hi], field.Type(), origField, guard, at, seen)...)
 		}
 	}
 	return steps
@@ -300,7 +341,13 @@ func (v *fnVerifier) invariantSteps(sink *state, mem memory, val value, t types.
 // them with no condition of evaluation around them, each step is kept for
 // a frame (frames.go).
 func (v *fnVerifier) assumeInvariants(st *state, guard []*logic.Term, mem memory, val value, t types.Type, from string) {
-	for _, step := range v.invariantSteps(st, mem, val, t, guard, "", map[types.Type]bool{}) {
+	v.assumeInvariantsOrig(st, guard, mem, val, t, nil, from)
+}
+
+// assumeInvariantsOrig is assumeInvariants filtered by an optional
+// uninstantiated generic type origType (nil for non-generic boundaries).
+func (v *fnVerifier) assumeInvariantsOrig(st *state, guard []*logic.Term, mem memory, val value, t, origType types.Type, from string) {
+	for _, step := range v.invariantStepsOrig(st, mem, val, t, origType, guard, "", map[types.Type]bool{}) {
 		if step.set.broken {
 			v.unusableInvariants(step.set, v.fn.obj.Pos())
 			continue

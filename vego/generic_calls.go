@@ -11,23 +11,15 @@ import (
 	"golang.org/x/tools/go/types/typeutil"
 )
 
-// isGenericMethod reports whether f is a method declared on a generic type.
-func isGenericMethod(f *types.Func) bool {
-	if f == nil {
-		return false
-	}
-	return f.Type().(*types.Signature).RecvTypeParams() != nil
-}
-
 // verifiedGenericSource returns the same-package funcInfo or cross-package
-// contractFact for a verified (or census-assumed) generic function origin, or
-// (nil, nil) if origin is not a verified generic function.
+// contractFact for a verified (or census-assumed) generic function or method
+// origin, or (nil, nil) if origin is not a verified generic declaration.
 func (pv *pkgVerifier) verifiedGenericSource(origin *types.Func) (*funcInfo, *contractFact) {
 	if origin == nil {
 		return nil, nil
 	}
 	sig := origin.Type().(*types.Signature)
-	if sig.TypeParams().Len() == 0 || sig.RecvTypeParams().Len() > 0 {
+	if sigTypeParams(sig).Len() == 0 {
 		return nil, nil
 	}
 	if checkGenericTypeParams(sig) != "" {
@@ -119,7 +111,7 @@ func (pv *pkgVerifier) instantiatedVerifiedContract(callee *types.Func, made *in
 // deterministic package-level fixed-point for local declarations and imported
 // from contractFact for cross-package declarations (N3, N4).
 func (pv *pkgVerifier) genericMetaOf(origin *types.Func) *GenericMeta {
-	if origin == nil || !isGeneric(origin) || isGenericMethod(origin) {
+	if origin == nil || !isGeneric(origin) {
 		return nil
 	}
 	if origin.Pkg() != pv.pass.Pkg {
@@ -146,7 +138,7 @@ func (pv *pkgVerifier) computeGenericMetas() {
 			continue
 		}
 		sig := fn.obj.Type().(*types.Signature)
-		if sig.TypeParams().Len() == 0 || sig.RecvTypeParams().Len() > 0 {
+		if sigTypeParams(sig).Len() == 0 {
 			continue
 		}
 		local = append(local, fn)
@@ -167,7 +159,7 @@ func (pv *pkgVerifier) computeGenericMetas() {
 // multi-field structs/arrays holding a type parameter by value (UsesMultiSize).
 func (pv *pkgVerifier) scanGenericMetaDirect(fn *funcInfo) *GenericMeta {
 	sig := fn.obj.Type().(*types.Signature)
-	tparams := sig.TypeParams()
+	tparams := sigTypeParams(sig)
 	n := tparams.Len()
 	meta := &GenericMeta{
 		NoCode:        make([]bool, n),
@@ -271,25 +263,16 @@ func (pv *pkgVerifier) scanGenericMetaDirect(fn *funcInfo) *GenericMeta {
 }
 
 // propagateGenericMetaCalls propagates GenericMeta flags from generic callees
-// called inside fn.decl.Body into meta, returning true if any bit changed.
+// (calls, method values, and interface conversions) inside fn.decl.Body into
+// meta, returning true if any bit changed.
 func (pv *pkgVerifier) propagateGenericMetaCalls(fn *funcInfo, meta *GenericMeta) bool {
 	sig := fn.obj.Type().(*types.Signature)
-	tparams := sig.TypeParams()
+	tparams := sigTypeParams(sig)
 	changed := false
-	ast.Inspect(fn.decl.Body, func(node ast.Node) bool {
-		call, ok := node.(*ast.CallExpr)
-		if !ok {
-			return true
+	propagateFrom := func(origin *types.Func, targs []types.Type) {
+		if origin == nil || len(targs) == 0 {
+			return
 		}
-		inst, ok := instanceAt(pv.info, call.Fun)
-		if !ok {
-			return true
-		}
-		raw, _ := typeutil.Callee(pv.info, call).(*types.Func)
-		if raw == nil {
-			return true
-		}
-		origin := pv.originOf(raw)
 		var calleeMeta *GenericMeta
 		if origin.Pkg() == pv.pass.Pkg {
 			calleeMeta = pv.genericMetas[origin]
@@ -299,7 +282,6 @@ func (pv *pkgVerifier) propagateGenericMetaCalls(fn *funcInfo, meta *GenericMeta
 				calleeMeta = fact.Generic
 			}
 		}
-		targs := slices.Collect(inst.TypeArgs.Types())
 		if calleeMeta != nil {
 			for j, targ := range targs {
 				for i := range tparams.Len() {
@@ -330,6 +312,62 @@ func (pv *pkgVerifier) propagateGenericMetaCalls(fn *funcInfo, meta *GenericMeta
 					}
 				}
 			}
+		}
+	}
+	converted := pv.findConversions().converted
+	ast.Inspect(fn.decl.Body, func(node ast.Node) bool {
+		if expr, ok := node.(ast.Expr); ok {
+			if targets := converted[expr]; len(targets) > 0 {
+				if from := pv.info.TypeOf(expr); from != nil && !types.IsInterface(from) {
+					for _, want := range targets {
+						iface, ok := want.Underlying().(*types.Interface)
+						if !ok {
+							continue
+						}
+						for m := range iface.Methods() {
+							if sel := types.NewMethodSet(from).Lookup(m.Pkg(), m.Name()); sel != nil {
+								if impl, ok := sel.Obj().(*types.Func); ok {
+									if origin, targs := methodTypeArgs(impl); origin != nil {
+										propagateFrom(origin, targs)
+									}
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+		switch node := node.(type) {
+		case *ast.SelectorExpr:
+			if selection := pv.info.Selections[node]; selection != nil && (selection.Kind() == types.MethodVal || selection.Kind() == types.MethodExpr) {
+				if rawM, ok := selection.Obj().(*types.Func); ok {
+					if origin, targs := methodTypeArgs(rawM); origin != nil {
+						propagateFrom(origin, targs)
+					}
+				}
+			}
+		case *ast.CallExpr:
+			var origin *types.Func
+			var targs []types.Type
+			if sel, ok := ast.Unparen(node.Fun).(*ast.SelectorExpr); ok {
+				if selection := pv.info.Selections[sel]; selection != nil && (selection.Kind() == types.MethodVal || selection.Kind() == types.MethodExpr) {
+					if rawM, ok := selection.Obj().(*types.Func); ok {
+						origin, targs = methodTypeArgs(rawM)
+					}
+				}
+			}
+			if origin == nil {
+				raw, _ := typeutil.Callee(pv.info, node).(*types.Func)
+				if raw == nil {
+					return true
+				}
+				if o, ta := methodTypeArgs(raw); o != nil {
+					origin, targs = o, ta
+				} else if inst, ok := instanceAt(pv.info, node.Fun); ok {
+					origin, targs = pv.originOf(raw), slices.Collect(inst.TypeArgs.Types())
+				}
+			}
+			propagateFrom(origin, targs)
 		}
 		return true
 	})
@@ -418,6 +456,9 @@ func (v *fnVerifier) checkVerifiedTypeArgs(at ast.Node, callee *types.Func, made
 		}
 	}
 	sig := callee.Type().(*types.Signature)
+	if sig.Recv() != nil && !hasTypeParam(sig.Recv().Type()) {
+		v.refuseTooLarge(at.Pos(), sig.Recv().Type())
+	}
 	for p := range sig.Params().Variables() {
 		if !hasTypeParam(p.Type()) {
 			v.refuseTooLarge(at.Pos(), p.Type())
@@ -433,7 +474,7 @@ func (v *fnVerifier) checkVerifiedTypeArgs(at ast.Node, callee *types.Func, made
 // verifiedTypeArgProblem checks every type argument of an instantiation of a
 // verified generic function and returns the refusal reason, or "" if sound.
 func (pv *pkgVerifier) verifiedTypeArgProblem(made *instance) string {
-	params := made.origin.Type().(*types.Signature).TypeParams()
+	params := sigTypeParams(made.origin.Type().(*types.Signature))
 	meta := pv.genericMetaOf(made.origin)
 	q := types.RelativeTo(pv.pass.Pkg)
 	name := made.origin.Name()

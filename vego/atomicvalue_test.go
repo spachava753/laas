@@ -8,6 +8,7 @@ import (
 	"go/types"
 	"io"
 	"math/rand"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -69,6 +70,74 @@ func checkValueLoad(t *testing.T, pv *pkgVerifier, pkg *types.Package, key strin
 	}
 	if checked == 0 {
 		t.Fatalf("no call of %s met its requires", key)
+	}
+}
+
+// checkPointerLoad runs the shipped entry of (*sync/atomic.Pointer[T]).Load
+// across multiple element types (including harnessPoint and harnessLevel whose
+// methods panic if called), verifying that Load runs no method of T and meets
+// its contract, and that typeArgProblem refuses code-holding and stateful T.
+func checkPointerLoad(t *testing.T, pv *pkgVerifier, pkg *types.Package, key string) {
+	kit := newHarnessTypes(pv.pass.Pkg)
+	entry := pv.entryFor(key)
+	ptrObj := pkg.Scope().Lookup("Pointer").(*types.TypeName)
+	instantiateLoad := func(elem types.Type) *types.Func {
+		instType, err := types.Instantiate(nil, ptrObj.Type(), []types.Type{elem}, true)
+		if err != nil {
+			t.Fatalf("instantiate atomic.Pointer[%s]: %v", elem, err)
+		}
+		found, _, _ := types.LookupFieldOrMethod(types.NewPointer(instType), true, pkg, "Load")
+		m := found.(*types.Func)
+		origin, targs := methodTypeArgs(m)
+		if origin == nil {
+			t.Fatalf("methodTypeArgs(%s) returned nil", m.FullName())
+		}
+		return pv.instantiateMethod(m, origin, targs)
+	}
+	// Verify typeArgProblem refuses code-holding any.
+	anyInst := instantiateLoad(types.Universe.Lookup("any").Type())
+	if problem := pv.typeArgProblem(pv.instanceOf[anyInst], entry); !strings.Contains(problem, "interface value") {
+		t.Errorf("at T = any, expected code refusal, got %q", problem)
+	}
+	// Verify valid classes have usable contracts with zero defects.
+	for _, class := range []string{"int", "level", "struct", "zero struct"} {
+		inst := instantiateLoad(kit.classType(class))
+		if problem := pv.typeArgProblem(pv.instanceOf[inst], entry); problem != "" {
+			t.Errorf("at T = %s, unexpected typeArgProblem: %s", class, problem)
+			continue
+		}
+		fn := pv.trustedContract(inst)
+		for _, defect := range fn.defects {
+			t.Errorf("at T = %s, contract cannot be used: %s", class, defect)
+		}
+	}
+	// Exercise real atomic.Pointer[harnessPoint] and atomic.Pointer[harnessLevel]
+	// calls to confirm no method of T is called and returned pointer matches.
+	rng := rand.New(rand.NewSource(1))
+	calledMethods = nil
+	for range 100 {
+		var p atomic.Pointer[harnessPoint]
+		var want *harnessPoint
+		if rng.Intn(2) == 0 {
+			want = &harnessPoint{X: rng.Intn(10), Y: rng.Intn(10)}
+			p.Store(want)
+		}
+		if got := p.Load(); got != want {
+			t.Fatalf("atomic.Pointer[harnessPoint].Load() = %v, want %v", got, want)
+		}
+		var pl atomic.Pointer[harnessLevel]
+		var wantL *harnessLevel
+		if rng.Intn(2) == 0 {
+			lv := harnessLevel(rng.Intn(5))
+			wantL = &lv
+			pl.Store(wantL)
+		}
+		if got := pl.Load(); got != wantL {
+			t.Fatalf("atomic.Pointer[harnessLevel].Load() = %v, want %v", got, wantL)
+		}
+	}
+	if len(calledMethods) > 0 {
+		t.Errorf("%s called methods %v of its type argument", key, calledMethods)
 	}
 }
 
