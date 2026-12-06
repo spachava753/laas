@@ -888,6 +888,11 @@ type pkgVerifier struct {
 	summaries map[*types.Func]memSummary
 	// ownSummaries are the summaries of ownership; see ownSummaryOf.
 	ownSummaries map[*types.Func]*ownSummary
+	// genericMetas holds per-type-parameter requirements of verified generic
+	// functions of this package (fixed-point, N3/N4); verifiedInsts caches
+	// instantiated contracts of verified generic functions.
+	genericMetas  map[*types.Func]*GenericMeta
+	verifiedInsts map[*types.Func]*funcInfo
 	// valueReasons holds, for a function of this package that may make a
 	// call through a value, why; see valueReason.
 	valueReasons map[*types.Func]valueReason
@@ -1889,9 +1894,10 @@ func (fn *funcInfo) ambiguous(name string, local bool) bool {
 // against: its annotations when it is verified, otherwise its trusted
 // contract. It returns nil for a function that has neither.
 func (pv *pkgVerifier) contractOf(callee *types.Func) *funcInfo {
-	if pv.instanceOf[callee] != nil {
-		// A generic function is never verified, so an instantiation has
-		// only the contract of its entry.
+	if made := pv.instanceOf[callee]; made != nil {
+		if inst := pv.instantiatedVerifiedContract(callee, made); inst != nil {
+			return inst
+		}
 		return pv.trustedContract(callee)
 	}
 	if own := pv.funcs[callee]; own != nil && own.annotated() {

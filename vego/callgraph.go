@@ -1306,7 +1306,7 @@ func (pv *pkgVerifier) walkBody(node *callNode, body *ast.BlockStmt) {
 						}
 					}
 				}
-				if callee.Pkg() == pv.pass.Pkg && g.byObj[callee.Origin()] == nil && !isIfaceMethod(callee) {
+				if callee.Pkg() == pv.pass.Pkg && g.byObj[pv.originOf(callee)] == nil && !isIfaceMethod(callee) {
 					pv.outWithoutBody(n, callee, out)
 				}
 				if verifiedNode && callee.Pkg() != pv.pass.Pkg && pv.resultHeld(callee) {
@@ -1428,17 +1428,34 @@ func (pv *pkgVerifier) handedCode(call *ast.CallExpr, sig *types.Signature, entr
 	for _, arg := range pv.handedAsWritten(call) {
 		handed[ast.Unparen(arg)] = true
 	}
+	// What the callee's body may run, when its package computed it.
+	var sum, reach *runsSet
+	errIfaces := errorsErrMethods(pv.staticCalleeAt(call))
+	// fmt.Errorf and errors.Is/As/AsType/Unwrap are read by the verifier's
+	// own model below, as every run reads them, not by the summary of their
+	// bodies, which a census computes.
+	if withReceiver && entry == nil && !errorf && errIfaces == nil {
+		sum = pv.importedRuns(pv.staticCalleeAt(call))
+	}
 	// A type argument is code handed to the call: generic code may run
 	// the methods of a value of its type, and of what such a value holds,
 	// through its constraint, through an interface, or by reflection,
-	// unless the entry claims under asserts that it runs none.
-	if made := pv.instanceOf[pv.staticCalleeAt(call)]; made != nil && !(verifiedNode && errorsErrMethods(made.origin) != nil) {
+	// unless the entry claims under asserts that it runs none, or a verified
+	// generic function's runs summary proves it runs no outside code.
+	if made := pv.instanceOf[pv.staticCalleeAt(call)]; made != nil && !(verifiedNode && errorsErrMethods(made.origin) != nil) && !(pv.isVerifiedGeneric(made.origin) && sum != nil && sum.empty()) {
 		originSig := made.origin.Type().(*types.Signature)
 		params := originSig.TypeParams()
 		if params.Len() == 0 {
 			params = originSig.RecvTypeParams()
 		}
 		claimed := typeParamClaims(entry, made.origin)
+		var allowed map[*callNode]bool
+		if pv.isVerifiedGeneric(made.origin) && sum != nil && !sum.top {
+			allowed = map[*callNode]bool{}
+			for _, n := range pv.targetsOf(pv.closed(sum)) {
+				allowed[n] = true
+			}
+		}
 		for i, t := range made.targs {
 			if i >= params.Len() {
 				break
@@ -1446,10 +1463,14 @@ func (pv *pkgVerifier) handedCode(call *ast.CallExpr, sig *types.Signature, entr
 			if claimed[params.At(i)] {
 				continue
 			}
-			if out != nil && holdsCode(t, map[types.Type]bool{}) {
+			if out != nil && holdsCode(t, map[types.Type]bool{}) && allowed == nil {
 				out.top = true
 			}
-			if targets := pv.concreteMethods(t, map[types.Type]bool{}); len(targets) > 0 {
+			targets := pv.concreteMethods(t, map[types.Type]bool{})
+			if allowed != nil {
+				targets = slices.DeleteFunc(targets, func(n *callNode) bool { return !allowed[n] })
+			}
+			if len(targets) > 0 {
 				unresolved(call, fmt.Sprintf("%s with %s = %s", text, params.At(i).Obj().Name(), types.TypeString(t, types.RelativeTo(pv.pass.Pkg))),
 					fmt.Sprintf("a generic function may run the methods of a value of its type argument %s, and of what such a value holds, "+
 						"through its constraint, through an interface, or by reflection\n"+
@@ -1501,15 +1522,6 @@ func (pv *pkgVerifier) handedCode(call *ast.CallExpr, sig *types.Signature, entr
 			return t
 		}
 		return pv.info.TypeOf(arg)
-	}
-	// What the callee's body may run, when its package computed it.
-	var sum, reach *runsSet
-	errIfaces := errorsErrMethods(pv.staticCalleeAt(call))
-	// fmt.Errorf and errors.Is/As/AsType/Unwrap are read by the verifier's
-	// own model below, as every run reads them, not by the summary of their
-	// bodies, which a census computes.
-	if withReceiver && entry == nil && !errorf && errIfaces == nil {
-		sum = pv.importedRuns(pv.staticCalleeAt(call))
 	}
 	unintersected := false
 	if sum != nil {

@@ -146,6 +146,7 @@ var mainCorpus = []string{
 	"rankbuflib", "rankbufio", "rankbufiobad", "rankbufiocycles",
 	"fmtcycleslib", "fmtcycles", "fmtcyclesbad",
 	"genericfn", "genericfnbad",
+	"genericcall", "genericcallbad",
 }
 
 func TestAnalyzer(t *testing.T) {

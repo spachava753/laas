@@ -4631,8 +4631,12 @@ func (w *rankWalker) applyStaticCall(call *ast.CallExpr, callee *types.Func, arg
 	// 3. Apply the callee's own demand and compute its return ranks (pure Go, no Z3).
 	var retRanks []rankSet
 	var imported *funcInfo
-	if origin.Pkg() != w.pv.pass.Pkg && !isGeneric(origin) {
-		imported = w.pv.importedContract(origin)
+	if origin.Pkg() != w.pv.pass.Pkg {
+		if !isGeneric(origin) {
+			imported = w.pv.importedContract(origin)
+		} else if made := w.pv.instanceOf[callee]; made != nil {
+			imported = w.pv.instantiatedVerifiedContract(callee, made)
+		}
 	}
 	entry := w.pv.entryFor(origin.FullName())
 

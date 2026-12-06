@@ -410,15 +410,14 @@ func CountOf(xs []int) (r int) {
 //
 // @Ensures True
 func Unentered(x int) (r int) {
-	return genericslib.Unentered(x) // want `it calls genericslib.Unentered, a generic function, which has no trusted contract; generic functions cannot be verified yet, so a call of one needs a trusted contract: add a trusted contract for genericslib.Unentered to vego-trusted.yaml`
+	return genericslib.Unentered(x) // want `it calls genericslib.Unentered, a generic function with no contract: add a trusted contract for genericslib.Unentered to vego-trusted.yaml`
 }
 
-// CallsVerified calls a generic function of another package that has
-// annotations, which cannot be verified.
+// CallsVerified calls a verified generic function of another package.
 //
-// @Ensures True
+// @Ensures r = x
 func CallsVerified(x int) (r int) {
-	return genericslib.Verified(x) // want `it calls genericslib.Verified, a generic function, which has no trusted contract`
+	return genericslib.Verified(x)
 }
 
 // Local is a generic function of this package with an entry.
@@ -438,9 +437,9 @@ func Annotated[E any](x E) (r E) { return x }
 
 // CallsAnnotated calls it.
 //
-// @Ensures True
+// @Ensures r = x
 func CallsAnnotated(x int) (r int) {
-	return Annotated(x) // want `it calls Annotated, a generic function with annotations; generic functions cannot be verified yet`
+	return Annotated(x)
 }
 
 // Wrap is generic and calls a generic function with its own type

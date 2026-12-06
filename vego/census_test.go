@@ -530,7 +530,7 @@ func TestCensus(t *testing.T) {
 		"census/stops.MustPair":             {causes: "call:multi-value-args", assumed: "assumed:module"},
 		"census/stops.Map":                  {},
 		"census/stops.double":               {},
-		"census/stops.Doubles":              {causes: "generic:called"},
+		"census/stops.Doubles":              {assumed: "assumed:calls assumed:module"},
 		"census/stops.Upper":                {causes: "no-entry:other"},
 		"census/through.(*Request).marshal": {},
 		"census/through.Send":               {assumed: "assumed:module-method"},

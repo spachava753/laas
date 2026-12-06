@@ -1978,8 +1978,17 @@ func (pv *pkgVerifier) extent(val value, t types.Type) spans.Span {
 // separate states that two slices of one type share no element, counting
 // the capacity beyond their lengths: they lie in different arrays, or in
 // stretches of one array that do not meet, or one of them has no capacity.
+// Zero-sized elements (such as struct{}) have span 0 so spans.Apart would
+// always be true on [0, 0); two non-empty zero-sized slices are separate
+// only when they have distinct allocation references.
 func (pv *pkgVerifier) separate(a, b value, t types.Type) *logic.Term {
 	zero := logic.IntLit(0)
+	if zeroSized(elemType(t)) {
+		return logic.Or(
+			logic.Lt(a[0], b[0]), logic.Lt(b[0], a[0]),
+			logic.Le(a[3], zero), logic.Le(b[3], zero),
+		)
+	}
 	return logic.Or(
 		logic.Lt(a[0], b[0]), logic.Lt(b[0], a[0]),
 		spans.Apart(pv.extent(a, t), pv.extent(b, t)),
@@ -1989,11 +1998,21 @@ func (pv *pkgVerifier) separate(a, b value, t types.Type) *logic.Term {
 
 // overlapping lists the pairs of slice parameters with the same element type,
 // which a function may assume, and its callers must show, to be separate.
+// For an instantiation of a verified generic function, only pairs that shared
+// an element type in the generic signature were assumed separate on entry.
 func overlapping(fn *funcInfo) [][2]*types.Var {
 	var pairs [][2]*types.Var
+	elemOf := func(v *types.Var) types.Type {
+		if fn.genericTypes != nil && fn.trust == nil {
+			if orig := fn.genericTypes[v]; orig != nil && isSlice(orig) {
+				return elemType(orig)
+			}
+		}
+		return elemType(v.Type())
+	}
 	for i, first := range fn.params {
 		for _, second := range fn.params[i+1:] {
-			if isSlice(first.Type()) && isSlice(second.Type()) && typeKey(elemType(first.Type())) == typeKey(elemType(second.Type())) {
+			if isSlice(first.Type()) && isSlice(second.Type()) && typeKey(elemOf(first)) == typeKey(elemOf(second)) {
 				pairs = append(pairs, [2]*types.Var{first, second})
 			}
 		}

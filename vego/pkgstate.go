@@ -625,7 +625,7 @@ func (v *fnVerifier) checkTrustedWrites(call *ast.CallExpr, fn *funcInfo, writte
 		return
 	}
 	fact := new(writesFact)
-	if !v.pass.ImportObjectFact(fn.obj.Origin(), fact) {
+	if !v.pass.ImportObjectFact(v.originOf(fn.obj), fact) {
 		return
 	}
 	for _, key := range slices.Sorted(maps.Keys(fact.Keys)) {

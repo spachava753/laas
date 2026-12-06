@@ -83,6 +83,10 @@ type contractFact struct {
 	// call never modifies any interface or pointer state (stateRegion); see
 	// mayWriteStates in keepsvars.go.
 	NoStateWrites bool
+	// Generic carries per-type-parameter requirements (NoCode, UsesEq,
+	// UsesMapKey, UsesMultiSize) of a verified generic function or method
+	// declaration so cross-package callers enforce them at checkTypeArgs (N3/N4).
+	Generic *GenericMeta
 }
 
 // RankTermFact is one linear demand or ReturnRank term as it travels in
@@ -174,6 +178,7 @@ func (pv *pkgVerifier) publishedContract(fn *funcInfo, excused, verified bool) *
 	fact.CallsValues = pv.mayCallValues(fn.obj)
 	fact.Rank = pv.exportRankSummary(fn)
 	fact.NoStateWrites = !pv.mayWriteStates(fn)
+	fact.Generic = pv.genericMetaOf(fn.obj)
 	summary := pv.memSummary(fn.obj)
 	fact.DerivedResults, fact.DerivedStores = summary.results, summary.stores
 	if own := pv.ownSummaryOf(fn); own != nil {

@@ -6,9 +6,14 @@ import (
 	"go/parser"
 	"go/token"
 	"go/types"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"golang.org/x/tools/go/analysis"
+	"golang.org/x/tools/go/analysis/checker"
+	"golang.org/x/tools/go/packages"
 )
 
 func typecheckTestSrc(t *testing.T, src string) *types.Package {
@@ -217,6 +222,130 @@ func F[K comparable, V any](
 					}
 				}
 			}
+		}
+	})
+
+	t.Run("holdsConcreteCode and strictlyComparableOrParam", func(t *testing.T) {
+		pkg := typecheckTestSrc(t, `package p
+type WithFunc[U any] struct { F func(); U U }
+type WithAny[U comparable] struct { X any; U U }
+type Clean[U comparable] struct { N int; U U }
+func F[U any, C comparable, Fn ~func()](
+	u U,
+	c C,
+	fn Fn,
+	wf WithFunc[U],
+	wa WithAny[C],
+	cl Clean[C],
+	a any,
+) {}
+`)
+		sig := pkg.Scope().Lookup("F").(*types.Func).Type().(*types.Signature)
+		uT := sig.Params().At(0).Type()
+		cT := sig.Params().At(1).Type()
+		fnT := sig.Params().At(2).Type()
+		wfT := sig.Params().At(3).Type()
+		waT := sig.Params().At(4).Type()
+		clT := sig.Params().At(5).Type()
+		anyT := sig.Params().At(6).Type()
+
+		if holdsConcreteCode(uT, map[types.Type]bool{}) {
+			t.Errorf("bare TypeParam U should not count as concrete code")
+		}
+		if !holdsConcreteCode(fnT, map[types.Type]bool{}) {
+			t.Errorf("~func() core type must count as concrete code")
+		}
+		if !holdsConcreteCode(wfT, map[types.Type]bool{}) {
+			t.Errorf("WithFunc[U] must count as concrete code despite holding TypeParam U")
+		}
+		if !holdsConcreteCode(anyT, map[types.Type]bool{}) {
+			t.Errorf("any must count as concrete code")
+		}
+		if holdsConcreteCode(clT, map[types.Type]bool{}) {
+			t.Errorf("Clean[C] should not count as concrete code")
+		}
+		if strictlyComparableOrParam(uT) {
+			t.Errorf("unconstrained TypeParam U must not be strictlyComparableOrParam")
+		}
+		if !strictlyComparableOrParam(cT) {
+			t.Errorf("comparable TypeParam C should be strictlyComparableOrParam")
+		}
+		if strictlyComparableOrParam(waT) {
+			t.Errorf("WithAny[C] holding interface field must not be strictlyComparableOrParam")
+		}
+		if !strictlyComparableOrParam(clT) {
+			t.Errorf("Clean[C] should be strictlyComparableOrParam")
+		}
+	})
+
+	t.Run("spread failure across generic call", func(t *testing.T) {
+		dir := t.TempDir()
+		write := func(rel, content string) {
+			p := filepath.Join(dir, rel)
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		write("go.mod", "module example.com/spread\n\ngo 1.26\n")
+		write("lib/lib.go", `package lib
+
+// @Ensures r != x
+func Bad[T any](x T) (r T) {
+	return x
+}
+
+// @Ensures r != x
+func WrapBad(x int) (r int) {
+	return Bad(x)
+}
+`)
+		write("client/client.go", `package client
+
+import "example.com/spread/lib"
+
+// @Ensures r != x
+func CallBad(x int) (r int) {
+	return lib.Bad(x)
+}
+
+// @Ensures r != x
+func CallWrapBad(x int) (r int) {
+	return lib.WrapBad(x)
+}
+`)
+		cfg := &packages.Config{
+			Mode: packages.LoadAllSyntax,
+			Dir:  dir,
+			Env:  append(os.Environ(), "GOPROXY=off", "GOWORK=off"),
+		}
+		loaded, err := packages.Load(cfg, "./lib", "./client")
+		if err != nil {
+			t.Fatalf("load: %v", err)
+		}
+		if packages.PrintErrors(loaded) > 0 {
+			t.Fatal("temp module failed to compile")
+		}
+		graph, err := checker.Analyze([]*analysis.Analyzer{newAnalyzer()}, loaded, nil)
+		if err != nil {
+			t.Fatalf("analyze: %v", err)
+		}
+		var clientDiags []string
+		for _, root := range graph.Roots {
+			if root.Err != nil {
+				t.Fatalf("%s: %v", root.Package.PkgPath, root.Err)
+			}
+			if root.Package.PkgPath == "example.com/spread/client" {
+				for _, d := range root.Diagnostics {
+					clientDiags = append(clientDiags, d.Message)
+				}
+			}
+		}
+		joined := strings.Join(clientDiags, "\n")
+		if !strings.Contains(joined, "Bad") || !strings.Contains(joined, "WrapBad") {
+			t.Fatalf("expected client diagnostics rejecting unverified Bad and WrapBad, got:\n%s", joined)
 		}
 	})
 }

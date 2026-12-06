@@ -976,6 +976,9 @@ func (s *scope) relation(op string, a, b *Term) *Term {
 	case a.Sort.IsSeq() && a.Sort.Elem() == Float:
 		// Nothing can be said of a float, so nothing of a sequence of them
 		// beyond its length either.
+		if equality {
+			failIncomparable("operator %s cannot be applied to %s values", op, a.Sort)
+		}
 		failSort("operator %s cannot be applied to %s values", op, a.Sort)
 	case a.Sort.IsSeq() && equality:
 		result = SeqEq(a, b, s.r.newBound("k", Int))

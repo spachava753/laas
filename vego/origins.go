@@ -799,11 +799,18 @@ func (pv *pkgVerifier) vouchedThroughValue(call *ast.CallExpr, index int) bool {
 // answer is computed from its body, for one of another package it was
 // published with its contract.
 func (pv *pkgVerifier) returnsKnownErrors(callee *types.Func) bool {
-	if fn := pv.funcs[callee]; fn != nil {
+	origin := pv.originOf(callee)
+	if fn := pv.funcs[origin]; fn != nil {
 		return pv.knownReturns[fn]
 	}
-	imported := pv.importedContract(callee)
-	return imported != nil && imported.imported.KnownErrors
+	if imported := pv.importedContract(callee); imported != nil {
+		return imported.imported.KnownErrors
+	}
+	var fact contractFact
+	if origin != nil && origin.Pkg() != nil && origin.Pkg() != pv.pass.Pkg && pv.pass.ImportObjectFact(origin, &fact) {
+		return fact.KnownErrors
+	}
+	return false
 }
 
 // vouchedResult reports whether a function is trusted and its contract
@@ -814,7 +821,11 @@ func (pv *pkgVerifier) vouchedResult(callee *types.Func, index int) bool {
 	if isGeneric(callee) {
 		return false
 	}
-	if own := pv.funcs[callee]; (own != nil && own.annotated()) || pv.importedContract(callee) != nil {
+	origin := pv.originOf(callee)
+	if pv.isVerifiedGeneric(origin) {
+		return false
+	}
+	if own := pv.funcs[origin]; (own != nil && own.annotated()) || pv.importedContract(callee) != nil {
 		return false
 	}
 	fn := pv.trustedContract(callee)

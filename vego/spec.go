@@ -952,7 +952,11 @@ func (e *specEnv) Path(name string, steps []logic.Step, when logic.When) (*logic
 		if seq, ok := e.v.view(found.sink, found.mem, found.val, found.typ); ok {
 			return seq, nil
 		}
-		return nil, fmt.Errorf("%s is a slice of %s; index it and name a field", spell(name, steps), elemType(found.typ))
+		err := fmt.Errorf("%s is a slice of %s; index it and name a field", spell(name, steps), elemType(found.typ))
+		if gt := e.genericTypeAt(name, steps); gt != nil && isSlice(gt) && hasTypeParam(elemType(gt)) {
+			return nil, incomparable{err}
+		}
+		return nil, err
 	}
 	if generic := e.genericAt(name, steps); generic != nil {
 		return nil, incomparable{fmt.Errorf("a value of type %s, which is %s here, is a struct, and a formula cannot compare a struct or use it as a whole",
@@ -1195,10 +1199,9 @@ func groundValue(t *logic.Term) (*big.Int, bool) {
 	return nil, false
 }
 
-// genericAt returns, in the contract of an instantiation of a generic
-// function, the type parameter that a path leads to in the generic
-// signature, or nil.
-func (e *specEnv) genericAt(name string, steps []logic.Step) *types.TypeParam {
+// genericTypeAt returns, in the contract of an instantiation of a generic
+// function, the type that a path leads to in the generic signature, or nil.
+func (e *specEnv) genericTypeAt(name string, steps []logic.Step) types.Type {
 	if e.fn == nil || e.fn.genericTypes == nil {
 		return nil
 	}
@@ -1236,6 +1239,17 @@ func (e *specEnv) genericAt(name string, steps []logic.Step) *types.TypeParam {
 				return nil
 			}
 		}
+	}
+	return t
+}
+
+// genericAt returns, in the contract of an instantiation of a generic
+// function, the type parameter that a path leads to in the generic
+// signature, or nil.
+func (e *specEnv) genericAt(name string, steps []logic.Step) *types.TypeParam {
+	t := e.genericTypeAt(name, steps)
+	if t == nil {
+		return nil
 	}
 	param, _ := types.Unalias(t).(*types.TypeParam)
 	return param

@@ -93,9 +93,11 @@ func (pv *pkgVerifier) calleeAt(call *ast.CallExpr) *types.Func {
 // generic function at the type arguments, whose signature is sig, made
 // once per package; see calleeAt.
 func (pv *pkgVerifier) instantiate(callee *types.Func, targs []types.Type, instSig *types.Signature) *types.Func {
-	// A call inside generic code, with a type parameter of its own as a
-	// type argument, is never verified, and has no instantiation to check.
-	if slices.ContainsFunc(targs, func(t types.Type) bool { return mentionsTypeParam(t, map[types.Type]bool{}) }) {
+	// A call of a trusted generic entry with a type parameter as a type
+	// argument is not supported (trusted asserts cannot be checked on an
+	// opaque type parameter); verified generic functions support generic-to-
+	// generic instantiation.
+	if slices.ContainsFunc(targs, func(t types.Type) bool { return mentionsTypeParam(t, map[types.Type]bool{}) }) && !pv.isVerifiedGeneric(callee) {
 		return callee
 	}
 	for _, made := range pv.instances[callee] {
@@ -413,19 +415,19 @@ func (pv *pkgVerifier) typeArgProblem(made *instance, entry *trustEntry) string 
 func (v *fnVerifier) checkGenericCallee(call *ast.CallExpr, callee *types.Func, made *instance) {
 	origin := made.origin
 	name := v.calleeName(origin)
-	if origin.Pkg() == v.pass.Pkg {
-		if own := v.pkgVerifier.funcs[origin]; own != nil && own.annotated() {
-			v.unsupported(call.Pos(), rGenericCalled, fmt.Sprintf("it calls %s, a generic function with annotations; generic functions cannot be verified yet", name))
-		}
-
+	if v.pkgVerifier.isVerifiedGeneric(origin) {
+		v.checkVerifiedTypeArgs(call, callee, made)
+		return
 	}
 	entry := v.pkgVerifier.entryFor(origin.FullName())
 	if why := noEntryCan[origin.FullName()]; entry == nil && why != "" {
 		v.unsupported(call.Pos(), withDetail(rEntryImpossible, name), fmt.Sprintf("it calls %s, which is not supported yet: %s", name, why))
 	}
 	if entry == nil {
-		v.unsupported(call.Pos(), v.callClass(origin), fmt.Sprintf("it calls %s, a generic function, which has no trusted contract; generic functions cannot be verified yet, "+
-			"so a call of one needs a trusted contract: %s", name, strings.TrimPrefix(v.addEntryAdvice(origin.FullName()), "or ")))
+		if origin.Pkg() == v.pass.Pkg {
+			v.unsupported(call.Pos(), withDetail(rNoEntryModule, name), fmt.Sprintf("it calls %s, a generic function with no contract; annotate %s or add an entry in %s", name, name, TrustFileName))
+		}
+		v.unsupported(call.Pos(), v.callClass(origin), fmt.Sprintf("it calls %s, a generic function with no contract: %s", name, strings.TrimPrefix(v.addEntryAdvice(origin.FullName()), "or ")))
 	}
 	v.checkTypeArgs(call, callee, entry)
 }

@@ -1071,7 +1071,8 @@ func (pv *pkgVerifier) synthesize() {
 	for _, fn := range pv.order {
 		// A generic function is refused where it is looked at, and has no
 		// contract a call could use.
-		if fn.decl != nil && fn.decl.Body != nil && !fn.annotated() && !fn.broken && !isGeneric(fn.obj) {
+		if fn.decl != nil && fn.decl.Body != nil && !fn.annotated() && !fn.broken &&
+			(!isGeneric(fn.obj) || !isGenericMethod(fn.obj) && checkGenericTypeParams(fn.obj.Type().(*types.Signature)) == "") {
 			fn.ensures = []*clause{pv.census.ensures}
 			fn.censusMade = true
 			pv.noteAssumedParams(fn)

@@ -490,7 +490,7 @@ func (v *fnVerifier) reachedWrites(call *ast.CallExpr, fn *funcInfo) ([]*types.V
 		// publishes it (writesFact).
 		for _, callee := range v.nodeCallsOut(node) {
 			fact := new(writesFact)
-			if !v.pass.ImportObjectFact(callee.Origin(), fact) {
+			if !v.pass.ImportObjectFact(v.originOf(callee), fact) {
 				continue
 			}
 			// Only a variable that a proof can read matters: one of this

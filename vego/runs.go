@@ -404,7 +404,7 @@ func (pv *pkgVerifier) importedRuns(fn *types.Func) *runsSet {
 	if fn == nil || fn.Pkg() == nil || fn.Pkg() == pv.pass.Pkg {
 		return nil
 	}
-	origin := fn.Origin()
+	origin := pv.originOf(fn)
 	if s, done := pv.runsCache[origin]; done {
 		return s
 	}

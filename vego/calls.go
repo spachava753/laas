@@ -1869,6 +1869,30 @@ type leftover struct {
 // calleeFormula resolves a callee's postcondition at a call site. A result of
 // an unsupported type has no term, so a clause that mentions it is skipped.
 func (v *fnVerifier) calleeFormula(c *clause, env *specEnv) *logic.Term {
+	// For an instantiation of a verified generic function, drop individual
+	// top-level conjuncts that are incomparable at the instantiated type (such
+	// as *r = v on a struct or r = x on float64) while keeping all other
+	// conjuncts (such as fresh(r) or |r| = |s|). Never drop inside negations.
+	if env.fn != nil && env.fn.genericTypes != nil && env.fn.trust == nil {
+		var kept []*logic.Term
+		for _, conj := range c.node.Conjuncts() {
+			t, err := v.resolverOf(c).Formula(conj, env)
+			switch {
+			case errors.Is(err, errNoValue):
+				continue
+			case errors.Is(err, errIncomparable) || errors.As(err, new(*logic.IncomparableError)):
+				continue
+			case err != nil:
+				v.misread(c, err)
+			}
+			v.noteIs(env.sink, t)
+			kept = append(kept, t)
+		}
+		if len(kept) == 0 {
+			return logic.True()
+		}
+		return logic.And(kept...)
+	}
 	t, err := v.resolverOf(c).Formula(c.node, env)
 	switch {
 	case errors.Is(err, errNoValue):
