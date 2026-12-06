@@ -257,10 +257,6 @@ func (v *fnVerifier) effects(nodes ...ast.Node) *effects {
 			if len(n.Lhs) == 1 && len(n.Rhs) == 1 && v.isAppend(n.Rhs[0]) {
 				call := ast.Unparen(n.Rhs[0]).(*ast.CallExpr)
 				appendedTo = v.unboxedLocal(call.Args[0])
-				// Appending may write into the capacity of the slice.
-				if t := v.info.TypeOf(call.Args[0]); isSlice(t) {
-					eff.sites = append(eff.sites, site{cells: v.cellsOf(elemType(t)), elem: elemType(t), root: appendedTo})
-				}
 			}
 			for _, lhs := range n.Lhs {
 				assigned(lhs, appendedTo)
@@ -274,7 +270,12 @@ func (v *fnVerifier) effects(nodes ...ast.Node) *effects {
 			if lit := v.literalOf(n); lit != nil && !walked[lit] {
 				ast.Inspect(lit, visit)
 			}
-			if isBuiltin(v.info, n, "copy") && isSlice(v.info.TypeOf(n.Args[0])) {
+			if isBuiltin(v.info, n, "append") && len(n.Args) > 0 && isSlice(v.info.TypeOf(n.Args[0])) {
+				// An append anywhere in an expression may write into the capacity of its slice.
+				t := v.info.TypeOf(n.Args[0])
+				eff.sites = append(eff.sites, site{cells: v.cellsOf(elemType(t)), elem: elemType(t), root: v.unboxedLocal(n.Args[0])})
+			}
+			if isBuiltin(v.info, n, "copy") && len(n.Args) > 0 && isSlice(v.info.TypeOf(n.Args[0])) {
 				// copy writes the elements of its destination.
 				t := v.info.TypeOf(n.Args[0])
 				eff.sites = append(eff.sites, site{cells: v.cellsOf(elemType(t)), elem: elemType(t), root: v.unboxedLocal(n.Args[0])})

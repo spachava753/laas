@@ -52,7 +52,7 @@ func (v *fnVerifier) variable(id *ast.Ident, st *state, guard []*logic.Term) val
 // the literal in the same unit may change it. A field of the variable is
 // read alone, as Go reads it. start is the number of events before the read
 // began.
-func (v *fnVerifier) readCapturedPart(st *state, guard []*logic.Term, start int, variable *types.Var, lo, n int, what string, pos token.Pos) value {
+func (v *fnVerifier) readCapturedPart(st *state, guard []*logic.Term, start exprStart, variable *types.Var, lo, n int, what string, pos token.Pos) value {
 	index := v.captured[variable]
 	return v.readAt(st, guard, start, what, pos, func(_ *state, mem memory) value {
 		val := make(value, n)
@@ -534,9 +534,9 @@ func (v *fnVerifier) binaryExpr(e *ast.BinaryExpr, st *state, guard []*logic.Ter
 		left := v.expr(e.X, st, guard)
 		u.reach(decided)
 		u.event()
-		floor := u.floor
-		u.floor = u.after
-		defer func() { u.floor = floor }()
+		floor, floorEvents := u.floor, u.floorEvents
+		u.floor, u.floorEvents = u.after, u.events
+		defer func() { u.floor, u.floorEvents = floor, floorEvents }()
 		if e.Op == token.LAND {
 			return logic.And(left, v.expr(e.Y, st, append(slices.Clip(guard), left)))
 		}
@@ -683,7 +683,7 @@ func (v *fnVerifier) arrayHeader(e ast.Expr, st *state, guard []*logic.Term) val
 // fields follows a path of field indices from a value. A step through a
 // pointer reads memory; start is the number of events before the operand
 // was evaluated, and what names the selection.
-func (v *fnVerifier) fields(cur value, t types.Type, path []int, st *state, guard []*logic.Term, pos token.Pos, start int, what string) value {
+func (v *fnVerifier) fields(cur value, t types.Type, path []int, st *state, guard []*logic.Term, pos token.Pos, start exprStart, what string) value {
 	for _, index := range path {
 		from := t
 		object, viaPointer := pointee(t)
@@ -910,8 +910,10 @@ func (v *fnVerifier) callExpr(e *ast.CallExpr, st *state, guard []*logic.Term) v
 		return v.newObject(st, storedAs(t), initial)
 	case builtin("make"):
 		return v.makeSlice(e, st, guard)
+	case builtin("copy"):
+		return v.copyInto(e, st, guard)
 	case builtin("append"):
-		v.unsupported(e.Pos(), rAppendExpr, "append is only supported as the whole right-hand side of an assignment or as the returned value")
+		return v.evalAppend(e, st, guard)
 	case v.info.Types[e.Fun].IsType():
 		return v.conversion(e, st, guard)
 	}

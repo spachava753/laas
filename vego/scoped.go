@@ -360,7 +360,7 @@ func (v *fnVerifier) checkHidden(body ast.Node) {
 				}
 			}
 		case *ast.CallExpr:
-			if (isBuiltin(v.info, n, "copy") || isBuiltin(v.info, n, "clear")) && len(n.Args) > 0 && isSlice(v.info.TypeOf(n.Args[0])) {
+			if (isBuiltin(v.info, n, "copy") || isBuiltin(v.info, n, "clear") || isBuiltin(v.info, n, "append")) && len(n.Args) > 0 && isSlice(v.info.TypeOf(n.Args[0])) {
 				if d := holdsHidden(elemType(v.info.TypeOf(n.Args[0]))); d != nil {
 					v.unsupported(n.Pos(), rScopedHidden, hiddenReason(d, d.fields[0]))
 				}
@@ -534,9 +534,14 @@ func (v *fnVerifier) checkNotWritten(body ast.Node) {
 			}
 		case *ast.CallExpr:
 			if isBuiltin(v.info, n, "append") && len(n.Args) > 1 && isSlice(v.info.TypeOf(n.Args[0])) {
-				if d := holdsNotWritten(elemType(v.info.TypeOf(n.Args[0]))); d != nil {
+				elem := elemType(v.info.TypeOf(n.Args[0]))
+				if d := holdsNotWritten(elem); d != nil {
 					v.unsupported(n.Pos(), rScopedWritten, fmt.Sprintf("a %s.%s is appended to %s, which may store it into memory that exists, and %s; keep the values in a slice made here",
 						d.pkg, d.typ, types.ExprString(n.Args[0]), notWrittenReason(d)))
+				}
+				if d := holdsProgress(elem); d != nil {
+					v.unsupported(n.Pos(), rScopedWritten, fmt.Sprintf("a %s.%s is appended to %s, and the progresses declaration of %s.%s in the shipped files says that what it holds is "+
+						"a reader that the server made, whose Read makes progress", d.pkg, d.typ, types.ExprString(n.Args[0]), d.pkg, d.typ))
 				}
 			}
 			if (isBuiltin(v.info, n, "copy") || isBuiltin(v.info, n, "clear")) && len(n.Args) > 0 && isSlice(v.info.TypeOf(n.Args[0])) {

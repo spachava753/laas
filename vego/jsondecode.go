@@ -717,7 +717,6 @@ func (v *fnVerifier) callDecoder(call, limit *ast.CallExpr, st *state, guard []*
 		return v.copiedBytes(st, text, types.NewSlice(types.Typ[types.Byte]))
 	}}
 	results := v.callDecode(call, fn, st, guard, func() { u.reach(operands) }, source)
-	u.calls = append(u.calls, made)
-	u.event()
+	v.recordCall(made)
 	return results
 }

@@ -331,11 +331,10 @@ func (v *fnVerifier) callLiteral(call *ast.CallExpr, lit *ast.FuncLit, st *state
 	if id, ok := ast.Unparen(call.Fun).(*ast.Ident); ok {
 		name = id.Name
 	}
-	u.calls = append(u.calls, unitCall{name: name, pos: call.Pos()})
 	if changed(before, v.snapshot(st)) {
 		u.wrote(st, "the call to "+name)
 	}
-	u.event()
+	v.recordCall(unitCall{name: name, pos: call.Pos()})
 	return results
 }
 

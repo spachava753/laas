@@ -561,7 +561,11 @@ func (v *fnVerifier) unchanged(sink *state, now *logic.Term, known *layer, ref, 
 				untouched = append(untouched, logic.Not(logic.And(touched...)))
 			}
 		default:
-			untouched = append(untouched, logic.Not(logic.And(logic.Eq(ref, t.ref), t.span.Holds(v.regionOfKey(known.key), index))))
+			touched := []*logic.Term{logic.Eq(ref, t.ref), t.span.Holds(v.regionOfKey(known.key), index)}
+			if t.skipped != nil {
+				touched = append(touched, logic.Not(t.skipped))
+			}
+			untouched = append(untouched, logic.Not(logic.And(touched...)))
 		}
 	}
 	kept := v.same(logic.Select(logic.Select(now, ref), index), logic.Select(logic.Select(known.prev, ref), index))

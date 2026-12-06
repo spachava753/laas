@@ -254,7 +254,7 @@ func (v *fnVerifier) errorsAs(call *ast.CallExpr, kind asKind, st *state, guard 
 	}
 	// errors.As stores into v only when it finds one.
 	lv := v.lvalue(into, st, guard)
-	old := v.loadRecorded(lv, st, guard, 0)
+	old := v.loadRecorded(lv, st, guard, exprStart{})
 	stored := make(value, len(val))
 	for i := range val {
 		stored[i] = logic.Ite(found, val[i], old[i])

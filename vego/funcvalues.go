@@ -911,8 +911,7 @@ func (v *fnVerifier) callValue(call *ast.CallExpr, st *state, guard []*logic.Ter
 	name := types.ExprString(call.Fun)
 	v.check(st, guard, logic.Ne(fun[0], logic.RefLit(0)), call.Pos(), "the function value %s may be nil", name)
 	results := v.invoke(call, fn, args, st, guard)
-	u.calls = append(u.calls, unitCall{name: name, pos: call.Pos(), pure: v.callMemoryFree(fn, fn.obj.Type().(*types.Signature))})
-	u.event()
+	v.recordCall(unitCall{name: name, pos: call.Pos(), pure: v.callMemoryFree(fn, fn.obj.Type().(*types.Signature))})
 	return results
 }
 

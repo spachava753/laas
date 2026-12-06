@@ -939,9 +939,8 @@ func (v *fnVerifier) callMethod(call *ast.CallExpr, callee *types.Func, st *stat
 	u.reach(operands)
 	v.check(st, guard, logic.Ne(held[0], logic.RefLit(0)), call.Pos(), "the interface value %s may be nil", types.ExprString(sel.X))
 	results := v.invoke(call, fn, args, st, guard)
-	u.calls = append(u.calls, unitCall{name: types.ExprString(call.Fun), pos: call.Pos(),
+	v.recordCall(unitCall{name: types.ExprString(call.Fun), pos: call.Pos(),
 		pure: v.callMemoryFree(fn, fn.obj.Type().(*types.Signature))})
-	u.event()
 	return results
 }
 
@@ -1194,8 +1193,7 @@ func (v *fnVerifier) errorText(call *ast.CallExpr, st *state, guard []*logic.Ter
 	text := v.unknown("text of "+types.ExprString(sel.X), types.Typ[types.String], st)
 	v.noteTyped(st, text, types.Typ[types.String])
 	st.assume(errorTextFits(v, text[0]))
-	u.calls = append(u.calls, unitCall{name: types.ExprString(call.Fun), pos: call.Pos(), pure: true})
-	u.event()
+	v.recordCall(unitCall{name: types.ExprString(call.Fun), pos: call.Pos(), pure: true})
 	return []value{text}
 }
 

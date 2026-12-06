@@ -1354,7 +1354,6 @@ func (v *fnVerifier) callEncoder(call *ast.CallExpr, w ast.Expr, st *state, guar
 	result := *fn
 	result.modifies = nil
 	results := v.invoke(call, &result, args, st, guard)
-	u.calls = append(u.calls, made)
-	u.event()
+	v.recordCall(made)
 	return results
 }

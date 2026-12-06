@@ -2468,3 +2468,81 @@ func StringMinChain(a, b string) (r string) {
 	r = min(r, b)
 	return r
 }
+
+// AppendExprChain repeats non-branching expression append 30 times to guard against term growth.
+//
+// @Requires |s| = 1 And cap(s) <= 10
+// @Modifies s
+// @Ensures n >= 0
+func AppendExprChain(s []int) (n int) {
+	n += len(append(s, 1))
+	n += len(append(s, 1))
+	n += len(append(s, 1))
+	n += len(append(s, 1))
+	n += len(append(s, 1))
+	n += len(append(s, 1))
+	n += len(append(s, 1))
+	n += len(append(s, 1))
+	n += len(append(s, 1))
+	n += len(append(s, 1))
+	n += len(append(s, 1))
+	n += len(append(s, 1))
+	n += len(append(s, 1))
+	n += len(append(s, 1))
+	n += len(append(s, 1))
+	n += len(append(s, 1))
+	n += len(append(s, 1))
+	n += len(append(s, 1))
+	n += len(append(s, 1))
+	n += len(append(s, 1))
+	n += len(append(s, 1))
+	n += len(append(s, 1))
+	n += len(append(s, 1))
+	n += len(append(s, 1))
+	n += len(append(s, 1))
+	n += len(append(s, 1))
+	n += len(append(s, 1))
+	n += len(append(s, 1))
+	n += len(append(s, 1))
+	n += len(append(s, 1))
+	return n
+}
+
+// CopyExprChain repeats expression copy 30 times to guard against term growth.
+//
+// @Requires |a| = 2 And |b| = 2
+// @Modifies a
+// @Ensures n = 60
+func CopyExprChain(a, b []int) (n int) {
+	n += copy(a, b)
+	n += copy(a, b)
+	n += copy(a, b)
+	n += copy(a, b)
+	n += copy(a, b)
+	n += copy(a, b)
+	n += copy(a, b)
+	n += copy(a, b)
+	n += copy(a, b)
+	n += copy(a, b)
+	n += copy(a, b)
+	n += copy(a, b)
+	n += copy(a, b)
+	n += copy(a, b)
+	n += copy(a, b)
+	n += copy(a, b)
+	n += copy(a, b)
+	n += copy(a, b)
+	n += copy(a, b)
+	n += copy(a, b)
+	n += copy(a, b)
+	n += copy(a, b)
+	n += copy(a, b)
+	n += copy(a, b)
+	n += copy(a, b)
+	n += copy(a, b)
+	n += copy(a, b)
+	n += copy(a, b)
+	n += copy(a, b)
+	n += copy(a, b)
+	return n
+}

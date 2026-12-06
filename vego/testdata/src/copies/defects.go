@@ -81,15 +81,15 @@ func Twice(a []int) {
 	Copy(a, a) // want `the slices passed to Copy as dst and src may overlap`
 }
 
-// copy is not supported inside a larger expression.
+// copy inside a larger expression now verifies (F49).
 //
 // @Modifies dst
 // @Ensures True
 func Inside(dst, src []int) (n int) {
-	return 1 + copy(dst, src) // want `cannot verify Inside: the built-in function copy is not supported yet here; copy is supported as a statement, as the whole right-hand side of an assignment, or as a returned value`
+	return 1 + copy(dst, src)
 }
 
-// Nor beside a call in the target.
+// Beside a pure call in the target now verifies (F49).
 //
 // @Ensures r = 0
 func zero() (r int) { return 0 }
@@ -98,7 +98,7 @@ func zero() (r int) { return 0 }
 // @Modifies dst, out
 // @Ensures True
 func BesideCall(dst, src, out []int) {
-	out[zero()] = copy(dst, src) // want `cannot verify BesideCall: copy is supported as the whole right-hand side of an assignment only when its target calls nothing; assign to a local variable first`
+	out[zero()] = copy(dst, src)
 }
 
 // Slices of other modelled element types now verify (F49).

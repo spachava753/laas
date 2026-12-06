@@ -50,6 +50,7 @@ type appendedPlace struct {
 func (v *fnVerifier) appendedPlaces(eff *effects, pos token.Pos, nodes ...ast.Node) []appendedPlace {
 	var places []appendedPlace
 	appends := map[ast.Stmt]bool{}
+	trackedAppends := map[*ast.CallExpr]bool{}
 	others := false
 	var lhsTypes []types.Type
 	visit := func(n ast.Node) bool {
@@ -61,6 +62,7 @@ func (v *fnVerifier) appendedPlaces(eff *effects, pos token.Pos, nodes ...ast.No
 			if place, ok := v.appendPlace(n, eff); ok && place.root.Pos() < pos {
 				places = append(places, place)
 				appends[n] = true
+				trackedAppends[ast.Unparen(n.Rhs[0]).(*ast.CallExpr)] = true
 			}
 			if !appends[n] {
 				for _, lhs := range n.Lhs {
@@ -70,6 +72,9 @@ func (v *fnVerifier) appendedPlaces(eff *effects, pos token.Pos, nodes ...ast.No
 				}
 			}
 		case *ast.CallExpr:
+			if isBuiltin(v.info, n, "append") && len(n.Args) > 0 && isSlice(v.info.TypeOf(n.Args[0])) && !trackedAppends[n] {
+				lhsTypes = append(lhsTypes, elemType(v.info.TypeOf(n.Args[0])))
+			}
 			if !v.writesNothing(n) {
 				others = true
 			}

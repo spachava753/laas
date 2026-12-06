@@ -50,19 +50,22 @@ type unit struct {
 	events int
 	after  int
 	// floor is the version after the && or || whose right operand is being
-	// evaluated, which every read there comes after.
-	floor int
-	// starts holds, for each expression being evaluated, the number of
-	// events before its evaluation began.
-	starts []int
+	// evaluated, which every read there comes after; floorEvents is the event
+	// count at that decision, which every unordered write there comes after.
+	floor       int
+	floorEvents int
+	// starts holds, for each expression being evaluated, the event and
+	// unordered-write counts before its evaluation began.
+	starts []exprStart
 	// ceilings holds, innermost last, the events that the reads now being
 	// evaluated come before: a call whose receiver or argument they are part
 	// of, the && or || on whose left they are, or an append whose operand
 	// they are.
-	ceilings []*ceiling
-	reads    []*recorded
-	calls    []unitCall
-	born     []bornRow
+	ceilings  []*ceiling
+	reads     []*recorded
+	calls     []unitCall
+	unordered []unorderedWrite
+	born      []bornRow
 	// recording counts the reads being made on behalf of a recorded read,
 	// and quiet the reads of memory that are not reads Go makes, such as
 	// what a contract says; see table.
@@ -79,17 +82,30 @@ type unit struct {
 	sometimes bool
 }
 
+// exprStart records the evaluation-unit counters when an expression starts,
+// so a memory read made by the expression knows which ordered events and
+// unordered built-in writes occurred inside its own operands.
+type exprStart struct {
+	events    int
+	unordered int
+}
+
 // ceiling is an event that reads come before. version is the latest
-// version when it happened.
+// version when it happened; eventIdx is the ordered event index when the
+// ceiling is a Go ordered event (call or &&/||), or -1 for an internal
+// built-in ceiling.
 type ceiling struct {
-	version int
-	set     bool
+	version  int
+	eventIdx int
+	set      bool
+	internal bool
 }
 
 // recorded is a read of memory: what is read, where, under which guard,
 // how to read it in any version, and the first and last versions that Go
 // lets it see. end is set when the read may also see every write up to the
-// end of the unit whatever its ceiling says.
+// end of the unit whatever its ceiling says; extra holds individual unordered
+// write versions after a reached ceiling that Go does not order after the read.
 type recorded struct {
 	what  string
 	pos   token.Pos
@@ -98,14 +114,35 @@ type recorded struct {
 	lo    int
 	hi    *ceiling
 	end   bool
+	extra []int
 }
 
-// unitCall is a call made in the unit, with whether it can be moved across
-// a write to memory without changing what it does; see memoryFree.
+// unitCall is a call made in the unit, with its ordered event index and
+// whether it can be moved across a write to memory without changing what it
+// does; see memoryFree.
 type unitCall struct {
-	name string
-	pos  token.Pos
-	pure bool
+	name     string
+	pos      token.Pos
+	pure     bool
+	eventIdx int
+}
+
+// unorderedWrite records a write made by a built-in (append or copy) that Go
+// does not order relative to calls or other built-ins outside its own operand
+// dependencies and enclosing ordered events (D1 of F49).
+type unorderedWrite struct {
+	what          string
+	pos           token.Pos
+	beforeVersion int
+	afterVersion  int
+	minEvent      int
+	ceiling       *ceiling
+}
+
+// orderedBeforeEvent reports whether this unordered write has already been
+// forced to complete before a Go ordered event (a call or &&/||).
+func (w unorderedWrite) orderedBeforeEvent() bool {
+	return w.ceiling != nil && w.ceiling.set && w.ceiling.eventIdx >= 0
 }
 
 // bornRow is what an allocation made in the unit put into memory for its
@@ -159,18 +196,19 @@ func (u *unit) fork() *unit {
 	copied := *u
 	copied.versions, copied.writers = slices.Clone(u.versions), slices.Clone(u.writers)
 	copied.starts, copied.ceilings = slices.Clone(u.starts), slices.Clone(u.ceilings)
-	copied.calls, copied.born = slices.Clone(u.calls), slices.Clone(u.born)
+	copied.calls, copied.unordered, copied.born = slices.Clone(u.calls), slices.Clone(u.unordered), slices.Clone(u.born)
 	copied.reads = make([]*recorded, len(u.reads))
 	for i, r := range u.reads {
 		read := *r
+		read.extra = slices.Clone(r.extra)
 		copied.reads[i] = &read
 	}
 	return &copied
 }
 
-// start returns the number of events before the evaluation of the innermost
+// start returns the counters before the evaluation of the innermost
 // expression being evaluated began.
-func (u *unit) start() int {
+func (u *unit) start() exprStart {
 	return u.starts[len(u.starts)-1]
 }
 
@@ -181,20 +219,39 @@ func (v *fnVerifier) begin() func() {
 	if u == nil {
 		panic("vego: internal error: an expression is evaluated outside an evaluation unit")
 	}
-	u.starts = append(u.starts, u.events)
+	u.starts = append(u.starts, exprStart{events: u.events, unordered: len(u.unordered)})
 	return func() { u.starts = u.starts[:len(u.starts)-1] }
 }
 
-// pushCeiling makes the next event one that every read evaluated until then
-// comes before.
+// pushCeiling makes the next ordered event (call or &&/||) one that every read
+// evaluated until then comes before.
 func (u *unit) pushCeiling() *ceiling {
-	c := &ceiling{}
+	c := &ceiling{eventIdx: -1}
 	u.ceilings = append(u.ceilings, c)
 	return c
 }
 
-// reach records that the event a ceiling waits for is about to happen.
+// pushInternalCeiling pushes a non-event ceiling for a built-in's own operand
+// reads (copy, append), which bounds reads inside the built-in without acting
+// as a Go ordered event.
+func (u *unit) pushInternalCeiling() *ceiling {
+	c := &ceiling{eventIdx: -1, internal: true}
+	u.ceilings = append(u.ceilings, c)
+	return c
+}
+
+// reach records that the ordered event a ceiling waits for is about to happen.
 func (u *unit) reach(c *ceiling) {
+	if n := len(u.ceilings); n == 0 || u.ceilings[n-1] != c {
+		panic("vego: internal error: ceilings of an evaluation unit are not nested")
+	}
+	c.version, c.eventIdx, c.set = len(u.versions)-1, u.events, true
+	u.ceilings = u.ceilings[:len(u.ceilings)-1]
+}
+
+// reachInternal closes an internal built-in ceiling without assigning an
+// ordered event index.
+func (u *unit) reachInternal(c *ceiling) {
 	if n := len(u.ceilings); n == 0 || u.ceilings[n-1] != c {
 		panic("vego: internal error: ceilings of an evaluation unit are not nested")
 	}
@@ -202,10 +259,90 @@ func (u *unit) reach(c *ceiling) {
 	u.ceilings = u.ceilings[:len(u.ceilings)-1]
 }
 
+// enclosingEventCeiling returns the innermost active non-internal ceiling, or
+// nil when none encloses the current point.
+func (u *unit) enclosingEventCeiling() *ceiling {
+	for i := len(u.ceilings) - 1; i >= 0; i-- {
+		if !u.ceilings[i].internal {
+			return u.ceilings[i]
+		}
+	}
+	return nil
+}
+
+// liveUnorderedBefore returns the earliest pre-write version among unordered
+// built-in writes not yet ordered before an event, or len(u.versions)-1 if none.
+func (u *unit) liveUnorderedBefore() int {
+	ver := len(u.versions) - 1
+	for _, w := range u.unordered {
+		if !w.orderedBeforeEvent() && w.beforeVersion < ver {
+			ver = w.beforeVersion
+		}
+	}
+	return ver
+}
+
 // event records that a call or a decision of && or || has happened.
 func (u *unit) event() {
 	u.events++
-	u.after = len(u.versions) - 1
+	u.after = u.liveUnorderedBefore()
+}
+
+// recordCall finishes an ordered call event in the current evaluation unit:
+// it refuses an impure call that is unordered relative to an earlier built-in
+// write, records the call with its event index, and advances the event counter.
+func (v *fnVerifier) recordCall(made unitCall) {
+	u := v.unit
+	if !made.pure {
+		for _, w := range u.unordered {
+			if !w.orderedBeforeEvent() {
+				v.unsupported(made.pos, rUnorderedWrite, fmt.Sprintf("%s may be called before or after %s, and Go does not fix the order; "+
+					"split the statement so that the order is the one you mean", made.name, w.what))
+			}
+		}
+	}
+	made.eventIdx = u.events
+	u.calls = append(u.calls, made)
+	u.event()
+}
+
+// recordUnorderedWrite records a built-in write (append or copy) that Go does
+// not order relative to calls or other built-ins outside its own operand
+// dependencies and enclosing ordered events (D1 of F49).
+func (v *fnVerifier) recordUnorderedWrite(st *state, what string, pos token.Pos, startEvents, readsBefore, uWritesBefore int) {
+	u := v.unit
+	minEvent := u.floorEvents
+	if u.events > startEvents {
+		minEvent = max(minEvent, u.events)
+	}
+	for _, made := range u.calls {
+		if !made.pure && made.eventIdx >= minEvent {
+			v.unsupported(made.pos, rUnorderedWrite, fmt.Sprintf("%s may be called before or after %s, and Go does not fix the order; "+
+				"split the statement so that the order is the one you mean", made.name, what))
+		}
+	}
+	for _, prev := range u.unordered[:uWritesBefore] {
+		if !prev.orderedBeforeEvent() || prev.ceiling.eventIdx >= minEvent {
+			v.unsupported(pos, rUnorderedWrite, fmt.Sprintf("%s and %s are not ordered by Go; "+
+				"split the statement so that the order is the one you mean", prev.what, what))
+		}
+	}
+	beforeVersion := len(u.versions) - 1
+	u.wrote(st, what)
+	afterVersion := len(u.versions) - 1
+	for _, r := range u.reads[:readsBefore] {
+		if r.hi != nil && r.hi.set && (r.hi.eventIdx < 0 || r.hi.eventIdx >= minEvent) {
+			r.extra = append(r.extra, afterVersion)
+		}
+	}
+	u.unordered = append(u.unordered, unorderedWrite{
+		what:          what,
+		pos:           pos,
+		beforeVersion: beforeVersion,
+		afterVersion:  afterVersion,
+		minEvent:      minEvent,
+		ceiling:       u.enclosingEventCeiling(),
+	})
 }
 
 // wrote records that memory has changed: what made the change, and memory
@@ -215,10 +352,10 @@ func (u *unit) wrote(st *state, writer string) {
 	u.writers = append(u.writers, writer)
 }
 
-// readAt makes a read of memory that the unit records. start is the number
-// of events before the evaluation of the operands of the read began; read
+// readAt makes a read of memory that the unit records. start holds the
+// counters before the evaluation of the operands of the read began; read
 // reads the value in any version of memory, telling sink what it learns.
-func (v *fnVerifier) readAt(st *state, guard []*logic.Term, start int, what string, pos token.Pos, read func(sink *state, mem memory) value) value {
+func (v *fnVerifier) readAt(st *state, guard []*logic.Term, start exprStart, what string, pos token.Pos, read func(sink *state, mem memory) value) value {
 	u := v.unit
 	if u == nil {
 		panic("vego: internal error: memory is read outside an evaluation unit")
@@ -226,8 +363,11 @@ func (v *fnVerifier) readAt(st *state, guard []*logic.Term, start int, what stri
 	r := &recorded{what: what, pos: pos, guard: slices.Clip(guard), read: read, lo: u.floor}
 	// What happened while the operands were evaluated happened before the
 	// read, and so did everything before it.
-	if u.events > start {
+	if u.events > start.events {
 		r.lo = max(r.lo, u.after)
+	}
+	if len(u.unordered) > start.unordered {
+		r.lo = max(r.lo, u.unordered[len(u.unordered)-1].afterVersion)
 	}
 	if n := len(u.ceilings); n > 0 {
 		r.hi = u.ceilings[n-1]
@@ -310,7 +450,7 @@ func (v *fnVerifier) closeUnit(st *state) {
 			}
 			hi = r.hi.version
 		}
-		for m := r.lo + 1; m <= hi; m++ {
+		checkVersion := func(m int) {
 			before, after := r.read(st, versions[m-1]), r.read(st, versions[m])
 			var same []*logic.Term
 			for i := range before {
@@ -319,11 +459,19 @@ func (v *fnVerifier) closeUnit(st *state) {
 				}
 			}
 			if len(same) == 0 {
-				continue
+				return
 			}
 			v.check(st, r.guard, logic.And(same...), r.pos,
 				"%s may be read before or after %s, which may change it, and Go does not fix the order; "+
 					"split the statement so that the order is the one you mean%s", r.what, u.writers[m], v.splitFix(u, r))
+		}
+		for m := r.lo + 1; m <= hi; m++ {
+			checkVersion(m)
+		}
+		for _, m := range r.extra {
+			if m <= r.lo || m > hi {
+				checkVersion(m)
+			}
 		}
 	}
 }

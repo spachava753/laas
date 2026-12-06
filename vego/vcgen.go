@@ -1174,7 +1174,7 @@ func (v *fnVerifier) stmt(s ast.Stmt, st *state, c ctrl, k func(*state)) {
 			return
 		}
 		if isBuiltin(v.info, call, "copy") {
-			v.evaluate(st, func() { v.copyInto(call, st) })
+			v.evaluate(st, func() { v.copyInto(call, st, nil) })
 			break
 		}
 		if isBuiltin(v.info, call, "delete") {
@@ -1227,7 +1227,7 @@ func (v *fnVerifier) stmt(s ast.Stmt, st *state, c ctrl, k func(*state)) {
 		v.refuseWriteThrough(s.X)
 		v.evaluate(st, func() {
 			target = v.lvalue(s.X, st, nil)
-			current = v.loadRecorded(target, st, nil, 0)[0]
+			current = v.loadRecorded(target, st, nil, exprStart{})[0]
 		})
 		if current.Sort == logic.Float {
 			current = v.opaque(s.Tok, current)

@@ -331,9 +331,8 @@ func (v *fnVerifier) callSourceParam(call *ast.CallExpr, cb *callback, st *state
 		}
 		v.sources = append(v.sources, source)
 	}
-	u.calls = append(u.calls, unitCall{name: name, pos: call.Pos()})
 	u.wrote(st, "the call to "+name)
-	u.event()
+	v.recordCall(unitCall{name: name, pos: call.Pos()})
 	return results
 }
 

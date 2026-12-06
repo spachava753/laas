@@ -333,7 +333,7 @@ func (v *fnVerifier) lvalue(e ast.Expr, st *state, guard []*logic.Term) lvalue {
 // key), checking nil pointers and bounds before returning the resolved target.
 func (v *fnVerifier) resolveLvalue(lv lvalue, st *state, guard []*logic.Term) lvalue {
 	if len(lv.hops) > 0 {
-		start := v.unit.events
+		start := exprStart{events: v.unit.events, unordered: len(v.unit.unordered)}
 		h0 := lv.hops[0]
 		var ptr value
 		if h0.valueExpr != nil {
@@ -497,7 +497,7 @@ func bounds(cells []cell) (lo, hi int64) {
 // evaluating its operands a second time. Reading memory is recorded in the
 // unit; start is the number of events before the operands of the target
 // were evaluated.
-func (v *fnVerifier) loadRecorded(lv lvalue, st *state, guard []*logic.Term, start int) value {
+func (v *fnVerifier) loadRecorded(lv lvalue, st *state, guard []*logic.Term, start exprStart) value {
 	switch lv.kind {
 	case placeLocal:
 		whole := st.vals[lv.local]
@@ -684,20 +684,13 @@ func (v *fnVerifier) assign(s *ast.AssignStmt, st *state, k func(*state)) {
 			token.OR_ASSIGN: token.OR, token.XOR_ASSIGN: token.XOR, token.AND_NOT_ASSIGN: token.AND_NOT,
 		}[s.Tok]
 		// x op= y reads x once, as one of the operands.
-		current := v.loadRecorded(targets[0], st, nil, 0)
+		current := v.loadRecorded(targets[0], st, nil, exprStart{})
 		operand := v.expr(s.Rhs[0], st, nil)
 		if _, single := sortOf(targets[0].typ); !single {
 			v.unsupported(s.Pos(), withDetail(rAssignMulti, s.Tok.String()), fmt.Sprintf("operator %s is not supported here", s.Tok))
 		}
 		values = []value{{v.binary(op, current[0], operand, v.info.TypeOf(s.Lhs[0]), s.TokPos, st, nil)}}
-	case len(s.Rhs) == 1 && len(s.Lhs) == 1 && v.isCopy(s.Rhs[0]):
-		// Nothing orders the write of copy after a call in the target.
-		if len(v.unit.calls) > 0 {
-			v.unsupported(s.Pos(), rCopyTarget, "copy is supported as the whole right-hand side of an assignment only when its target calls nothing; "+
-				"assign to a local variable first")
-		}
-		values = []value{v.copyInto(ast.Unparen(s.Rhs[0]).(*ast.CallExpr), st)}
-	case len(s.Rhs) == 1 && len(s.Lhs) == 1 && v.isAppend(s.Rhs[0]):
+	case len(s.Rhs) == 1 && len(s.Lhs) == 1 && v.useAppendTo(s.Rhs[0], v.targetType(targets[0], s.Rhs[0])):
 		v.appendTo(ast.Unparen(s.Rhs[0]).(*ast.CallExpr), st, func(next *state, result value) {
 			v.checkOwnedTarget(next, targets[0], result, s.Rhs[0], before)
 			v.followStore(next, targets[0], result)
@@ -752,7 +745,7 @@ func (v *fnVerifier) evalMapRead(e ast.Expr, targets []lvalue, st *state, pos to
 	if want := wanted(targets)[0]; want != nil && !types.Identical(want, elem) {
 		v.unsupported(pos, rConvMultiValue, fmt.Sprintf("converting a %s to a %s is not supported here; assign the value to a variable of its own type first", elem, want))
 	}
-	start := v.unit.events
+	start := exprStart{events: v.unit.events, unordered: len(v.unit.unordered)}
 	ref, key := v.expr(read.X, st, nil), v.evalAs(read.Index, keyType, st, nil)[0]
 	v.unit.starts = append(v.unit.starts, start)
 	both := v.readAt(st, nil, start, types.ExprString(read), read.Pos(), func(sink *state, mem memory) value {
@@ -775,6 +768,30 @@ func (v *fnVerifier) isMapRead(e ast.Expr) bool {
 func (v *fnVerifier) isAppend(e ast.Expr) bool {
 	call, ok := ast.Unparen(e).(*ast.CallExpr)
 	return ok && isBuiltin(v.info, call, "append")
+}
+
+// useAppendTo reports whether a whole-RHS or single-return append should take
+// the branching appendTo fast path rather than non-branching evalAppend.
+// Conversions (such as []T -> any) and structs with floored/run elem regions
+// go through evalAs -> evalAppend, which handles conversions and exact cell
+// offsets on both 64-bit and 32-bit targets.
+func (v *fnVerifier) useAppendTo(rhs ast.Expr, target types.Type) bool {
+	if !v.isAppend(rhs) || !isSlice(target) {
+		return false
+	}
+	t := v.info.TypeOf(rhs)
+	if !isSlice(t) {
+		return false
+	}
+	elem := elemType(t)
+	if _, ok := elemLayout(elem); ok && isStructType(elem) {
+		for _, c := range v.cellsOf(elem) {
+			if reg := v.regionOfKey(c.key); reg.Elem && reg.Size > 1 {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // callResults evaluates a call whose results are assigned one by one to
@@ -847,6 +864,7 @@ func (v *fnVerifier) appendTo(call *ast.CallExpr, st *state, k func(*state, valu
 	if _, _, multi := multiArgCall(v.info, call); multi {
 		v.unsupported(call.Pos(), rCallMultiArgs, "a call with several results as the arguments of append is not supported yet; bind the results to variables first")
 	}
+	v.refuseWriteThroughAs(&ast.IndexExpr{X: call.Args[0]}, types.ExprString(call))
 	t := v.info.TypeOf(call)
 	elem := elemType(t)
 	if _, ok := elemLayout(elem); !ok {
@@ -857,8 +875,8 @@ func (v *fnVerifier) appendTo(call *ast.CallExpr, st *state, k func(*state, valu
 	// call, it is ordered after the calls of the targets only by an event
 	// among its operands.
 	u := v.unit
-	operands := u.pushCeiling()
-	start, readsBefore := u.events, len(u.reads)
+	operands := u.pushInternalCeiling()
+	start, readsBefore, uWritesBefore := exprStart{events: u.events, unordered: len(u.unordered)}, len(u.reads), len(u.unordered)
 	base := v.evalAs(call.Args[0], t, st, nil)
 	var added []value
 	var source value
@@ -869,7 +887,7 @@ func (v *fnVerifier) appendTo(call *ast.CallExpr, st *state, k func(*state, valu
 			added = append(added, v.evalAs(arg, elem, st, nil))
 		}
 	}
-	u.reach(operands)
+	u.reachInternal(operands)
 	// Each way the append can turn out closes a copy of the unit, and a
 	// path that is not taken closes none; the unit is open no longer.
 	v.unit = nil
@@ -915,7 +933,7 @@ func (v *fnVerifier) appendTo(call *ast.CallExpr, st *state, k func(*state, valu
 		}
 		var c *ceiling
 		if before {
-			c = v.unit.pushCeiling()
+			c = v.unit.pushInternalCeiling()
 		}
 		v.readAt(next, nil, start, "the elements of "+tName+" that append copies", call.Pos(), func(sink *state, mem memory) value {
 			copied := make(value, len(keys))
@@ -925,7 +943,7 @@ func (v *fnVerifier) appendTo(call *ast.CallExpr, st *state, k func(*state, valu
 			return copied
 		})
 		if before {
-			v.unit.reach(c)
+			v.unit.reachInternal(c)
 		}
 	}
 	// copyFrom states that row holds, at the positions from at on, the
@@ -979,7 +997,17 @@ func (v *fnVerifier) appendTo(call *ast.CallExpr, st *state, k func(*state, valu
 		for j, element := range added {
 			v.putIn(next, structOrNil(elem), cells, ref, logic.Add(at, logic.IntLit(int64(j)*step)), element)
 		}
-		if v.unit.events == start {
+		minEvent := v.unit.floorEvents
+		if v.unit.events > start.events {
+			minEvent = max(minEvent, v.unit.events)
+		}
+		for _, prev := range v.unit.unordered[:uWritesBefore] {
+			if !prev.orderedBeforeEvent() || prev.ceiling.eventIdx >= minEvent {
+				v.unsupported(call.Pos(), rUnorderedWrite, fmt.Sprintf("%s and the write of append into the array of %s are not ordered by Go; "+
+					"split the statement so that the order is the one you mean", prev.what, types.ExprString(call.Args[0])))
+			}
+		}
+		if v.unit.events == start.events {
 			// Nothing orders the write after the targets. A call there may
 			// run before or after it, which is the same only for a call
 			// whose contract changes nothing and reads no memory; and
@@ -1004,43 +1032,7 @@ func (v *fnVerifier) appendTo(call *ast.CallExpr, st *state, k func(*state, valu
 		v.branch(call.Pos())
 		next := st.clone()
 		next.assume(logic.Lt(capacity, grown))
-		// The array to move to must be one that can be allocated. That is
-		// proved and not assumed: assuming it would contradict a slice
-		// already at the limit and make everything after the append
-		// provable. The runtime does not allocate grown elements: it picks
-		// a capacity of its own, twice the old one while that is small and
-		// a quarter more after, and panics when that capacity in bytes,
-		// rounded up to a whole page for a large array, is more than can be
-		// allocated, even where grown is not. The old capacity is less than
-		// grown, or the slice would not move, so the capacity picked is
-		// less than twice grown; no platform has pages of more than 64 KB.
-		// The form append(s, make([]T, n)...), through parentheses, with or
-		// without a capacity, may be one growslice of the two lengths,
-		// whose make never exists, whatever flags the build has; the made
-		// slice's bound is not true of the run, and the declared memory is
-		// not asked for it (F3 of the design review of F38).
-		made, isCall := ast.Unparen(call.Args[len(call.Args)-1]).(*ast.CallExpr)
-		if spread && isCall && isBuiltin(v.info, made, "make") {
-			// What it adds is reserved by a number and may stay fresh
-			// pages; the copied elements are written, at most M, and the
-			// capacity is at most 2 * (len(s) + n) * size and a page, so
-			// keeping the bound on arrays needs n * size <= M (class N).
-			// With that asked, the request, at most 2 * (R + M) and a
-			// page, is a size goal like any other; without the
-			// declaration, or before it, the made slice's bound is not
-			// true of the run, so it gets no second try (F3).
-			if decl := v.sizesOf(); decl != nil {
-				added := logic.Mul(count, v.noteSizeTerm(next, elem))
-				v.checkDeclared(next, nil, logic.Le(added, logic.BigLit(decl.memory)), call.Pos(),
-					"what append adds from make may reserve more than the declared memory allows: %s, the memory declared; a size that a number gives "+
-						"is not bounded by what the machines hold, so bound it", decl.written)
-				v.checkSized(next, nil, v.appendFits(grown, elem), call.Pos(), "the slice that append grows may be more than can be allocated, or have a capacity an int cannot hold")
-			} else {
-				v.check(next, nil, v.appendFits(grown, elem), call.Pos(), "the slice that append grows may be more than can be allocated, or have a capacity an int cannot hold")
-			}
-		} else {
-			v.checkSized(next, nil, v.appendFits(grown, elem), call.Pos(), "the slice that append grows may be more than can be allocated, or have a capacity an int cannot hold")
-		}
+		v.checkAppendMove(next, nil, call, elem, spread, count, grown)
 		// Copying the old elements reads them, which may happen before or
 		// after the calls of the targets.
 		v.unit = u.fork()
@@ -1080,10 +1072,294 @@ func (v *fnVerifier) appendTo(call *ast.CallExpr, st *state, k func(*state, valu
 	}
 }
 
-// isCopy reports whether an expression is a call of the built-in copy.
-func (v *fnVerifier) isCopy(e ast.Expr) bool {
-	call, ok := ast.Unparen(e).(*ast.CallExpr)
-	return ok && isBuiltin(v.info, call, "copy")
+// checkAppendMove checks that the new array allocated when append moves fits
+// in memory and in an int capacity, including the append(s, make(...)...) rule.
+func (v *fnVerifier) checkAppendMove(st *state, guard []*logic.Term, call *ast.CallExpr, elem types.Type, spread bool, count, grown *logic.Term) {
+	// The array to move to must be one that can be allocated. That is proved
+	// and not assumed: assuming it would contradict a slice already at the
+	// limit and make everything after the append provable. The form
+	// append(s, make([]T, n)...), through parentheses, with or without a
+	// capacity, may be one growslice of the two lengths, whose make never
+	// exists, whatever flags the build has (F3 of the design review of F38).
+	made, isCall := ast.Unparen(call.Args[len(call.Args)-1]).(*ast.CallExpr)
+	if spread && isCall && isBuiltin(v.info, made, "make") {
+		if decl := v.sizesOf(); decl != nil {
+			added := logic.Mul(count, v.noteSizeTerm(st, elem))
+			v.checkDeclared(st, guard, logic.Le(added, logic.BigLit(decl.memory)), call.Pos(),
+				"what append adds from make may reserve more than the declared memory allows: %s, the memory declared; a size that a number gives "+
+					"is not bounded by what the machines hold, so bound it", decl.written)
+			v.checkSized(st, guard, v.appendFits(grown, elem), call.Pos(), "the slice that append grows may be more than can be allocated, or have a capacity an int cannot hold")
+		} else {
+			v.check(st, guard, v.appendFits(grown, elem), call.Pos(), "the slice that append grows may be more than can be allocated, or have a capacity an int cannot hold")
+		}
+		return
+	}
+	v.checkSized(st, guard, v.appendFits(grown, elem), call.Pos(), "the slice that append grows may be more than can be allocated, or have a capacity an int cannot hold")
+}
+
+// snapshotSlice reads n elements of type elem from slice ref at offset off in
+// every region of keys via readAt, returning per-key subsequences and source
+// lower bounds.
+func (v *fnVerifier) snapshotSlice(st *state, guard []*logic.Term, start exprStart, what string, pos token.Pos, elem types.Type, ref, off, n *logic.Term,
+	keys []string, sorts map[string]logic.Sort, beforeWrite bool) (map[string]*logic.Term, map[string]*logic.Term) {
+	srcSpan := v.sliceSpan(elem, off, n)
+	var c *ceiling
+	if beforeWrite {
+		c = v.unit.pushInternalCeiling()
+	}
+	copied := v.readAt(st, guard, start, what, pos, func(sink *state, mem memory) value {
+		rows := make(value, len(keys))
+		for i, key := range keys {
+			srcLo, srcHi, _ := srcSpan.In(v.regionOfKey(key))
+			rows[i] = logic.Subseq(v.row(sink, mem, key, sorts[key], ref), srcLo, srcHi)
+		}
+		return rows
+	})
+	if beforeWrite {
+		v.unit.reachInternal(c)
+	}
+	copiedByKey := make(map[string]*logic.Term, len(keys))
+	srcLoByKey := make(map[string]*logic.Term, len(keys))
+	for i, key := range keys {
+		srcLo, _, _ := srcSpan.In(v.regionOfKey(key))
+		copiedByKey[key] = copied[i]
+		srcLoByKey[key] = srcLo
+	}
+	return copiedByKey, srcLoByKey
+}
+
+// copySliceRows assumes that every region row in rowByKey holds, at
+// [dstOff, dstOff + n*step), the elements snapshotted in copiedByKey from
+// offset srcOff (or from string bytes when srcLoByKey is nil), guarded by guard.
+func (v *fnVerifier) copySliceRows(st *state, guard []*logic.Term, elem types.Type, dstOff, srcOff, n *logic.Term,
+	keys []string, byKey map[string][]cell, copiedByKey, srcLoByKey, rowByKey map[string]*logic.Term) {
+	dstSpan := v.sliceSpan(elem, dstOff, n)
+	step := v.span(elem)
+	isStruct := isStructType(elem)
+	assume := func(fact *logic.Term) {
+		if len(guard) > 0 {
+			fact = logic.Implies(logic.And(guard...), fact)
+		}
+		st.assume(fact)
+	}
+	for _, key := range keys {
+		nowRow := rowByKey[key]
+		copiedRow := copiedByKey[key]
+		reg := v.regionOfKey(key)
+		unit := int64(1)
+		if reg.Elem {
+			unit = max(reg.Size, 1)
+		}
+		// When every element advances the region by a whole number of units
+		// AND the element's alignment guarantees every slice offset is also
+		// aligned to unit (so dstOff % unit == srcOff % unit == 0), the whole
+		// stretch [dstLo, dstLo + spanLen) copies verbatim in a single flat
+		// quantifier with no division inside (S3-1 of F49).
+		if !isStruct || !reg.Elem || (step%unit == 0 && v.pass.TypesSizes.Alignof(elem)%unit == 0) {
+			dstLo, _, _ := dstSpan.In(reg)
+			stride := int64(1)
+			if isStruct {
+				stride = step / unit
+				if reg.Elem {
+					dstLo = v.named(st, "dstLo", dstLo)
+				}
+			}
+			spanLen := n
+			if stride != 1 {
+				spanLen = logic.Mul(n, logic.IntLit(stride))
+			}
+			i := v.bound("k")
+			inside := logic.And(logic.Le(logic.IntLit(0), i), logic.Lt(i, spanLen))
+			assume(logic.Forall(i, logic.Implies(inside, v.same(logic.Select(nowRow, logic.Add(dstLo, i)), logic.Select(copiedRow, i)))))
+			continue
+		}
+		// Non-aligned floored/run elem region: map each cell of element i
+		// explicitly to its floored destination and source positions.
+		srcLo := srcLoByKey[key]
+		for _, c := range byKey[key] {
+			i := v.bound("k")
+			inside := logic.And(logic.Le(logic.IntLit(0), i), logic.Lt(i, n))
+			dstBase := logic.Add(dstOff, logic.Mul(i, logic.IntLit(step)))
+			srcBase := logic.Add(srcOff, logic.Mul(i, logic.IntLit(step)))
+			if !c.isRun() {
+				dstPos := c.start(dstBase)
+				srcIdx := logic.Sub(c.start(srcBase), srcLo)
+				assume(logic.Forall(i, logic.Implies(inside, v.same(logic.Select(nowRow, dstPos), logic.Select(copiedRow, srcIdx)))))
+			} else {
+				j := v.bound("j")
+				inRun := logic.And(logic.Le(logic.IntLit(0), j), logic.Lt(j, logic.IntLit(c.run)))
+				dstPos := logic.Add(c.start(dstBase), j)
+				srcIdx := logic.Sub(logic.Add(c.start(srcBase), j), srcLo)
+				assume(logic.Forall(i, logic.Implies(inside, logic.Forall(j, logic.Implies(inRun, v.same(logic.Select(nowRow, dstPos), logic.Select(copiedRow, srcIdx)))))))
+			}
+		}
+	}
+}
+
+// writeAddedRows assumes that every region row in rowByKey holds each element
+// of added at dstOff + j*step, guarded by guard.
+func (v *fnVerifier) writeAddedRows(st *state, guard []*logic.Term, elem types.Type, dstOff *logic.Term, added []value, cells []cell, rowByKey map[string]*logic.Term) {
+	step := v.span(elem)
+	assume := func(fact *logic.Term) {
+		if len(guard) > 0 {
+			fact = logic.Implies(logic.And(guard...), fact)
+		}
+		st.assume(fact)
+	}
+	for j, element := range added {
+		elemBase := dstOff
+		if j > 0 {
+			elemBase = logic.Add(dstOff, logic.IntLit(int64(j)*step))
+		}
+		for ci, c := range cells {
+			nowRow := rowByKey[c.key]
+			if !c.isRun() {
+				assume(v.same(logic.Select(nowRow, c.start(elemBase)), element[ci]))
+			} else {
+				k := v.bound("j")
+				inRun := logic.And(logic.Le(logic.IntLit(0), k), logic.Lt(k, logic.IntLit(c.run)))
+				assume(logic.Forall(k, logic.Implies(inRun, v.same(logic.Select(nowRow, logic.Add(c.start(elemBase), k)), logic.Select(element[ci], k)))))
+			}
+		}
+	}
+}
+
+// evalAppend evaluates append(s, values...) or append(s, t...) inside an
+// arbitrary expression without branching the control-flow state (D2 of F49).
+// When both in-place growth and reallocation are feasible, it updates memory
+// conditionally under inPlace, allocates the moved array, and returns an Ite
+// slice header while registering the potential in-place write as unordered.
+func (v *fnVerifier) evalAppend(call *ast.CallExpr, st *state, guard []*logic.Term) value {
+	if _, _, multi := multiArgCall(v.info, call); multi {
+		v.unsupported(call.Pos(), rCallMultiArgs, "a call with several results as the arguments of append is not supported yet; bind the results to variables first")
+	}
+	v.refuseWriteThroughAs(&ast.IndexExpr{X: call.Args[0]}, types.ExprString(call))
+	t := v.info.TypeOf(call)
+	elem := elemType(t)
+	v.checkSliceElemWrite(call.Pos(), elem, "append")
+	defer v.begin()()
+	u := v.unit
+	start, readsBefore, uWritesBefore := u.start(), len(u.reads), len(u.unordered)
+	operands := u.pushInternalCeiling()
+	base := v.evalAs(call.Args[0], t, st, guard)
+	spread := call.Ellipsis.IsValid()
+	var added []value
+	var source value
+	if spread {
+		source = v.eval(call.Args[1], st, guard)
+	} else {
+		for _, arg := range call.Args[1:] {
+			added = append(added, v.settled(st, guard, v.evalAs(arg, elem, st, guard), elem))
+		}
+	}
+	u.reachInternal(operands)
+	if !spread && len(added) == 0 {
+		return base
+	}
+	ref, length, capacity := base[0], base[2], base[3]
+	count := logic.IntLit(int64(len(added)))
+	fromString := spread && isString(v.info.TypeOf(call.Args[1]))
+	switch {
+	case fromString:
+		count = v.named(st, "len", logic.Len(source[0]))
+	case spread:
+		count = source[2]
+	}
+	grown := logic.Add(length, count)
+	inPlace := logic.Le(grown, capacity)
+	canInPlace := !v.quickly(st, guard, logic.Not(inPlace))
+	canMove := !v.quickly(st, guard, inPlace)
+	inPlaceGuard := slices.Clip(guard)
+	moveGuard := slices.Clip(guard)
+	if canInPlace && canMove {
+		inPlaceGuard = append(inPlaceGuard, inPlace)
+		moveGuard = append(moveGuard, logic.Not(inPlace))
+	}
+	cells := v.cellsOf(elem)
+	keys, sorts, byKey := sliceCellKeys(cells)
+	var baseCopied, baseLo, srcCopied, srcLo map[string]*logic.Term
+	if len(cells) > 0 {
+		if canMove {
+			baseCopied, baseLo = v.snapshotSlice(st, moveGuard, start, "the elements of "+types.ExprString(call.Args[0])+" that append copies", call.Pos(), elem, ref, base[1], length, keys, sorts, canInPlace)
+		}
+		if spread {
+			if fromString {
+				srcCopied = map[string]*logic.Term{keys[0]: source[0]}
+			} else {
+				srcCopied, srcLo = v.snapshotSlice(st, guard, start, "the elements of "+types.ExprString(call.Args[1])+" that append copies", call.Pos(), elem, source[0], source[1], count, keys, sorts, canInPlace)
+			}
+		}
+	}
+	if canInPlace && len(cells) > 0 {
+		at := v.elementAt(base, t, length)
+		dstSpan := v.sliceSpan(elem, at, count)
+		v.checkWriteOr(st, inPlaceGuard, written{ref: ref, parts: v.sliceStretches(dstSpan, keys)}, call.Pos(),
+			fmt.Sprintf("append may write into the capacity of %s", types.ExprString(call.Args[0])), "", "")
+		nowByKey := v.makeSliceLayers(st, "appended", elem, ref, dstSpan, keys, sorts, byKey, inPlaceGuard)
+		rowByKey := make(map[string]*logic.Term, len(keys))
+		for _, key := range keys {
+			rowByKey[key] = logic.Select(nowByKey[key], ref)
+		}
+		if spread {
+			var srcOff *logic.Term
+			if !fromString {
+				srcOff = source[1]
+			}
+			v.copySliceRows(st, inPlaceGuard, elem, at, srcOff, count, keys, byKey, srcCopied, srcLo, rowByKey)
+		} else {
+			v.writeAddedRows(st, inPlaceGuard, elem, at, added, cells, rowByKey)
+		}
+		for _, key := range keys {
+			st.mem[key] = nowByKey[key]
+		}
+		v.havocOverlapping(st, keys, ref)
+		v.recordUnorderedWrite(st, "the write of append into the array of "+types.ExprString(call.Args[0]), call.Pos(), start.events, readsBefore, uWritesBefore)
+	}
+	if !canMove {
+		return value{ref, base[1], grown, capacity}
+	}
+	v.checkAppendMove(st, moveGuard, call, elem, spread, count, grown)
+	moved := v.allocForType(st, elem, false)
+	if len(cells) > 0 {
+		movedRows := make(map[string]*logic.Term, len(keys))
+		for _, key := range keys {
+			movedRows[key] = v.fresh("moved", logic.SeqOf(sorts[key]))
+		}
+		v.copySliceRows(st, moveGuard, elem, logic.IntLit(0), base[1], length, keys, byKey, baseCopied, baseLo, movedRows)
+		dstAddOff := length
+		if step := v.span(elem); step != 1 {
+			dstAddOff = logic.Mul(length, logic.IntLit(step))
+		}
+		if spread {
+			var srcOff *logic.Term
+			if !fromString {
+				srcOff = source[1]
+			}
+			v.copySliceRows(st, moveGuard, elem, dstAddOff, srcOff, count, keys, byKey, srcCopied, srcLo, movedRows)
+		} else {
+			v.writeAddedRows(st, moveGuard, elem, dstAddOff, added, cells, movedRows)
+		}
+		for _, key := range keys {
+			st.storeRow(key, sorts[key], moved, movedRows[key])
+		}
+		v.noteBorn(st, moved, rowKeys(cells))
+	}
+	movedCap := v.fresh("cap", logic.Int)
+	movedSlice := value{moved, logic.IntLit(0), grown, movedCap}
+	wf := v.wellFormed(movedSlice, t, st.brk)
+	if len(moveGuard) > 0 {
+		wf = logic.Implies(logic.And(moveGuard...), wf)
+	}
+	st.assume(wf)
+	if !canInPlace {
+		return movedSlice
+	}
+	return value{
+		v.named(st, "appRef", logic.Ite(inPlace, ref, moved)),
+		v.named(st, "appOff", logic.Ite(inPlace, base[1], logic.IntLit(0))),
+		grown,
+		v.named(st, "appCap", logic.Ite(inPlace, capacity, movedCap)),
+	}
 }
 
 // sliceSpan returns the allocation span of n elements of type elem starting at
@@ -1127,8 +1403,13 @@ func (v *fnVerifier) sliceStretches(sp spans.Span, keys []string) []stretch {
 }
 
 // makeSliceLayers creates one fresh layer per distinct region key covering
-// allocation ref over span sp, preserving everything outside sp.
-func (v *fnVerifier) makeSliceLayers(st *state, prefix string, elem types.Type, ref *logic.Term, sp spans.Span, keys []string, sorts map[string]logic.Sort, byKey map[string][]cell) map[string]*logic.Term {
+// allocation ref over span sp, preserving everything outside sp (and everything
+// when guard does not hold).
+func (v *fnVerifier) makeSliceLayers(st *state, prefix string, elem types.Type, ref *logic.Term, sp spans.Span, keys []string, sorts map[string]logic.Sort, byKey map[string][]cell, guard []*logic.Term) map[string]*logic.Term {
+	var skipped *logic.Term
+	if len(guard) > 0 {
+		skipped = logic.Not(logic.And(guard...))
+	}
 	nowByKey := make(map[string]*logic.Term, len(keys))
 	for _, key := range keys {
 		table := logic.SeqOf(logic.SeqOf(sorts[key]))
@@ -1137,7 +1418,7 @@ func (v *fnVerifier) makeSliceLayers(st *state, prefix string, elem types.Type, 
 			prev:    st.mem.region(key, table),
 			bound:   st.brk,
 			key:     key,
-			targets: []target{{cells: byKey[key], ref: ref, span: sp, elem: elem}},
+			targets: []target{{cells: byKey[key], ref: ref, span: sp, elem: elem, skipped: skipped}},
 		}
 		nowByKey[key] = now
 	}
@@ -1170,11 +1451,11 @@ func (v *fnVerifier) checkSliceElemWrite(pos token.Pos, elem types.Type, op stri
 }
 
 // copyInto evaluates copy(dst, src) for slices of any modelled element type
-// (or from a string into a []byte), as a statement, the whole right-hand side
-// of an assignment, or a single returned value. It copies min(len(dst),
-// len(src)) elements to the start of dst, as memmove does: what it writes is
-// what src held before the write, also when the two share an array.
-func (v *fnVerifier) copyInto(call *ast.CallExpr, st *state) value {
+// (or from a string into a []byte), as a statement or inside any expression.
+// It copies min(len(dst), len(src)) elements to the start of dst, as memmove
+// does: what it writes is what src held before the write, also when the two
+// share an array.
+func (v *fnVerifier) copyInto(call *ast.CallExpr, st *state, guard []*logic.Term) value {
 	if _, _, multi := multiArgCall(v.info, call); multi || len(call.Args) < 2 {
 		v.unsupported(call.Pos(), rCallMultiArgs, "a call with several results as the arguments of copy is not supported yet; bind the results to variables first")
 	}
@@ -1184,9 +1465,11 @@ func (v *fnVerifier) copyInto(call *ast.CallExpr, st *state) value {
 	v.checkSliceElemWrite(call.Pos(), elem, "copy")
 	defer v.begin()()
 	u := v.unit
-	start := u.start()
-	dst := v.eval(call.Args[0], st, nil)
-	src := v.eval(call.Args[1], st, nil)
+	start, readsBefore, uWritesBefore := u.start(), len(u.reads), len(u.unordered)
+	operands := u.pushInternalCeiling()
+	dst := v.eval(call.Args[0], st, guard)
+	src := v.eval(call.Args[1], st, guard)
+	u.reachInternal(operands)
 	fromString := isString(srcType)
 	srcLen := logic.Len(src[0])
 	if !fromString {
@@ -1200,93 +1483,28 @@ func (v *fnVerifier) copyInto(call *ast.CallExpr, st *state) value {
 	keys, sorts, byKey := sliceCellKeys(cells)
 	dstSpan := v.sliceSpan(elem, dst[1], n)
 	what := types.ExprString(call.Args[0])
-	v.checkWriteOr(st, nil, written{ref: dst[0], parts: v.sliceStretches(dstSpan, keys)}, call.Pos(),
+	v.checkWriteOr(st, guard, written{ref: dst[0], parts: v.sliceStretches(dstSpan, keys)}, call.Pos(),
 		"copy writes the elements of "+what, "", "")
 	// What is copied is read before anything is written.
-	copiedByKey := make(map[string]*logic.Term, len(keys))
-	srcLoByKey := make(map[string]*logic.Term, len(keys))
+	var copiedByKey, srcLoByKey map[string]*logic.Term
+	var srcOff *logic.Term
 	if fromString {
-		copiedByKey[keys[0]] = src[0]
+		copiedByKey = map[string]*logic.Term{keys[0]: src[0]}
 	} else {
-		srcSpan := v.sliceSpan(elem, src[1], n)
-		before := u.pushCeiling()
-		copied := v.readAt(st, nil, start, "the elements of "+types.ExprString(call.Args[1])+" that copy reads", call.Pos(),
-			func(sink *state, mem memory) value {
-				rows := make(value, len(keys))
-				for i, key := range keys {
-					srcLo, srcHi, _ := srcSpan.In(v.regionOfKey(key))
-					rows[i] = logic.Subseq(v.row(sink, mem, key, sorts[key], src[0]), srcLo, srcHi)
-				}
-				return rows
-			})
-		u.reach(before)
-		for i, key := range keys {
-			srcLo, _, _ := srcSpan.In(v.regionOfKey(key))
-			copiedByKey[key] = copied[i]
-			srcLoByKey[key] = srcLo
-		}
+		srcOff = src[1]
+		copiedByKey, srcLoByKey = v.snapshotSlice(st, guard, start, "the elements of "+types.ExprString(call.Args[1])+" that copy reads", call.Pos(), elem, src[0], src[1], n, keys, sorts, true)
 	}
-	nowByKey := v.makeSliceLayers(st, "copied", elem, dst[0], dstSpan, keys, sorts, byKey)
-	step := v.span(elem)
-	isStruct := isStructType(elem)
+	nowByKey := v.makeSliceLayers(st, "copied", elem, dst[0], dstSpan, keys, sorts, byKey, guard)
+	rowByKey := make(map[string]*logic.Term, len(keys))
 	for _, key := range keys {
-		nowRow := logic.Select(nowByKey[key], dst[0])
-		copiedRow := copiedByKey[key]
-		reg := v.regionOfKey(key)
-		unit := int64(1)
-		if reg.Elem {
-			unit = max(reg.Size, 1)
-		}
-		// When every element advances the region by a whole number of units
-		// AND the element's alignment guarantees every slice offset is also
-		// aligned to unit (so dst[1] % unit == src[1] % unit == 0), the whole
-		// stretch [dstLo, dstLo + spanLen) copies verbatim in a single flat
-		// quantifier with no division inside (S3-1 of F49).
-		if !isStruct || !reg.Elem || (step%unit == 0 && v.pass.TypesSizes.Alignof(elem)%unit == 0) {
-			dstLo, _, _ := dstSpan.In(reg)
-			stride := int64(1)
-			if isStruct {
-				stride = step / unit
-				if reg.Elem {
-					dstLo = v.named(st, "dstLo", dstLo)
-				}
-			}
-			spanLen := n
-			if stride != 1 {
-				spanLen = logic.Mul(n, logic.IntLit(stride))
-			}
-			i := v.bound("k")
-			inside := logic.And(logic.Le(logic.IntLit(0), i), logic.Lt(i, spanLen))
-			st.assume(logic.Forall(i, logic.Implies(inside, v.same(logic.Select(nowRow, logic.Add(dstLo, i)), logic.Select(copiedRow, i)))))
-			continue
-		}
-		// Non-aligned floored/run elem region (step % unit != 0): map each
-		// cell of element i explicitly to its floored destination and source
-		// positions.
-		srcLo := srcLoByKey[key]
-		for _, c := range byKey[key] {
-			i := v.bound("k")
-			inside := logic.And(logic.Le(logic.IntLit(0), i), logic.Lt(i, n))
-			dstBase := logic.Add(dst[1], logic.Mul(i, logic.IntLit(step)))
-			srcBase := logic.Add(src[1], logic.Mul(i, logic.IntLit(step)))
-			if !c.isRun() {
-				dstPos := c.start(dstBase)
-				srcIdx := logic.Sub(c.start(srcBase), srcLo)
-				st.assume(logic.Forall(i, logic.Implies(inside, v.same(logic.Select(nowRow, dstPos), logic.Select(copiedRow, srcIdx)))))
-			} else {
-				j := v.bound("j")
-				inRun := logic.And(logic.Le(logic.IntLit(0), j), logic.Lt(j, logic.IntLit(c.run)))
-				dstPos := logic.Add(c.start(dstBase), j)
-				srcIdx := logic.Sub(logic.Add(c.start(srcBase), j), srcLo)
-				st.assume(logic.Forall(i, logic.Implies(inside, logic.Forall(j, logic.Implies(inRun, v.same(logic.Select(nowRow, dstPos), logic.Select(copiedRow, srcIdx)))))))
-			}
-		}
+		rowByKey[key] = logic.Select(nowByKey[key], dst[0])
 	}
+	v.copySliceRows(st, guard, elem, dst[1], srcOff, n, keys, byKey, copiedByKey, srcLoByKey, rowByKey)
 	for _, key := range keys {
 		st.mem[key] = nowByKey[key]
 	}
 	v.havocOverlapping(st, keys, dst[0])
-	u.wrote(st, "the write of copy into the array of "+what)
+	v.recordUnorderedWrite(st, "the write of copy into the array of "+what, call.Pos(), start.events, readsBefore, uWritesBefore)
 	return value{n}
 }
 
@@ -1309,7 +1527,7 @@ func (v *fnVerifier) clearSlice(call *ast.CallExpr, st *state) {
 	what := types.ExprString(call.Args[0])
 	v.checkWriteOr(st, nil, written{ref: s[0], parts: v.sliceStretches(sp, keys)}, call.Pos(),
 		"clear writes the elements of "+what, "", "")
-	nowByKey := v.makeSliceLayers(st, "cleared", elem, s[0], sp, keys, sorts, byKey)
+	nowByKey := v.makeSliceLayers(st, "cleared", elem, s[0], sp, keys, sorts, byKey, nil)
 	for _, key := range keys {
 		lo, hi, ok := sp.In(v.regionOfKey(key))
 		if !ok {
@@ -1395,13 +1613,11 @@ func (v *fnVerifier) returnStmt(s *ast.ReturnStmt, st *state) {
 			wants[i] = result.Type()
 		}
 		results = v.callResults(s.Results[0], st, wants)
-	case len(s.Results) == 1 && v.isAppend(s.Results[0]):
+	case len(s.Results) == 1 && v.useAppendTo(s.Results[0], vars[0].Type()):
 		v.appendTo(ast.Unparen(s.Results[0]).(*ast.CallExpr), st, func(next *state, result value) {
 			v.returned(next, []value{result}, s.Pos())
 		})
 		return
-	case len(s.Results) == 1 && v.isCopy(s.Results[0]):
-		results[0] = v.copyInto(ast.Unparen(s.Results[0]).(*ast.CallExpr), st)
 	default:
 		for i, e := range s.Results {
 			results[i] = v.evalAs(e, vars[i].Type(), st, nil)

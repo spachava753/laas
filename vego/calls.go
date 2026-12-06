@@ -144,11 +144,7 @@ func (v *fnVerifier) call(call *ast.CallExpr, st *state, guard []*logic.Term) []
 	}
 	callee := v.pkgVerifier.calleeAt(call)
 	if builtin, ok := typeutil.Callee(v.info, call).(*types.Builtin); ok && callee == nil {
-		advice := ""
-		if builtin.Name() == "copy" {
-			advice = " here; copy is supported as a statement, as the whole right-hand side of an assignment, or as a returned value"
-		}
-		v.unsupported(call.Pos(), withDetail(rBuiltin, builtin.Name()), fmt.Sprintf("the built-in function %s is not supported yet%s", builtin.Name(), advice))
+		v.unsupported(call.Pos(), withDetail(rBuiltin, builtin.Name()), fmt.Sprintf("the built-in function %s is not supported yet", builtin.Name()))
 	}
 	if callee == nil {
 		v.unsupported(call.Pos(), rCallForm, "only calls to named functions and methods are supported")
@@ -258,8 +254,7 @@ func (v *fnVerifier) call(call *ast.CallExpr, st *state, guard []*logic.Term) []
 			st.assume(logic.Implies(logic.And(guard...), logic.Le(logic.Len(results[0][0]), formatted)))
 		}
 	}
-	u.calls = append(u.calls, made)
-	u.event()
+	v.recordCall(made)
 	return results
 }
 
