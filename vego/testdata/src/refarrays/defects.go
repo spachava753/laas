@@ -28,11 +28,12 @@ func SliceModifiesStale(n *Node) {
 	clearNodes(n.Children[:])
 } // want `vego: postcondition may not hold: n\.Children'\[1\] != nil`
 
-// EqCode refuses == on [2]*Node (D7).
+// EqCodeWrong compares [2]*Node and wrongly claims equality when only element 0 matches.
 //
-// @Ensures True
-func EqCode(a, b [2]*Node) (r bool) {
-	return a == b // want `comparing values of array type \[2\]\*refarrays\.Node with == is not supported yet`
+// @Requires a[0] = b[0]
+// @Ensures r = True
+func EqCodeWrong(a, b [2]*Node) (r bool) {
+	return a == b // want `vego: postcondition may not hold: r = True`
 }
 
 // EqFormula refuses = on [2]*Node in a formula (D7).

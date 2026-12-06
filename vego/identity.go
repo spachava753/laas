@@ -6,6 +6,7 @@ import (
 	"go/token"
 	"go/types"
 	"maps"
+	"math/big"
 	"slices"
 	"strings"
 
@@ -588,6 +589,43 @@ func (v *fnVerifier) errorOperand(e ast.Expr, st *state, guard []*logic.Term) *l
 func (v *fnVerifier) errorsEqual(x, y ast.Expr, a, b *logic.Term, pos token.Pos, st *state, guard []*logic.Term) *logic.Term {
 	v.bothErrors(x, y, pos)
 	if !v.comparableError(x) && !v.comparableError(y) && !v.holdsIdentityEq(st, guard, a, pos) && !v.holdsIdentityEq(st, guard, b, pos) {
+		v.unsupported(pos, rErrCompareUnproved, "comparing two errors can panic when both hold the same uncomparable type; one of them must be nil, "+
+			"an error made by errors.New or fmt.Errorf or vouched for by a trusted contract, a package-level error variable that holds such an error or a pointer, "+
+			"integer, string, or boolean, or an array or struct of these, or an error converted here from a value of such a type; a pointer to a value of size zero does not count, "+
+			"since two of them may or may not be equal")
+	}
+	if v.typedMet {
+		v.sameTyped(st, a, b)
+	}
+	return logic.Eq(a, b)
+}
+
+// holdsComparableError reports whether an error is proved to be nil or to
+// hold a type on which Go's == is identity and cannot panic: a made error
+// of package errors or fmt, or a type met in a conversion on which == is
+// identity.
+func (v *fnVerifier) holdsComparableError(st *state, guard []*logic.Term, err *logic.Term, pos token.Pos) bool {
+	options := []*logic.Term{logic.IsNil(err)}
+	if len(v.distinct) > 0 {
+		v.meetErrorTags(st)
+		for _, name := range madeErrorTypes {
+			options = append(options, logic.Eq(errorTag(err), logic.BigLit(new(big.Int).SetBytes([]byte(name)))))
+		}
+	}
+	for _, t := range v.typedTypes {
+		tag, _ := typeTag(t)
+		options = append(options, logic.Eq(errorTag(err), tag))
+	}
+	done := v.at(pos)
+	defer done()
+	return v.attempt(st, guard, logic.Or(options...)) == solver.Proved
+}
+
+// errorsEqualTerms returns whether two evaluated errors are equal when no
+// AST expressions are available (such as error fields of structs compared
+// with ==), after proving that Go's == on them is equality and cannot panic.
+func (v *fnVerifier) errorsEqualTerms(a, b *logic.Term, pos token.Pos, st *state, guard []*logic.Term) *logic.Term {
+	if !v.holdsComparableError(st, guard, a, pos) && !v.holdsComparableError(st, guard, b, pos) {
 		v.unsupported(pos, rErrCompareUnproved, "comparing two errors can panic when both hold the same uncomparable type; one of them must be nil, "+
 			"an error made by errors.New or fmt.Errorf or vouched for by a trusted contract, a package-level error variable that holds such an error or a pointer, "+
 			"integer, string, or boolean, or an array or struct of these, or an error converted here from a value of such a type; a pointer to a value of size zero does not count, "+

@@ -273,3 +273,132 @@ func (v *fnVerifier) sameErrorFacts(st *state, p eqPair) {
 		}
 	}
 }
+
+// zeroSizePtrEqual compares two pointers to values of size zero. Go
+// guarantees nil == nil and nil != non-nil, and leaves two non-nil pointers
+// to zero-size values unspecified.
+func (v *fnVerifier) zeroSizePtrEqual(a, b *logic.Term, st *state) *logic.Term {
+	a0 := v.named(st, "ptr", a)
+	b0 := v.named(st, "ptr", b)
+	q := v.fresh("eq", logic.Bool)
+	aNil := logic.Eq(a0, logic.RefLit(0))
+	bNil := logic.Eq(b0, logic.RefLit(0))
+	facts := []*logic.Term{
+		logic.Implies(logic.And(aNil, bNil), q),
+		logic.Implies(logic.Not(logic.Iff(aNil, bNil)), logic.Not(q)),
+	}
+	for _, f := range facts {
+		st.assume(f)
+	}
+	v.forwards = append(v.forwards, forward{given: []*logic.Term{a0, b0}, produced: []string{q.Name}, facts: facts})
+	return q
+}
+
+// valuesEqual returns Go's == of two evaluated values of a comparable
+// modelled type t, checking that no comparison inside can panic. Struct
+// fields and array elements are compared in declaration/index order,
+// short-circuiting the panic guard on earlier unequal components, as Go does.
+func (v *fnVerifier) valuesEqual(t types.Type, a, b value, ta, tb string, st *state, guard []*logic.Term, pos token.Pos) *logic.Term {
+	switch u := t.Underlying().(type) {
+	case *types.Basic:
+		switch info := u.Info(); {
+		case info&types.IsInteger != 0 && u.Kind() != types.Uintptr:
+			return logic.Eq(a[0], b[0])
+		case info&types.IsBoolean != 0:
+			return logic.Eq(a[0], b[0])
+		case info&types.IsFloat != 0:
+			return v.opaque(token.EQL, a[0])
+		case info&types.IsString != 0:
+			return logic.SeqEq(a[0], b[0], v.bound("k"))
+		}
+	case *types.Pointer:
+		if array, ok := arrayPointer(t); ok {
+			if array.Len() == 0 {
+				return v.zeroSizePtrEqual(a[0], b[0], st)
+			}
+			a0 := v.named(st, "ptr", a[0])
+			return logic.And(logic.Eq(a0, b[0]), logic.Or(logic.Eq(a0, logic.RefLit(0)), logic.Eq(a[1], b[1])))
+		}
+		if object, ok := pointee(t); ok {
+			if v.pass.TypesSizes.Sizeof(object) == 0 {
+				return v.zeroSizePtrEqual(a[0], b[0], st)
+			}
+			a0 := v.named(st, "ptr", a[0])
+			at := logic.Eq(a[1], b[1])
+			if len(a) == 3 && len(b) == 3 {
+				at = logic.And(at, logic.Eq(a[2], b[2]))
+			}
+			return logic.And(logic.Eq(a0, b[0]), logic.Or(logic.Eq(a0, logic.RefLit(0)), at))
+		}
+	case *types.Interface:
+		if isError(t) {
+			return v.errorsEqualTerms(a[0], b[0], pos, st, guard)
+		}
+		if isIface(t) {
+			return v.ifacesEqual(v.eqSide(st, t, a), v.eqSide(st, t, b), ta, tb, st, guard, pos)
+		}
+	case *types.Array:
+		if u.Len() == 0 {
+			return logic.True()
+		}
+		if sort, ok := plainElem(u.Elem()); ok {
+			if sort == logic.Float {
+				return v.opaque(token.EQL, a[0])
+			}
+			return logic.SeqEq(a[0], b[0], v.bound("k"))
+		}
+		if unrolledArray(t) {
+			elem := u.Elem()
+			elemLayout, _ := layoutOf(elem)
+			stride := len(elemLayout)
+			mayPanic := noPanicWhy(elem, map[types.Type]bool{}) != ""
+			curGuard := guard
+			parts := make([]*logic.Term, 0, u.Len())
+			for k := range u.Len() {
+				lo := int(k) * stride
+				eq := v.valuesEqual(elem, a[lo:lo+stride], b[lo:lo+stride], fmt.Sprintf("%s[%d]", ta, k), fmt.Sprintf("%s[%d]", tb, k), st, curGuard, pos)
+				if mayPanic && k+1 < u.Len() {
+					eq = v.named(st, "eq", eq)
+					curGuard = append(slices.Clip(curGuard), eq)
+				}
+				parts = append(parts, eq)
+			}
+			return logic.And(parts...)
+		}
+	case *types.Struct:
+		// Track whether any later non-blank field can panic on ==, so we
+		// only extend curGuard when short-circuiting matters.
+		laterMayPanic := make([]bool, u.NumFields())
+		for i := u.NumFields() - 2; i >= 0; i-- {
+			next := u.Field(i + 1)
+			laterMayPanic[i] = laterMayPanic[i+1] || (next.Name() != "_" && noPanicWhy(next.Type(), map[types.Type]bool{}) != "")
+		}
+		curGuard := guard
+		var parts []*logic.Term
+		for i := range u.NumFields() {
+			field := u.Field(i)
+			if field.Name() == "_" {
+				continue
+			}
+			lo, hi, ok := fieldLeaves(t, i)
+			var eq *logic.Term
+			if !ok {
+				if why := noPanicWhy(field.Type(), map[types.Type]bool{}); why != "" {
+					v.unsupported(pos, withDetail(rOpOther, "=="), fmt.Sprintf("comparing values of type %s is not supported: comparing field %s (%s) may panic: %s",
+						types.TypeString(t, types.RelativeTo(v.pass.Pkg)), field.Name(), field.Type(), why))
+				}
+				eq = v.fresh("unknown", logic.Bool)
+			} else {
+				eq = v.valuesEqual(field.Type(), a[lo:hi], b[lo:hi], ta+"."+field.Name(), tb+"."+field.Name(), st, curGuard, pos)
+			}
+			if laterMayPanic[i] {
+				eq = v.named(st, "eq", eq)
+				curGuard = append(slices.Clip(curGuard), eq)
+			}
+			parts = append(parts, eq)
+		}
+		return logic.And(parts...)
+	}
+	v.unsupported(pos, withDetail(rOpOther, "=="), fmt.Sprintf("comparing values of type %s is not supported", t))
+	return nil
+}

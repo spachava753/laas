@@ -1027,7 +1027,7 @@ type Partly struct {
 // @Requires a.X = b.X
 // @Ensures result = True
 func ComparesPartly(a, b Partly) (result bool) {
-	return a == b // want `vego: cannot verify ComparesPartly: a value of type memory.Partly cannot be used here`
+	return a == b // want `vego: postcondition may not hold: result = True`
 }
 
 // ReadsPartly uses the modelled field of such a struct.

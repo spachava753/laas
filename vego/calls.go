@@ -1351,15 +1351,17 @@ func (v *fnVerifier) receiver(call *ast.CallExpr, recv *types.Var, st *state, gu
 		// A field in memory, an element of a slice, or an element of an
 		// array in memory (including a kind-3 boxed global): the method gets
 		// its boxed or interior pointer (F42, F12 of F45).
-		if lv := v.place(sel.X); lv.kind == placeMem && lv.global == nil {
-			if _, named := ast.Unparen(sel.X).(*ast.Ident); named && lv.boxGlobal != nil {
-				return v.boxedPointer(st, lv.boxGlobal, sel.X.Pos())
+		if v.inMemory(sel.X) {
+			if lv := v.place(sel.X); lv.kind == placeMem && lv.global == nil {
+				if _, named := ast.Unparen(sel.X).(*ast.Ident); named && lv.boxGlobal != nil {
+					return v.boxedPointer(st, lv.boxGlobal, sel.X.Pos())
+				}
+				return v.interiorAddress(sel.X, st, guard)
 			}
-			return v.interiorAddress(sel.X, st, guard)
 		}
 		v.unsupported(call.Pos(), v.addressClass(sel.X), interiorRefusal(fmt.Sprintf("calling %s takes the address of %s, which", sel.Sel.Name, types.ExprString(sel.X)), t))
 	}
-	if _, isStruct := t.Underlying().(*types.Struct); isStruct && !fixed {
+	if _, isStruct := t.Underlying().(*types.Struct); isStruct && !fixed && v.inMemory(sel.X) {
 		if lv := v.place(sel.X); lv.kind == placeMem && lv.global == nil {
 			// The struct is followed by its position, and only the embedded
 			// pointers on the way are read.

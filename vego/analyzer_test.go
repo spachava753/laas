@@ -148,6 +148,7 @@ var mainCorpus = []string{
 	"genericfn", "genericfnbad",
 	"genericcall", "genericcallbad",
 	"genericmethod", "genericmethodbad",
+	"everydaylib", "everyday",
 }
 
 func TestAnalyzer(t *testing.T) {

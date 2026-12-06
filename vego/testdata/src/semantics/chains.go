@@ -2154,3 +2154,94 @@ func ParamMapChain[K comparable, V any](m map[K]V, k K, v V) {
 	m[k] = v
 	m[k] = v
 }
+
+type chainNode struct {
+	V int
+}
+
+type chainPtrStruct struct {
+	P *chainNode
+	X int
+}
+
+// StructEqChain compares structs with pointer fields 30 times in a row to
+// guard against term growth in valuesEqual.
+//
+// @Requires a.P = b.P And a.X = b.X
+// @Ensures r = True
+func StructEqChain(a, b chainPtrStruct) (r bool) {
+	ok := true
+	ok = ok && a == b
+	ok = ok && a == b
+	ok = ok && a == b
+	ok = ok && a == b
+	ok = ok && a == b
+	ok = ok && a == b
+	ok = ok && a == b
+	ok = ok && a == b
+	ok = ok && a == b
+	ok = ok && a == b
+	ok = ok && a == b
+	ok = ok && a == b
+	ok = ok && a == b
+	ok = ok && a == b
+	ok = ok && a == b
+	ok = ok && a == b
+	ok = ok && a == b
+	ok = ok && a == b
+	ok = ok && a == b
+	ok = ok && a == b
+	ok = ok && a == b
+	ok = ok && a == b
+	ok = ok && a == b
+	ok = ok && a == b
+	ok = ok && a == b
+	ok = ok && a == b
+	ok = ok && a == b
+	ok = ok && a == b
+	ok = ok && a == b
+	ok = ok && a == b
+	return ok
+}
+
+type chainEmbWrap struct {
+	*chainNode
+}
+
+// EmbPtrWriteChain writes through an embedded pointer 30 times in a row.
+//
+// @Requires w.chainNode != nil And w.chainNode.V = 0
+// @Modifies w.chainNode
+// @Ensures w.chainNode.V' = 30
+func EmbPtrWriteChain(w chainEmbWrap) {
+	w.V++
+	w.V++
+	w.V++
+	w.V++
+	w.V++
+	w.V++
+	w.V++
+	w.V++
+	w.V++
+	w.V++
+	w.V++
+	w.V++
+	w.V++
+	w.V++
+	w.V++
+	w.V++
+	w.V++
+	w.V++
+	w.V++
+	w.V++
+	w.V++
+	w.V++
+	w.V++
+	w.V++
+	w.V++
+	w.V++
+	w.V++
+	w.V++
+	w.V++
+	w.V++
+}

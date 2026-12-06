@@ -31,11 +31,12 @@ func SliceModifiesStale(t *Tree) {
 	clearTokens(t.Tokens[:])
 } // want `vego: postcondition may not hold: t\.Tokens'\[1\]\.Kind = 5`
 
-// EqCode refuses == on [3]Token (D7).
+// EqCodeWrong compares [3]Token and wrongly claims equality when only element 0 matches.
 //
-// @Ensures True
-func EqCode(a, b [3]Token) (r bool) {
-	return a == b // want `comparing values of array type \[3\]structarrays\.Token with == is not supported yet`
+// @Requires a[0].Kind = b[0].Kind And a[0].Val = b[0].Val
+// @Ensures r = True
+func EqCodeWrong(a, b [3]Token) (r bool) {
+	return a == b // want `vego: postcondition may not hold: r = True`
 }
 
 // EqFormula refuses = on [3]Token in a formula (D7).

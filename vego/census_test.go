@@ -989,3 +989,102 @@ func Make() func() error {
 		}
 	}
 }
+
+// TestUnmodelledMapAndChanAssignClasses verifies that unmodelled map writes,
+// map comma-ok reads, and channel comma-ok receives classify by their true
+// root cause (type:map-key / type:chan) rather than assign:target or
+// assign:multi-value.
+func TestUnmodelledMapAndChanAssignClasses(t *testing.T) {
+	parallel(t)
+	dir := t.TempDir()
+	write := func(name, body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("go.mod", "module example.com/assignclass\n\ngo 1.26\n")
+	write("assignclass.go", `package assignclass
+
+type Key struct{ A, B int }
+
+func MapWrite(m map[Key]int, k Key) {
+	m[k] = 1
+}
+
+func MapCommaOk(m map[Key]int, k Key) (int, bool) {
+	v, ok := m[k]
+	return v, ok
+}
+
+func ChanCommaOk(ch chan int) (int, bool) {
+	v, ok := <-ch
+	return v, ok
+}
+`)
+	loaded, err := packages.Load(&packages.Config{
+		Mode: packages.LoadAllSyntax,
+		Dir:  dir,
+		Env:  append(os.Environ(), "GOWORK=off"),
+	}, ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if packages.PrintErrors(loaded) > 0 {
+		t.Fatal("failed to load assignclass")
+	}
+	out := filepath.Join(dir, "census.jsonl")
+	analyzer := newAnalyzer()
+	for name, value := range map[string]string{"census": out, "census-scope": "example.com/assignclass", "z3": "/nonexistent/z3", "cache": ""} {
+		if err := analyzer.Flags.Set(name, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	graph, err := checker.Analyze([]*analysis.Analyzer{analyzer}, loaded, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, action := range graph.Roots {
+		if action.Err != nil {
+			t.Fatal(action.Err)
+		}
+	}
+	text, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"MapWrite":    string(rTypeMapKey),
+		"MapCommaOk":  string(rTypeMapKey),
+		"ChanCommaOk": string(rChannel),
+	}
+	seen := map[string]bool{}
+	for _, raw := range strings.Split(strings.TrimSpace(string(text)), "\n") {
+		var line censusLine
+		if err := json.Unmarshal([]byte(raw), &line); err != nil {
+			t.Fatal(err)
+		}
+		wantClass, ok := want[line.Function]
+		if !ok {
+			continue
+		}
+		seen[line.Function] = true
+		found := false
+		for _, ev := range line.Events {
+			if ev.Class == string(rAssignTarget) || ev.Class == string(rAssignMulti) {
+				t.Errorf("%s misclassified as %s (%s)", line.Function, ev.Class, ev.Detail)
+			}
+			if ev.Class == wantClass {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("%s did not record expected class %s; events=%+v", line.Function, wantClass, line.Events)
+		}
+	}
+	for fn := range want {
+		if !seen[fn] {
+			t.Errorf("missing census entry for %s", fn)
+		}
+	}
+}

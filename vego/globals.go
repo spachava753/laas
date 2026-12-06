@@ -1461,6 +1461,9 @@ func (v *fnVerifier) packageRoot(e ast.Expr) (*types.Var, bool) {
 				return nil, false
 			}
 			through(x.X)
+			if sel := v.info.Selections[x]; sel != nil && sel.Kind() == types.FieldVal && hopsPointer(v.info.TypeOf(x.X), sel.Index()) {
+				inMemory = true
+			}
 			e = x.X
 		case *ast.IndexExpr:
 			through(x.X)

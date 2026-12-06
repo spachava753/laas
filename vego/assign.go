@@ -63,6 +63,25 @@ type lvalue struct {
 	elementIndex *logic.Term
 	arrayType    types.Type
 	elemLo       int
+	// hops lists intermediate embedded pointers followed to reach the
+	// struct where the target lies (F49).
+	hops []ptrHop
+}
+
+// ptrHop is one intermediate embedded pointer followed while locating a field
+// target. For the first hop, either base is the pre-hop lvalue or
+// valueExpr/valuePath evaluates a non-addressable base value up to the
+// pointer field. Subsequent hops read the pointer field from the previous
+// hop's pointee struct.
+type ptrHop struct {
+	base      *lvalue
+	valueExpr ast.Expr
+	valuePath []int
+	cells     []cell
+	offset    int64
+	holder    types.Type
+	ptrType   types.Type
+	pointee   types.Type
 }
 
 // place determines what kind of storage an assignment target is, without
@@ -142,6 +161,9 @@ func (v *fnVerifier) place(e ast.Expr) lvalue {
 			lv.kind, lv.slice, lv.index, lv.mapType, lv.typ = placeMap, e.X, e.Index, t, elem
 			break
 		}
+		if isMap(t) {
+			v.unsupported(e.Pos(), mapClass(t), fmt.Sprintf("assigning into a %s is not supported", t))
+		}
 		if !sliceLike(t) {
 			v.unsupported(e.Pos(), rAssignTarget, fmt.Sprintf("only elements of slices can be assigned, not those of a %s", t))
 		}
@@ -187,8 +209,24 @@ func (v *fnVerifier) fieldPlace(e *ast.SelectorExpr) lvalue {
 		v.unsupported(e.Pos(), rAssignTarget, "only variables, fields, and slice elements can be assigned")
 	}
 	var lv lvalue
+	startIdx := 0
 	if object, viaPointer := pointee(v.info.TypeOf(e.X)); viaPointer {
 		lv = lvalue{kind: placeMem, pointer: e.X, typ: object, cells: v.cellsOf(object)}
+	} else if !v.canPlace(e.X) && hopsPointer(v.info.TypeOf(e.X), selection.Index()) {
+		// A non-addressable struct value (such as a call result or map
+		// lookup) whose promoted field lies behind an embedded pointer:
+		// evaluate the base value up to the first pointer hop.
+		cur := v.info.TypeOf(e.X)
+		for k, idx := range selection.Index()[:len(selection.Index())-1] {
+			ft := cur.Underlying().(*types.Struct).Field(idx).Type()
+			if obj, ok := pointee(ft); ok {
+				hop := ptrHop{valueExpr: e.X, valuePath: selection.Index()[:k+1], ptrType: ft, pointee: obj}
+				lv = lvalue{kind: placeMem, typ: obj, cells: v.cellsOf(obj), hops: []ptrHop{hop}}
+				startIdx = k + 1
+				break
+			}
+			cur = ft
+		}
 	} else {
 		lv = v.place(e.X)
 	}
@@ -196,11 +234,27 @@ func (v *fnVerifier) fieldPlace(e *ast.SelectorExpr) lvalue {
 	if lv.kind == placeMap {
 		v.unsupported(e.Pos(), rAssignTarget, "a field of a map value cannot be assigned; assign the whole value")
 	}
-	for _, index := range selection.Index() {
-		if _, viaPointer := pointee(lv.typ); viaPointer {
-			v.unsupported(e.Pos(), rAssignTarget, "assigning through an embedded pointer is not supported; name the pointer")
+	for _, index := range selection.Index()[startIdx:] {
+		if _, isArrPtr := arrayPointer(lv.typ); isArrPtr {
+			v.unsupported(e.Pos(), arrayRefusal(rPointerToArray, lv.typ), arrayPointerRefusal(types.ExprString(e), lv.typ))
 		}
-		field := lv.typ.Underlying().(*types.Struct).Field(index)
+		if object, viaPointer := pointee(lv.typ); viaPointer {
+			var hop ptrHop
+			if len(lv.hops) == 0 {
+				prev := lv
+				prev.leaves = mustLayout(prev.typ)
+				hop = ptrHop{base: &prev, ptrType: lv.typ, pointee: object}
+			} else {
+				hop = ptrHop{cells: lv.cells, offset: lv.offset, holder: lv.hops[len(lv.hops)-1].pointee, ptrType: lv.typ, pointee: object}
+			}
+			hops := append(slices.Clip(lv.hops), hop)
+			lv = lvalue{kind: placeMem, pos: e.Pos(), text: types.ExprString(e), typ: object, cells: v.cellsOf(object), hops: hops}
+		}
+		u, isStruct := lv.typ.Underlying().(*types.Struct)
+		if !isStruct {
+			v.unsupported(e.Pos(), typeClass(lv.typ), fmt.Sprintf("field selection through %s is not supported", lv.typ))
+		}
+		field := u.Field(index)
 		lo, hi, ok := fieldLeaves(lv.typ, index)
 		if !ok {
 			v.unsupported(e.Pos(), fieldClass(field.Type()), fmt.Sprintf("field %s has unsupported type %s", field.Name(), field.Type()))
@@ -222,6 +276,48 @@ func (v *fnVerifier) fieldPlace(e *ast.SelectorExpr) lvalue {
 	return lv
 }
 
+// canPlace reports whether e is a syntactic assignment target that place can
+// inspect without refusing non-addressable expressions (such as call results,
+// composite literals, conversions, or map reads).
+func (v *fnVerifier) canPlace(e ast.Expr) bool {
+	isAssignableVar := func(variable *types.Var) bool {
+		if variable == nil {
+			return false
+		}
+		if variable.Pkg() != nil && variable.Parent() == variable.Pkg().Scope() {
+			return v.isAssigned(variable) || variable.Pkg() == v.pass.Pkg && v.isBoxedGlobal(variable)
+		}
+		return true
+	}
+	switch e := ast.Unparen(e).(type) {
+	case *ast.Ident:
+		if e.Name == "_" {
+			return true
+		}
+		variable, _ := v.info.ObjectOf(e).(*types.Var)
+		return isAssignableVar(variable)
+	case *ast.StarExpr:
+		return true
+	case *ast.IndexExpr:
+		t := v.info.TypeOf(e.X)
+		return sliceLike(t) || isArray(t) && v.canPlace(e.X)
+	case *ast.SelectorExpr:
+		if v.info.Selections[e] == nil {
+			variable, _ := v.info.Uses[e.Sel].(*types.Var)
+			return isAssignableVar(variable)
+		}
+		sel := v.info.Selections[e]
+		if sel.Kind() != types.FieldVal {
+			return false
+		}
+		if _, viaPointer := pointee(v.info.TypeOf(e.X)); viaPointer {
+			return true
+		}
+		return v.canPlace(e.X)
+	}
+	return false
+}
+
 // lvalue resolves an assignment target: the pointer, or the slice and the
 // index, it mentions are evaluated, and a nil pointer or an index out of
 // range is ruled out. guard holds the conditions under which the target is
@@ -229,6 +325,48 @@ func (v *fnVerifier) fieldPlace(e *ast.SelectorExpr) lvalue {
 func (v *fnVerifier) lvalue(e ast.Expr, st *state, guard []*logic.Term) lvalue {
 	lv := v.place(e)
 	lv.expr = e
+	return v.resolveLvalue(lv, st, guard)
+}
+
+// resolveLvalue evaluates the dynamic base of an assignment target (any
+// embedded pointer hops, pointer dereference, slice or array index, or map
+// key), checking nil pointers and bounds before returning the resolved target.
+func (v *fnVerifier) resolveLvalue(lv lvalue, st *state, guard []*logic.Term) lvalue {
+	if len(lv.hops) > 0 {
+		start := v.unit.events
+		h0 := lv.hops[0]
+		var ptr value
+		if h0.valueExpr != nil {
+			baseVal := v.eval(h0.valueExpr, st, guard)
+			ptr = v.fields(baseVal, v.info.TypeOf(h0.valueExpr), h0.valuePath, st, guard, lv.pos, start, lv.text)
+		} else {
+			baseLV := v.resolveLvalue(*h0.base, st, guard)
+			ptr = v.loadRecorded(baseLV, st, guard, start)
+		}
+		v.checkNil(st, guard, ptr[0], lv.pos)
+		for _, h := range lv.hops[1:] {
+			curPtr := ptr
+			cells := resolveCells(h.cells, curPtr)
+			holder := structOrNil(h.holder)
+			if holder != nil && isBoxType(holder) {
+				holder = nil
+			}
+			ptr = v.readAt(st, guard, start, lv.text, lv.pos, func(sink *state, mem memory) value {
+				val := v.fetchIn(sink, mem, cells, curPtr[0], curPtr[1], holder)
+				v.noteTyped(sink, val, h.ptrType)
+				return val
+			})
+			v.checkNil(st, guard, ptr[0], lv.pos)
+		}
+		lv.ref, lv.at = ptr[0], ptr[1]
+		lv.cells = resolveCells(lv.cells, ptr)
+		if lv.element != nil {
+			lv.elementIndex = v.expr(lv.element, st, guard)
+			n := arrayLen(lv.arrayType)
+			v.checkIndex(st, guard, logic.IntLit(n), lv.elementIndex, lv.pos)
+		}
+		return lv
+	}
 	switch {
 	case lv.global != nil:
 		v.noteGlobal(st, lv.global)
@@ -245,9 +383,11 @@ func (v *fnVerifier) lvalue(e ast.Expr, st *state, guard []*logic.Term) lvalue {
 		lv.ref, lv.at = header[0], v.elementAt(header, slice, index)
 	case lv.box != nil:
 		// A variable that an assignment creates has no place yet.
-		if id, ok := ast.Unparen(e).(*ast.Ident); ok && v.info.Defs[id] != nil {
-			lv.declares = true
-			break
+		if lv.expr != nil {
+			if id, ok := ast.Unparen(lv.expr).(*ast.Ident); ok && v.info.Defs[id] != nil {
+				lv.declares = true
+				break
+			}
 		}
 		held := st.vals[lv.box]
 		if held == nil {
@@ -302,6 +442,8 @@ func (v *fnVerifier) noteHolder(st *state, lv lvalue) {
 func (v *fnVerifier) holderOf(lv lvalue) types.Type {
 	var holder types.Type
 	switch {
+	case len(lv.hops) > 0:
+		holder = lv.hops[len(lv.hops)-1].pointee
 	case lv.global != nil:
 		// The storage of an assigned package-level variable lies in
 		// regions of its own.
@@ -564,23 +706,7 @@ func (v *fnVerifier) assign(s *ast.AssignStmt, st *state, k func(*state)) {
 		})
 		return
 	case len(s.Rhs) == 1 && len(s.Lhs) == 2 && v.isMapRead(s.Rhs[0]):
-		// v, ok := m[k]
-		read := ast.Unparen(s.Rhs[0]).(*ast.IndexExpr)
-		t := v.info.TypeOf(read.X)
-		keyType, elem := mapParts(t)
-		// As for the results of a call, the value must have the type of
-		// what it is assigned to.
-		if want := wanted(targets)[0]; want != nil && !types.Identical(want, elem) {
-			v.unsupported(s.Pos(), rConvMultiValue, fmt.Sprintf("converting a %s to a %s is not supported here; assign the value to a variable of its own type first", elem, want))
-		}
-		start := v.unit.events
-		ref, key := v.expr(read.X, st, nil), v.evalAs(read.Index, keyType, st, nil)[0]
-		v.unit.starts = append(v.unit.starts, start)
-		both := v.readAt(st, nil, start, types.ExprString(read), read.Pos(), func(sink *state, mem memory) value {
-			return append(slices.Clone(v.mapValue(sink, mem, t, ref, key)), v.mapHas(sink, mem, t, ref, key))
-		})
-		v.unit.starts = v.unit.starts[:len(v.unit.starts)-1]
-		values = []value{both[:len(both)-1], both[len(both)-1:]}
+		values = v.evalMapRead(s.Rhs[0], targets, st, s.Pos())
 	case len(s.Rhs) == 1 && len(s.Lhs) > 1:
 		values = v.callResults(s.Rhs[0], st, wanted(targets))
 	default:
@@ -614,6 +740,26 @@ func (v *fnVerifier) targetType(target lvalue, rhs ast.Expr) types.Type {
 		return v.info.TypeOf(rhs)
 	}
 	return target.typ
+}
+
+// evalMapRead evaluates v, ok := m[k] for a modelled map.
+func (v *fnVerifier) evalMapRead(e ast.Expr, targets []lvalue, st *state, pos token.Pos) []value {
+	read := ast.Unparen(e).(*ast.IndexExpr)
+	t := v.info.TypeOf(read.X)
+	keyType, elem := mapParts(t)
+	// As for the results of a call, the value must have the type of
+	// what it is assigned to.
+	if want := wanted(targets)[0]; want != nil && !types.Identical(want, elem) {
+		v.unsupported(pos, rConvMultiValue, fmt.Sprintf("converting a %s to a %s is not supported here; assign the value to a variable of its own type first", elem, want))
+	}
+	start := v.unit.events
+	ref, key := v.expr(read.X, st, nil), v.evalAs(read.Index, keyType, st, nil)[0]
+	v.unit.starts = append(v.unit.starts, start)
+	both := v.readAt(st, nil, start, types.ExprString(read), read.Pos(), func(sink *state, mem memory) value {
+		return append(slices.Clone(v.mapValue(sink, mem, t, ref, key)), v.mapHas(sink, mem, t, ref, key))
+	})
+	v.unit.starts = v.unit.starts[:len(v.unit.starts)-1]
+	return []value{both[:len(both)-1], both[len(both)-1:]}
 }
 
 // isMapRead reports whether an expression reads a map of a modelled type.
@@ -656,6 +802,13 @@ func (v *fnVerifier) callResults(e ast.Expr, st *state, wants []types.Type) []va
 		return values
 	}
 	if !ok {
+		if read, isIdx := ast.Unparen(e).(*ast.IndexExpr); isIdx && isMap(v.info.TypeOf(read.X)) {
+			t := v.info.TypeOf(read.X)
+			v.unsupported(e.Pos(), mapClass(t), fmt.Sprintf("reading from a %s is not supported", t))
+		}
+		if un, isUnary := ast.Unparen(e).(*ast.UnaryExpr); isUnary && un.Op == token.ARROW {
+			v.unsupported(e.Pos(), rChannel, "receiving from a channel is not supported")
+		}
 		v.unsupported(e.Pos(), rAssignMulti, "multi-value expressions other than function calls are not supported")
 	}
 	if tuple, isTuple := v.info.TypeOf(call).(*types.Tuple); isTuple {
@@ -1013,6 +1166,8 @@ func (v *fnVerifier) declare(s *ast.DeclStmt, st *state) {
 			for _, target := range targets {
 				values = append(values, zeroValue(v.targetType(target, nil)))
 			}
+		case len(spec.Values) == 1 && len(spec.Names) == 2 && v.isMapRead(spec.Values[0]):
+			values = v.evalMapRead(spec.Values[0], targets, st, spec.Pos())
 		case len(spec.Values) == 1 && len(spec.Names) > 1:
 			values = v.callResults(spec.Values[0], st, wanted(targets))
 		default:

@@ -202,6 +202,9 @@ func (v *fnVerifier) effects(nodes ...ast.Node) *effects {
 			if appendedTo != lv.local || len(lv.leaves) != len(mustLayout(lv.local.Type())) {
 				otherwise[lv.local] = true
 			}
+		case lv.kind == placeMem && len(lv.hops) > 0:
+			lo, hi := bounds(lv.cells)
+			eff.sites = append(eff.sites, site{cells: lv.cells, lo: lo, hi: hi})
 		case lv.kind == placeMem && lv.pointer != nil:
 			lo, hi := bounds(lv.cells)
 			eff.sites = append(eff.sites, site{cells: lv.cells, root: v.unboxedLocal(lv.pointer), lo: lo, hi: hi})
@@ -243,6 +246,13 @@ func (v *fnVerifier) effects(nodes ...ast.Node) *effects {
 			}
 			walked[n] = true
 		case *ast.AssignStmt:
+			// A type-switch guard, switch x := e.(type), declares a
+			// per-clause variable in info.Implicits, not a target of its own.
+			if len(n.Rhs) == 1 {
+				if ta, ok := ast.Unparen(n.Rhs[0]).(*ast.TypeAssertExpr); ok && ta.Type == nil {
+					break
+				}
+			}
 			var appendedTo *types.Var
 			if len(n.Lhs) == 1 && len(n.Rhs) == 1 && v.isAppend(n.Rhs[0]) {
 				call := ast.Unparen(n.Rhs[0]).(*ast.CallExpr)

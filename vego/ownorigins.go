@@ -514,14 +514,21 @@ func (v *fnVerifier) ownAssign(fl *ownFlow, lhs, rhs ast.Expr, kind ownKind, f *
 				object = holder
 			}
 			index := selection.Index()
-			// The struct that declares the field, through promotions.
+			// The struct that declares the field, through promotions and
+			// embedded pointers.
 			declaring := object
 			for _, i := range index[:len(index)-1] {
+				if p, isPtr := pointee(declaring); isPtr {
+					declaring = p
+				}
 				if u, isStruct := declaring.Underlying().(*types.Struct); isStruct {
 					declaring = u.Field(i).Type()
 				}
 			}
-			if _, isPointer := pointee(declaring); !isPointer && ownedFieldAt(declaring, index[len(index)-1]) {
+			if p, isPtr := pointee(declaring); isPtr {
+				declaring = p
+			}
+			if ownedFieldAt(declaring, index[len(index)-1]) {
 				v.ownStoreOwned(fl, target, rhs, kind, f)
 				return
 			}
@@ -599,6 +606,9 @@ func (v *fnVerifier) ownEscape(kind ownKind, f *ownFact, why string) {
 func (v *fnVerifier) ownStoreOwned(fl *ownFlow, target *ast.SelectorExpr, rhs ast.Expr, kind ownKind, f *ownFact) {
 	kind = v.ownResolve(kind, f)
 	base := v.ownResolve(v.ownKindOf(fl, target.X, f), f)
+	if sel := v.info.Selections[target]; sel != nil && sel.Kind() == types.FieldVal && hopsPointer(v.info.TypeOf(target.X), sel.Index()) {
+		base = v.ownHopBase(v.info.TypeOf(target.X), sel.Index(), base, target.X)
+	}
 	v.ownMarkBufioUnsafe(fl, kind)
 	v.ownEscapeBufio(fl, target.Pos(), kind, "stored into owned field "+types.ExprString(target), types.ExprString(rhs))
 	// Whatever is new and nothing else refers to may come to be owned.
@@ -652,6 +662,39 @@ func (v *fnVerifier) ownStoreOwned(fl *ownFlow, target *ast.SelectorExpr, rhs as
 	if !sameRoot {
 		v.ownKeep(fl, kind)
 	}
+}
+
+// ownHopBase computes the ownership kind of the intermediate struct reached
+// across embedded pointer hops on a promoted field selection: an owned
+// embedded pointer stays inside its owner's root, whereas an unowned embedded
+// pointer yields an unknown origin.
+func (v *fnVerifier) ownHopBase(holder types.Type, index []int, base ownKind, rootExpr ast.Expr) ownKind {
+	curType := holder
+	if obj, isPtr := pointee(curType); isPtr {
+		curType = obj
+	}
+	curBase := base
+	for _, idx := range index[:len(index)-1] {
+		if obj, isPtr := pointee(curType); isPtr {
+			curType = obj
+		}
+		u, isStruct := curType.Underlying().(*types.Struct)
+		if !isStruct {
+			break
+		}
+		field := u.Field(idx)
+		if ownedFieldAt(curType, idx) {
+			root := v.rootOf(curBase)
+			if root == (ownRoot{}) {
+				root.expr = rootExpr
+			}
+			curBase = ownKind{inside: map[ownRoot]bool{root: true}}
+		} else if _, isPtr := pointee(field.Type()); isPtr {
+			curBase = ownKind{unknown: "read through embedded pointer " + field.Name()}
+		}
+		curType = field.Type()
+	}
+	return curBase
 }
 
 // rootOf returns the root an owner reached by a value of a kind is owned
@@ -981,11 +1024,21 @@ func (v *fnVerifier) ownKindOfAny(fl *ownFlow, e ast.Expr, f *ownFact) ownKind {
 		index := selection.Index()
 		declaring := object
 		for _, i := range index[:len(index)-1] {
+			if p, isPtr := pointee(declaring); isPtr {
+				declaring = p
+			}
 			if u, isStruct := declaring.Underlying().(*types.Struct); isStruct {
 				declaring = u.Field(i).Type()
 			}
 		}
+		if p, isPtr := pointee(declaring); isPtr {
+			declaring = p
+		}
 		if ownedFieldAt(declaring, index[len(index)-1]) {
+			if hopsPointer(holder, index) {
+				base = v.ownHopBase(holder, index, base, x.X)
+				viaPointer = true
+			}
 			// A read through an owned field is inside.
 			if !base.holds() && !viaPointer {
 				return ownKind{}

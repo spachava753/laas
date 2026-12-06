@@ -18,7 +18,7 @@ func (stepper) Step(x int) (y int) {
 	return x
 }
 
-var stepped = funcvalueslib.Run(stepper{}.Step, 1) // want `^vego: Run is called in an initialiser whose verification stopped before this call, so its Requires is not checked$`
+var stepped = funcvalueslib.Run(stepper{}.Step, 1)
 
 var ErrX = errors.New("x")
 

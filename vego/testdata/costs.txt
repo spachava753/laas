@@ -1820,6 +1820,73 @@ errorsvarsclient	errorsvarsclient.Aliases	4	166	0
 errorsvarsclient	errorsvarsclient.Code	2	75	0
 errorsvarsclient	errorsvarsclient.Named	2	165	0
 errorsvarsclient	errorsvarsclient.SameSlice	1	46	0
+everyday	(everyday.Point).Sum	4	1146	0
+everyday	everyday.CallResultPtrFieldMethod	11	17927	0
+everyday	everyday.CallResultPtrFieldMethodNil	10	15024	0
+everyday	everyday.CallResultValFieldMethod	10	4727	0
+everyday	everyday.CallResultValMethod	10	3596	0
+everyday	everyday.CallResultValMethodWrong	10	3700	0
+everyday	everyday.ConversionValMethod	6	698	0
+everyday	everyday.EmbPtrAssign	4	1027	0
+everyday	everyday.EmbPtrAssignNil	4	539	0
+everyday	everyday.EmbPtrAssignUnlisted	3	768	0
+everyday	everyday.EmbPtrCallBase	6	4136	0
+everyday	everyday.EmbPtrCallBaseNil	6	2819	0
+everyday	everyday.EmbPtrDoubleHop	7	6945	0
+everyday	everyday.EmbPtrDoubleHopNilInner	7	5990	0
+everyday	everyday.EmbPtrEvalOrder	11	13376	0
+everyday	everyday.EmbPtrInLoop	18	14582	0
+everyday	everyday.EmbPtrInLoopStale	14	12296	0
+everyday	everyday.EmbPtrInPlace	10	8692	0
+everyday	everyday.EmbPtrOwnsFresh	11	8395	0
+everyday	everyday.EmbPtrOwnsParam	6	9870	0
+everyday	everyday.EmptyStructEq	2	61	0
+everyday	everyday.FloatArrayNotReflexive	2	696	0
+everyday	everyday.ForeignGlobalValMethod	2	120	0
+everyday	everyday.Grid2DValMethod	1	168	0
+everyday	everyday.LiteralValMethod	6	728	0
+everyday	everyday.LocalGlobalValMethod	6	491	0
+everyday	everyday.NestedStructEq	2	5656	0
+everyday	everyday.NestedStructNeqWrong	2	7297	0
+everyday	everyday.StructBadHiddenRefused	1	168	0
+everyday	everyday.StructBlankSkipped	2	271	0
+everyday	everyday.StructEq	2	457	0
+everyday	everyday.StructEqWrong	2	768	0
+everyday	everyday.StructErrorMade	3	491	0
+everyday	everyday.StructErrorNil	3	693	0
+everyday	everyday.StructErrorShortCircuit	3	405	0
+everyday	everyday.StructErrorUnknownRefused	3	939	0
+everyday	everyday.StructFloatDiffInt	2	310	0
+everyday	everyday.StructFloatNotReflexive	2	255	0
+everyday	everyday.StructIfaceComparable	3	1321	0
+everyday	everyday.StructIfacePanics	2	1974	0
+everyday	everyday.StructIfaceShortCircuit	3	1230	0
+everyday	everyday.StructNeq	2	430	0
+everyday	everyday.StructZeroPtrNilEq	2	713	0
+everyday	everyday.StructZeroPtrNilNeq	2	809	0
+everyday	everyday.StructZeroPtrNonNilNotUnequal	2	1498	0
+everyday	everyday.StructZeroPtrNonNilOpaque	2	1506	0
+everyday	everyday.SwitchBoxedPointer	4	958	0
+everyday	everyday.SwitchPointer	7	989	0
+everyday	everyday.SwitchSliceNil	5	943	0
+everyday	everyday.SwitchStruct	7	1368	0
+everyday	everyday.SwitchStructWithIfaceCase	3	1074	0
+everyday	everyday.SwitchStructWrong	4	887	0
+everyday	everyday.TypeSwitchInLoop	26	111073	0
+everyday	everyday.TypeSwitchInLoopWrong	25	110423	0
+everyday	everyday.UnrolledIfaceArrayPanics	3	3897	0
+everyday	everyday.UnrolledIfaceArrayShortCircuit	4	3056	0
+everyday	everyday.UnrolledStructArrayEq	2	813	0
+everyday	everyday.VarMapCommaOk	3	3271	0
+everyday	everyday.VarMapCommaOkAbsent	3	3291	0
+everyday	everyday.VarMapCommaOkWrong	2	2172	0
+everyday	everyday.makeHolder	5	811	0
+everyday	everyday.makePoint	3	420	0
+everyday	everyday.makeWrap	3	283	0
+everyday	everyday.mutateInnerPtr	4	648	0
+everyday	everyday.the initialiser of localReadOnlyPoint	0	0	0
+everydaylib	(everydaylib.Box).Get	2	141	0
+everydaylib	everydaylib.the initialiser of ReadOnlyBox	0	0	0
 exits	exits.Between	3	1090	0
 exits	exits.BetweenSwapped	3	1089	0
 exits	exits.Check	3	630	0
@@ -2769,7 +2836,7 @@ funcvaluesinitlit	funcvaluesinitlit.the initialiser of ErrX	0	0	0
 funcvaluesinitmethod	(funcvaluesinitmethod.stepper).Step	3	261	0
 funcvaluesinitmethod	funcvaluesinitmethod.Known	1	46	0
 funcvaluesinitmethod	funcvaluesinitmethod.the initialiser of ErrX	0	0	0
-funcvaluesinitmethod	funcvaluesinitmethod.the initialiser of stepped	0	0	0
+funcvaluesinitmethod	funcvaluesinitmethod.the initialiser of stepped	7	408	0
 funcvaluesinitok	funcvaluesinitok.Configure	8	15289	0
 funcvaluesinitok	funcvaluesinitok.Known	3	126	0
 funcvaluesinitok	funcvaluesinitok.Option	3	2008	0
@@ -5714,7 +5781,7 @@ memory	memory.CallerLosesField	7	5320	0
 memory	memory.CallsDivideApart	6	3450	0
 memory	memory.CallsDivideApartRight	7	2811	0
 memory	memory.CallsValueReceiver	6	3727	0
-memory	memory.ComparesPartly	1	219	0
+memory	memory.ComparesPartly	2	477	0
 memory	memory.Copies	4	142	0
 memory	memory.CopyOfLocal	4	1597	0
 memory	memory.CopyOfLocalWrong	4	1764	0
@@ -7194,7 +7261,7 @@ refarrays	refarrays.ClearChildrenField	10	30688	0
 refarrays	refarrays.ClearChildrenLoop	10	44476	0
 refarrays	refarrays.ClearChildrenWhole	10	21513	0
 refarrays	refarrays.DecodePreservesUnexportedPtrArr	97	4825641	4
-refarrays	refarrays.EqCode	1	560	0
+refarrays	refarrays.EqCodeWrong	2	1880	0
 refarrays	refarrays.EqFormula	1	560	0
 refarrays	refarrays.LeakOwnedRefArray	2	2950	0
 refarrays	refarrays.LocalRefArrayOps	20	28107	0
@@ -7737,6 +7804,7 @@ semantics	semantics.CopyChain	153	424004	0
 semantics	semantics.CountPositive	26	28432	0
 semantics	semantics.CutChain	92	900024	0
 semantics	semantics.EagerOr	3	1955	0
+semantics	semantics.EmbPtrWriteChain	122	253412	0
 semantics	semantics.EntryChain	62	445339	0
 semantics	semantics.EntryRefChain	31	251729	0
 semantics	semantics.EqChain	41	81143	0
@@ -7769,6 +7837,7 @@ semantics	semantics.ShortCircuit	4	1307	0
 semantics	semantics.SpliceChain	278	29017706	76
 semantics	semantics.SpreadChain	102	7305112	28
 semantics	semantics.Step	3	1546	0
+semantics	semantics.StructEqChain	2	766	0
 semantics	semantics.SwitchChain	1	182	0
 semantics	semantics.TextChain	102	6651647	28
 semantics	semantics.Truncates	7	1210	0
@@ -8583,7 +8652,7 @@ structarrays	structarrays.ClearTokensField	9	66554	0
 structarrays	structarrays.ClearTokensWhole	9	41768	0
 structarrays	structarrays.CloseFirstMustNotClosePool	7	1433	0
 structarrays	structarrays.DecodeWithUnexportedArr	38	310951	2
-structarrays	structarrays.EqCode	1	1559	0
+structarrays	structarrays.EqCodeWrong	2	13374	0
 structarrays	structarrays.EqFormula	1	1559	0
 structarrays	structarrays.LeakOwnedInArray	2	2950	0
 structarrays	structarrays.LocalValueOps	19	69889	0

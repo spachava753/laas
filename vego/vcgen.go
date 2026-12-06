@@ -1375,17 +1375,19 @@ func (v *fnVerifier) switchStmt(s *ast.SwitchStmt, st *state, c ctrl, k func(*st
 		})
 		return
 	}
-	var tag *logic.Term
+	var tagVal value
+	var tagType types.Type
 	if s.Tag != nil && isArray(v.info.TypeOf(s.Tag)) {
 		v.unsupported(s.Tag.Pos(), rSwitchArray, fmt.Sprintf("a switch on an array of type %s is not supported yet; compare the array with == in an if", v.info.TypeOf(s.Tag)))
 	}
 	if s.Tag != nil {
+		tagType = v.info.TypeOf(s.Tag)
 		// Where the tag or a case is an interface and the other is not,
 		// Go converts the other one to compare them. What cannot be
 		// compared so is refused before either is evaluated.
 		for _, clause := range s.Body.List {
 			for _, e := range clause.(*ast.CaseClause).List {
-				tagType, caseType := v.info.TypeOf(s.Tag), v.info.TypeOf(e)
+				caseType := v.info.TypeOf(e)
 				switch {
 				case v.isNil(e) || isRealInterface(tagType) == isRealInterface(caseType):
 				case isError(caseType) && !isError(tagType):
@@ -1395,10 +1397,6 @@ func (v *fnVerifier) switchStmt(s *ast.SwitchStmt, st *state, c ctrl, k func(*st
 				case isError(tagType) || isError(caseType):
 					v.bothErrors(s.Tag, e, e.Pos())
 				case isIface(caseType):
-					// A concrete tag is compared as one value of its type.
-					if layout, ok := layoutOf(types.Default(tagType)); ok && len(layout) != 1 {
-						v.unsupported(e.Pos(), rSwitchIface, fmt.Sprintf("a switch on a value of type %s with a case that is an interface value is not supported; compare them with == instead", tagType))
-					}
 					v.checkEqSide(tagType, e.Pos())
 				default:
 					v.checkEqSide(caseType, e.Pos())
@@ -1410,17 +1408,17 @@ func (v *fnVerifier) switchStmt(s *ast.SwitchStmt, st *state, c ctrl, k func(*st
 		var ifaceCase types.Type
 		for _, clause := range s.Body.List {
 			for _, e := range clause.(*ast.CaseClause).List {
-				if t := v.info.TypeOf(e); ifaceCase == nil && !v.isNil(e) && isRealInterface(t) && !isRealInterface(v.info.TypeOf(s.Tag)) {
+				if t := v.info.TypeOf(e); ifaceCase == nil && !v.isNil(e) && isRealInterface(t) && !isRealInterface(tagType) {
 					ifaceCase = t
 				}
 			}
 		}
 		v.evaluate(st, func() {
 			if ifaceCase != nil {
-				tag = v.evalCompared(s.Tag, ifaceCase, st, nil)[0]
+				tagVal = v.evalCompared(s.Tag, ifaceCase, st, nil)
 				return
 			}
-			tag = v.expr(s.Tag, st, nil)
+			tagVal = v.eval(s.Tag, st, nil)
 		})
 	}
 	inner := ctrl{brk: k, cont: c.cont}
@@ -1449,30 +1447,33 @@ func (v *fnVerifier) switchStmt(s *ast.SwitchStmt, st *state, c ctrl, k func(*st
 		var alternatives []*logic.Term
 		for _, e := range clause.List {
 			guard := append(slices.Clip(failed), logic.Not(logic.Or(alternatives...)))
-			var value *logic.Term
+			var matched *logic.Term
 			// Each case expression is evaluated on its own, after the
 			// comparisons before it.
 			v.evaluateSometimes(st, func() {
 				switch {
-				case tag == nil:
-					value = v.expr(e, st, guard)
-				case v.isNil(e) && tag.Sort == logic.Err:
-					value = logic.IsNil(tag)
-				case v.isNil(e) && tag.Sort == logic.Ref:
-					value = logic.Eq(tag, logic.RefLit(0))
-				case isIface(v.info.TypeOf(s.Tag)) || isIface(v.info.TypeOf(e)):
-					tagType, caseType := v.info.TypeOf(s.Tag), v.info.TypeOf(e)
-					tagSide := v.eqSide(st, tagType, []*logic.Term{tag})
-					value = v.ifacesEqual(tagSide, v.eqSide(st, caseType, v.evalCompared(e, tagType, st, guard)), types.ExprString(s.Tag), types.ExprString(e), st, guard, e.Pos())
-				case tag.Sort == logic.Err:
-					value = v.errorsEqual(s.Tag, e, tag, v.errorOperand(e, st, guard), e.Pos(), st, guard)
+				case s.Tag == nil:
+					matched = v.expr(e, st, guard)
+				case v.isNil(e) && isError(tagType):
+					matched = logic.IsNil(tagVal[0])
+				case v.isNil(e):
+					_, isPointer := pointee(tagType)
+					if !isPointer && !sliceLike(tagType) && !isMap(tagType) && !holdsCodeRef(tagType) {
+						v.unsupported(e.Pos(), withDetail(rOpNil, tagType.String()), fmt.Sprintf("comparing a %s with nil is not supported", tagType))
+					}
+					matched = isNilRef(tagVal)
+				case isIface(tagType) || isIface(v.info.TypeOf(e)):
+					caseType := v.info.TypeOf(e)
+					tagSide := v.eqSide(st, tagType, tagVal)
+					matched = v.ifacesEqual(tagSide, v.eqSide(st, caseType, v.evalCompared(e, tagType, st, guard)), types.ExprString(s.Tag), types.ExprString(e), st, guard, e.Pos())
+				case isError(tagType):
+					matched = v.errorsEqual(s.Tag, e, tagVal[0], v.errorOperand(e, st, guard), e.Pos(), st, guard)
 				default:
-					// A case matches when Go's == holds, which for floats,
-					// strings, and errors is not plain equality of terms.
-					value = v.binary(token.EQL, tag, v.expr(e, st, guard), v.info.TypeOf(s.Tag), e.Pos(), st, guard)
+					caseVal := v.evalAs(e, tagType, st, guard)
+					matched = v.valuesEqual(tagType, tagVal, caseVal, types.ExprString(s.Tag), types.ExprString(e), st, guard, e.Pos())
 				}
 			})
-			alternatives = append(alternatives, value)
+			alternatives = append(alternatives, matched)
 		}
 		matched := logic.Or(alternatives...)
 		v.branch(clause.Pos())

@@ -1154,9 +1154,15 @@ func (v *fnVerifier) literalsStoreOwned(call *ast.CallExpr) bool {
 								holder = object
 							}
 							for _, i := range index[:len(index)-1] {
+								if p, isPtr := pointee(holder); isPtr {
+									holder = p
+								}
 								if u, isStruct := holder.Underlying().(*types.Struct); isStruct {
 									holder = u.Field(i).Type()
 								}
+							}
+							if p, isPtr := pointee(holder); isPtr {
+								holder = p
 							}
 							found = found || ownedFieldAt(holder, index[len(index)-1])
 						}

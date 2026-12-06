@@ -307,13 +307,16 @@ func (v *fnVerifier) inMemory(e ast.Expr) bool {
 		return ok
 	case *ast.IndexExpr:
 		t := v.info.TypeOf(e.X)
-		return (sliceLike(t) && !isArray(elemType(t))) || (isArray(t) && v.inMemory(e.X))
+		return (sliceLike(t) && !isArray(elemType(t))) || (isArray(t) && !isArray(t.Underlying().(*types.Array).Elem()) && v.inMemory(e.X))
 	case *ast.SelectorExpr:
 		selection := v.info.Selections[e]
 		if selection == nil || selection.Kind() != types.FieldVal {
 			return false
 		}
 		if _, viaPointer := pointee(v.info.TypeOf(e.X)); viaPointer {
+			return true
+		}
+		if hopsPointer(v.info.TypeOf(e.X), selection.Index()) {
 			return true
 		}
 		return v.inMemory(e.X)
@@ -325,11 +328,18 @@ func (v *fnVerifier) inMemory(e ast.Expr) bool {
 // type follows a pointer after its first step, as a field promoted from an
 // embedded pointer does.
 func hopsPointer(t types.Type, path []int) bool {
+	if len(path) == 0 {
+		return false
+	}
 	if object, ok := pointee(t); ok {
 		t = object
 	}
 	for _, index := range path[:len(path)-1] {
-		field := t.Underlying().(*types.Struct).Field(index).Type()
+		u, ok := t.Underlying().(*types.Struct)
+		if !ok {
+			return false
+		}
+		field := u.Field(index).Type()
 		if _, ok := pointee(field); ok {
 			return true
 		}
@@ -532,13 +542,14 @@ func (v *fnVerifier) binaryExpr(e *ast.BinaryExpr, st *state, guard []*logic.Ter
 		}
 		return logic.Or(left, v.expr(e.Y, st, append(slices.Clip(guard), logic.Not(left))))
 	}
-	if t := v.info.TypeOf(e.X); isArray(t) {
-		if !numberArray(t) {
-			v.unsupported(e.OpPos, withDetail(rOpOther, e.Op.String()), fmt.Sprintf("comparing values of array type %s with %s is not supported yet; compare their elements", t, e.Op))
+	if t := v.info.TypeOf(e.X); (isStructType(t) || isArray(t)) && (e.Op == token.EQL || e.Op == token.NEQ) {
+		left := v.eval(e.X, st, guard)
+		right := v.evalAs(e.Y, t, st, guard)
+		same := v.valuesEqual(t, left, right, types.ExprString(e.X), types.ExprString(e.Y), st, guard, e.OpPos)
+		if e.Op == token.NEQ {
+			return logic.Not(same)
 		}
-		// Two arrays are equal when their elements are; see binary.
-		left := v.eval(e.X, st, guard)[0]
-		return v.binary(e.Op, left, v.evalAs(e.Y, t, st, guard)[0], v.info.TypeOf(e), e.OpPos, st, guard)
+		return same
 	}
 	left := v.expr(e.X, st, guard)
 	return v.binary(e.Op, left, v.expr(e.Y, st, guard), v.info.TypeOf(e), e.OpPos, st, guard)
