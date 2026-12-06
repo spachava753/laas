@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"slices"
 	"sort"
+	"sync/atomic"
 )
 
 // HasRole reports whether role is one of roles.
@@ -181,4 +182,58 @@ func OldestFirstByIndex(ms []*Member) {
 // @Ensures True
 func SortAny(v any) {
 	sort.Slice(v, func(i, j int) bool { return false }) // want `vego: cannot verify SortAny: it calls sort.Slice with v of type any, which is not a slice; sort.Slice panics unless it is handed a slice, and vego knows what it sorts only from the static type of the argument, so pass the slice itself, or call slices.SortFunc`
+}
+
+// FirstElem returns the first element of a non-empty slice.
+//
+// @Requires |xs| > 0
+// @Ensures r = xs[0]
+func FirstElem[T any](xs []T) (r T) {
+	return xs[0]
+}
+
+// FirstMember calls FirstElem on a slice of structs.
+//
+// @Requires |ms| > 0
+// @Ensures True
+func FirstMember(ms []Member) (m Member) {
+	return FirstElem(ms)
+}
+
+// BoundedBox pairs a value of type T with a non-negative count.
+//
+// @Invariant count >= 0
+type BoundedBox[T any] struct {
+	count int
+	val   T
+}
+
+// Value returns the stored value.
+//
+// @Requires b != nil
+// @Ensures r = b.val
+func (b *BoundedBox[T]) Value() (r T) {
+	return b.val
+}
+
+// Same reports whether a and b are equal.
+//
+// @Ensures True
+func Same[T comparable](a, b T) (ok bool) {
+	return a == b
+}
+
+// SameAny calls Same with an interface type argument.
+//
+// @Ensures True
+func SameAny(a, b any) (ok bool) {
+	return Same(a, b) // want `vego: cannot verify SameAny: Same is called with T = any, whose values == may compare with a panic; only a type in which no interface lies can be passed where Same uses == or !=`
+}
+
+// LoadPointer loads a pointer stored in an atomic.Pointer.
+//
+// @Requires p != nil
+// @Ensures True
+func LoadPointer(p *atomic.Pointer[int]) (v *int) {
+	return p.Load()
 }

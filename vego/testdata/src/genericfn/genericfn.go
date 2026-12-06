@@ -300,3 +300,16 @@ func MapLookupErr[K comparable, V any](m map[K]V, k K) (r V, err error) {
 	}
 	return v, nil
 }
+
+// MapPurge tests ranging over a generic map[K]V and deleting each visited key.
+//
+// @Modifies m
+// @Ensures |m'| = 0
+func MapPurge[K comparable, V any](m map[K]V) {
+	// @Visited done
+	// @Invariant Forall k in done : ~has(m, k)
+	// @Invariant |m| = |old(m)| - |done|
+	for k := range m {
+		delete(m, k)
+	}
+}

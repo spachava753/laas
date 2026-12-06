@@ -16,7 +16,7 @@ This guide shows how to write Go that `vego` can verify. Read it from top to bot
 
 `vego` never reports a function as correct when it is not. If it cannot handle a piece of Go, it reports `cannot verify` and names the construct. If it cannot find a proof, it reports `may not hold`. That means "not proved". The code may be wrong, the contract may be wrong, or both may be right and the prover needs a hint. Much of this guide is about working out which.
 
-`vego` is experimental and supports only part of Go. It does not yet support calls through interfaces whose methods have no contract (which includes the interfaces of the standard library), methods of an interface that write what the interface value holds, calls of function values whose type has no contract, generic code, goroutines, or arrays of strings or nested arrays. [What is not supported](#what-is-not-supported) lists the main gaps. Code that does I/O usually runs into these limits. The usual approach is to verify the logic and leave the code around it unverified. [Adopting it](#adopting-it) describes how.
+`vego` is experimental and supports only part of Go. It does not yet support calls through interfaces whose methods have no contract (which includes the interfaces of the standard library), methods of an interface that write what the interface value holds, calls of function values whose type has no contract, generic functions with union or method constraints, goroutines, or arrays of strings or nested arrays. [What is not supported](#what-is-not-supported) lists the main gaps. Code that does I/O usually runs into these limits. The usual approach is to verify the logic and leave the code around it unverified. [Adopting it](#adopting-it) describes how.
 
 ## Running it
 
@@ -8725,11 +8725,11 @@ The names in an entry are the parameter and result names from the function's sou
 - `net/url.Parse`, `net/url.ParseRequestURI`, `net/url.QueryEscape`, `net/url.PathEscape`, `net/url.QueryUnescape`, `net/url.PathUnescape`, `(*net/url.URL).Query`, `(*net/url.URL).Hostname`, `(*net/url.URL).Port`, and `(net/url.Values).Get`
 - `mime.ParseMediaType`
 - `crypto/sha256.Sum256`, `crypto/md5.Sum`, `encoding/hex.EncodeToString`, the `Uint16`/`Uint32`/`Uint64`, `PutUint16`/`PutUint32`/`PutUint64`, and `AppendUint16`/`AppendUint32`/`AppendUint64` methods of `encoding/binary.LittleEndian` and `encoding/binary.BigEndian`, and the methods `EncodedLen`, `DecodedLen`, `Encode`, `EncodeToString`, `AppendEncode`, `Decode`, and `DecodeString` of `*encoding/base64.Encoding`
-- the methods of `sync.Mutex` and `sync.RWMutex` that lock and unlock, `(*sync.Once).Do`, `sync.NewCond`, `(*sync.Cond).Broadcast`, `(*sync.Cond).Signal` (with the state `used` of `sync.Cond`), `(*sync/atomic.Value).Load`, and the `Load`, `Store`, `Swap`, `CompareAndSwap`, and `Add` methods of `*sync/atomic.Bool`, `Int32`, `Int64`, `Uint32`, and `Uint64` (without `Add` on `Bool`), described in [Locks](#locks)
+- the methods of `sync.Mutex` and `sync.RWMutex` that lock and unlock, `(*sync.Once).Do`, `sync.NewCond`, `(*sync.Cond).Broadcast`, `(*sync.Cond).Signal` (with the state `used` of `sync.Cond`), `(*sync/atomic.Value).Load`, `(*sync/atomic.Pointer[T]).Load`, and the `Load`, `Store`, `Swap`, `CompareAndSwap`, and `Add` methods of `*sync/atomic.Bool`, `Int32`, `Int64`, `Uint32`, and `Uint64` (without `Add` on `Bool`), described in [Locks](#locks)
 - `context.Background`, `context.TODO`, `context.WithoutCancel`
 - `encoding/json.Marshal`, `encoding/json.MarshalIndent`, `encoding/json.Unmarshal`, `(*encoding/json.Encoder).Encode`, `(*encoding/json.Encoder).SetEscapeHTML`, `(*encoding/json.Decoder).Decode`, and the methods `String`, `Int64`, and `Float64` of `encoding/json.Number`, described in [Encoding and decoding JSON](#encoding-and-decoding-json)
 
-It also includes contracts for generic functions of `slices`, `maps`, and `cmp`, described in [Generic functions of other packages](#generic-functions-of-other-packages), for `(io.Writer).Write`, `(io.Reader).Read`, `(io.StringWriter).WriteString`, `(io.Closer).Close`, `(context.Context).Err`, `context.CancelFunc`, `(io/fs.DirEntry).Name`, `IsDir`, and `Type`, `(io/fs.FileMode).IsDir`, `IsRegular`, and `Type`, and `(io/fs.FileInfo).Name`, `Size`, `Mode`, `ModTime`, and `IsDir`, which are described in [Interfaces and function types of other packages](#interfaces-and-function-types-of-other-packages), and the state `closed` of `io.Closer`, described in [States of interface values](#states-of-interface-values).
+It also includes contracts for generic functions of `slices`, `maps`, and `cmp`, and for `(*sync/atomic.Pointer[T]).Load`, described in [Generic functions of other packages](#generic-functions-of-other-packages), for `(io.Writer).Write`, `(io.Reader).Read`, `(io.StringWriter).WriteString`, `(io.Closer).Close`, `(context.Context).Err`, `context.CancelFunc`, `(io/fs.DirEntry).Name`, `IsDir`, and `Type`, `(io/fs.FileMode).IsDir`, `IsRegular`, and `Type`, and `(io/fs.FileInfo).Name`, `Size`, `Mode`, `ModTime`, and `IsDir`, which are described in [Interfaces and function types of other packages](#interfaces-and-function-types-of-other-packages), and the state `closed` of `io.Closer`, described in [States of interface values](#states-of-interface-values).
 
 A function of package `bytes` with two slice parameters cannot be given one slice twice, or two slices that may share memory. `bytes.Equal(a, a)` is reported as `the slices passed to Equal as a and b may overlap`, as for any function with two slice parameters of one element type (see [Slices that share no memory](#slices-that-share-no-memory)).
 
@@ -8747,7 +8747,7 @@ A shipped contract states only what the documentation of its function promises, 
 - The functions of `math` say only that they return.
 - The functions of `os` say nothing of the files they read or write.
 - The contracts of `strings.Builder` and `bytes.Buffer` say how long the buffer is and nothing of what it holds.
-- The contracts of generic functions say only what can be read at every type argument they are used with. `slices.Clone`, `Grow`, `Clip`, `Delete`, `DeleteFunc`, `Insert`, `Reverse`, and `Compact` do not say what the elements are, and `Delete`, `DeleteFunc`, and `Compact` do not say that they set the elements they drop to zero. `slices.Sort` does not say that the elements are in order, and `cmp.Compare` does not say which of `-1` and `1` it returns. `slices.ContainsFunc` and `IndexFunc` do not say which element the function they are handed chose. The functions of `maps` say how many keys a map has and which keys it has, and nothing of what it holds under a key.
+- The contracts of generic functions say only what can be read at every type argument they are used with. `slices.Clone`, `Grow`, `Clip`, `Delete`, `DeleteFunc`, `Insert`, `Reverse`, and `Compact` do not say what the elements are, and `Delete`, `DeleteFunc`, and `Compact` do not say that they set the elements they drop to zero. `slices.Sort` does not say that the elements are in order, and `cmp.Compare` does not say which of `-1` and `1` it returns. `slices.ContainsFunc`, `IndexFunc`, and `EqualFunc` do not say which element the function they are handed chose. `cmp.Or` says only that a non-empty call returns one of its arguments when the type argument can be compared in a formula. The functions of `maps` say how many keys a map has and which keys it has, and nothing of what it holds under a key.
 - The documentation of `slices.Grow` says that the result has the nilness of `s`. For a nil `s` and an `n` above 0 it returns a slice that is not nil, so the contract says only that a slice that is not nil gives one that is not nil, and that a nil `s` with `n` equal to 0 gives nil.
 
 Some functions of the standard library have no shipped contract, because no true contract can be written yet:
@@ -8759,6 +8759,7 @@ Some functions of the standard library have no shipped contract, because no true
 - `(*regexp.Regexp).FindStringIndex` names its result differently in different releases of Go.
 - `Add` and `Values` of `http.Header`. `Add` appends to the slice of a key, which may write the array of a slice that the header already holds, and `Values` returns such a slice.
 - The cookie functions of `net/http`, `http.Redirect`, and the methods of a request that read its body, such as `FormValue`.
+- `(*sync/atomic.Pointer[T]).Store`, `Swap`, and `CompareAndSwap`. They publish a pointer to concurrent readers, and `vego` cannot keep verified code from writing through it afterwards. Only `(*sync/atomic.Pointer[T]).Load` ships.
 - `slices.BinarySearchFunc` means something only when the slice is in the order of its comparison function, which a contract cannot say. See [Sorting a slice of structs](#sorting-a-slice-of-structs).
 - `maps.Keys`, `maps.Values`, and the other functions that return iterators need a range over a function.
 
@@ -8844,15 +8845,109 @@ func HasRole(roles []string, role string) (r bool) {
 }
 ```
 
-These generic functions have shipped contracts:
+These generic functions and methods have shipped contracts:
 
-- `slices.Contains`, `slices.Index`, `slices.Equal`, `slices.ContainsFunc`, `slices.IndexFunc`
+- `slices.Contains`, `slices.Index`, `slices.Equal`, `slices.EqualFunc`, `slices.ContainsFunc`, `slices.IndexFunc`
 - `slices.Clone`, `slices.Grow`, `slices.Clip`, `slices.Delete`, `slices.DeleteFunc`, `slices.Insert`, `slices.Reverse`, `slices.Compact`
-- `slices.Sort`, `slices.BinarySearch`, `slices.Max`, `slices.Min`
+- `slices.Sort`, `slices.IsSorted`, `slices.BinarySearch`, `slices.Max`, `slices.Min`
 - `maps.Clone`, `maps.Copy`, `maps.DeleteFunc`
-- `cmp.Compare`
+- `cmp.Compare`, `cmp.Or`
+- `(*sync/atomic.Pointer[T]).Load`
 
-`vego` does not verify generic code. A generic function of your own package can be called in the same way, when your trust file gives it an entry. A generic function with annotations is reported as `generic functions are not supported yet`.
+```go
+// LoadPointer loads a pointer stored in an atomic.Pointer.
+//
+// @Requires p != nil
+// @Ensures True
+func LoadPointer(p *atomic.Pointer[int]) (v *int) {
+	return p.Load()
+}
+```
+
+### Generic functions and types of your own
+
+`vego` verifies generic functions, generic struct types, methods on generic types, and `Invariant` annotations on generic structs. A verified generic function or method is checked once against its type parameters, for every valid type argument.
+
+```go
+// FirstElem returns the first element of a non-empty slice.
+//
+// @Requires |xs| > 0
+// @Ensures r = xs[0]
+func FirstElem[T any](xs []T) (r T) {
+	return xs[0]
+}
+
+// FirstMember calls FirstElem on a slice of structs.
+//
+// @Requires |ms| > 0
+// @Ensures True
+func FirstMember(ms []Member) (m Member) {
+	return FirstElem(ms)
+}
+```
+
+A generic struct can declare an `Invariant`, and its methods are verified with value or pointer receivers.
+
+```go
+// BoundedBox pairs a value of type T with a non-negative count.
+//
+// @Invariant count >= 0
+type BoundedBox[T any] struct {
+	count int
+	val   T
+}
+
+// Value returns the stored value.
+//
+// @Requires b != nil
+// @Ensures r = b.val
+func (b *BoundedBox[T]) Value() (r T) {
+	return b.val
+}
+```
+
+Type parameters can have the constraints `any`, `comparable`, or a single-term constraint such as `~int` or `~string`. Multi-term union constraints such as `~int | ~int64` and interface constraints with methods such as `fmt.Stringer` are not supported yet.
+
+Inside a generic function or method body, `vego` applies these rules to an opaque type parameter `T`:
+
+- `==` and `!=` on `T` are allowed when the constraint is `comparable`. `vego` does not assume that `x == x` is true because `T` may be a floating-point type such as `float64`, where `NaN != NaN`.
+- A pointer `*T` may point to a value of size zero such as `struct{}`. Comparing two `*T` values with `==` or `!=` other than against `nil` is refused, and `apart` and `within` on `*T` are refused.
+- Naming a field or element of type `T` directly in `Modifies`, such as `b.Val` or `s[0]`, is refused because `T` may be a pointer, slice, map, or struct. List what holds it instead, such as `b` or `s`.
+- Converting a value whose type mentions `T` to an interface, asserting to a type mentioning `T`, formatting a `T` with `fmt`, encoding a `T` with `encoding/json`, and using a fixed-size array `[N]T` are not supported yet.
+
+At each call of a verified generic function or method, `vego` checks every type argument. It also runs the same check when a generic type is converted to an interface or `error`, formatted with `fmt`, passed to `json.NewEncoder` or `json.NewDecoder`, or used as a method value or callback. `vego` refuses any type argument that is:
+
+- an array type, a type that reaches a pointer to an array, an unmodelled type, or a type holding a scoped value such as `http.ResponseWriter`;
+- a type that holds a `sync.Mutex`, `sync.RWMutex`, `sync.Once`, or stateful struct by value, a struct with `@Owns` by value, a struct with an `@Invariant` by value, or a type with restricted fields by value;
+- an interface type, or a struct containing one, where the generic function or method (or what it calls) compares values of that type parameter with `==` or `!=`, because equality on interface values can panic;
+- a type other than an integer (excluding `uintptr`), `string`, or `bool` where the generic function or method uses that type parameter as a map key;
+- a type that holds code where the generic function or method passes that type parameter to a trusted generic function;
+- a type that holds an array by value where the generic function or method places that type parameter inside a multi-field struct or array.
+
+```go
+// Same reports whether a and b are equal.
+//
+// @Ensures True
+func Same[T comparable](a, b T) (ok bool) {
+	return a == b
+}
+
+// SameAny calls Same with an interface type argument.
+//
+// @Ensures True
+func SameAny(a, b any) (ok bool) {
+	return Same(a, b)
+}
+```
+
+```text
+vego: cannot verify SameAny: Same is called with T = any, whose values == may compare with a panic;
+only a type in which no interface lies can be passed where Same uses == or !=
+```
+
+When a verified generic function or method has an `Ensures` clause that compares values of a type parameter, such as `r = xs[0]`, and a caller instantiates it with a type that a formula cannot compare, such as a struct or a float, `vego` drops that top-level `Ensures` clause at the call and keeps the rest of the contract. `Requires` clauses and generic struct `Invariant` clauses are never dropped. An instantiation that cannot read one is refused.
+
+A generic function of your own package without annotations can still be given an entry in your trust file and called as a trusted generic function.
 
 #### What a contract means at each type argument
 
@@ -8929,7 +9024,7 @@ func Last(names []string) (r string) {
 ```
 
 ```text
-vego: the trusted contract of slices.Max (slices.yaml:255) cannot be used with S = []string,
+vego: the trusted contract of slices.Max (slices.yaml:342) cannot be used with S = []string,
 E = string: in its ensures "x[0:|x|) <= result": operator <= cannot be applied to string or slice
 values; a formula has no order of them; write a loop instead
 ```
@@ -9148,10 +9243,12 @@ func CountVotes(names []string, name string) (r int) {
 
 #### What is not supported yet
 
-- Generic functions as values, as in `f := slices.Contains[[]int]`, and handing one to a trusted function.
-- Methods of generic types, such as `atomic.Pointer[T].Load`, reported as `calls of methods of generic types are not supported yet`.
+- Generic functions as values, as in `f := slices.Contains[[]int]`, and handing a generic function to a trusted function. (Method values of an instantiated generic type, such as `c.Eq` on `CmpBox[int]`, are supported.)
+- Multi-term union constraints such as `~int | ~int64` and interface constraints with methods such as `fmt.Stringer`.
+- `Calls` annotations on generic functions or methods, generic interface types, and generic function types.
+- `(*sync/atomic.Pointer[T]).Store`, `Swap`, and `CompareAndSwap`.
 - `maps.Keys`, `maps.Values`, and the other functions that return iterators, which need a range over a function.
-- A clause that holds only for some type arguments, such as an order that `Sort` could state for integers.
+- A trusted clause that holds only for some type arguments, such as an order that `Sort` could state for integers.
 
 ### What is checked in an entry
 
@@ -11314,7 +11411,7 @@ A function that uses any of the following is reported as `cannot verify`:
 - applying a function parameter in a trusted contract unless it has one integer parameter and one integer or boolean result, and a contract under `calls` for a function that is given or returns an error, an interface, or a function;
 - copying or assigning a value that holds a `sync.Mutex`, a `sync.RWMutex`, or a `sync.Once`, or a value that owns memory, as a `strings.Builder`, a `bytes.Buffer`, or a struct that declares `@Owns`; parameters, results, and receivers of such a type, a method with a value receiver of such a type, `append` to a slice of them, and `range` variables and loop variables of such a type (see [Values that hold a mutex cannot be copied or overwritten](#values-that-hold-a-mutex-cannot-be-copied-or-overwritten)); pass a pointer;
 - `recover`;
-- generic functions and types of your own package with annotations, a call of a generic function without a trusted contract, a generic function used as a value, methods of generic types, and type arguments that can hold code, that are not modelled, or that hold a `sync.Mutex`, a `sync.RWMutex`, or a `sync.Once` (see [Generic functions of other packages](#generic-functions-of-other-packages));
+- generic functions or types with multi-term union constraints or interface constraints with methods, `Calls` annotations on generic functions, generic interface or function types, generic functions used as values, unverified generic functions or methods without a trusted contract, converting or asserting values whose type mentions a type parameter to or from an interface, formatting or JSON-encoding values whose type mentions a type parameter, fixed-size arrays `[N]T` of a type parameter, and type arguments refused at calls of verified or trusted generic functions (see [Generic functions and types of your own](#generic-functions-and-types-of-your-own) and [Generic functions of other packages](#generic-functions-of-other-packages));
 - a bound on how many times a function handed to a parameter under `calls` or `Calls` is called, so a sum or a count in a literal must be bounded in the literal (see [What the runs of a literal keep](#what-the-runs-of-a-literal-keep));
 - a call of `sort.Slice` or `sort.SliceStable` whose first argument does not have a slice type, such as an `any`, `nil`, or a pointer to an array (see [Sorting a slice of structs](#sorting-a-slice-of-structs));
 - goroutines, channels, and `select`;
@@ -11355,7 +11452,7 @@ A proof by `vego` depends on the following assumptions. Each concerns something 
 - In a package that contains assembly, C or other cgo source files, or an object file (`.syso`), or that imports `"C"`, non-Go code calls Go code of another package only through values it is handed, not directly by symbol name or through `//export`. (`vego` reads `//go:linkname` directives in Go source and counts calls to symbols outside the package and its imports as able to run any code.)
 - For a parameter listed under `runs` or `keeps`, the function calls through an interface value or a function value nothing that the parameter holds, or that a call of what the parameter holds returns, but the methods of the interfaces and the function types that the parameter's type reaches and those of the types listed under `asserts`, and it uses no reflection to call what the parameter holds (see [What a function finds on what it is handed](#what-a-function-finds-on-what-it-is-handed)). For `behind(p)` and the checks of optional interfaces, an entry that lists a parameter under `runs` or `keeps` without `asserts` makes this claim. The call graph does not rely on a missing `asserts` key and reads such a parameter strictly until `asserts` is written for it. Verified code answers for the methods that the parameter's type has, each checked where the value is converted. The author of the entry answers for the rest. The rest includes a method that a type of another module declares and that verified code converted to an interface whose method of that name has no contract, as `*mcp.TextContent` to `mcp.Content`: when the function runs such a method, what the method writes is within the function's `modifies`, and what it calls, through an interface value, a function value, or reflection, is within this claim (see [Values of another module's types](#values-of-another-modules-types)). An entry such as that of `use(p Pinger)` with `runs: [p]` and no `asserts`, for a function that asserts `p` to an interface with `Bump` and calls it, is false, and a proof that relies on it is worthless. For a type parameter of a generic function, the function runs no method of a value of the type parameter's type, or of a pointer to one, or of anything such a value holds, directly or through what it calls, `fmt` and `reflect` included, neither while the call lasts nor later through anything it returns, keeps, or registers (see [Writing an entry for a generic function](#writing-an-entry-for-a-generic-function)). Each shipped entry of a generic function makes this claim, read from the source of its package.
 - An unverified caller of a function with a `Calls` annotation hands the parameter a function that is not nil, that returns without panicking and without ending the process when it is called with arguments that meet the `When`, and that writes nothing the function's `Modifies` lists, as it was when the function was called, nothing among the elements of a slice argument from its first to its capacity, nothing of what a pointer argument points to, and no entry of a map argument. The code of that function reaches the verified package only as the bullet on code of another package says.
-- Unverified callers respect the contract. They satisfy the `Requires` clauses, pass structs whose invariants hold, and do not pass overlapping slices for two slice parameters of the same element type. For a parameter whose footprint the contract lists in `Modifies`, they pass no other argument that reaches memory in that footprint without going through an interface value: `Log` relies on the `Lines` that `t` points to not being memory that the methods of `r` write. The same holds for a package-level variable of an interface type that the contract lists in `Modifies` by itself: they pass no argument that reaches memory in the footprint of the value the variable holds when the call begins, as `printLines` relies on its lines not being memory that the writer in `logOut` writes. For two interface parameters with states of which the contract lists one in `Modifies`, they do not pass one value twice, two values that hold one value, or a value and one whose methods change the states of the other, as one that wraps it does, unless one of them is nil. For an interface parameter with states and a pointer parameter whose type has states, of which the contract lists one, they do not pass an interface value that holds the pointer. Beside a reader that the contract requires to end, they pass no writer that writes what the reader reads: not the same value, and not another value over the same file or buffer. They call a function value that verified code made only with arguments that meet the `Requires` of its type, and a method of an interface value that verified code made only with arguments that meet the `Requires` of the method. For a parameter whose type owns memory (see [Structs that own memory](#structs-that-own-memory)), they pass a struct whose owned memory is reached by nothing else they pass: not by the other arguments, not by the struct's other fields, and not by what its other owned fields refer to. Memory that a method returns from what its struct owns, which its contract shows with `within(result, s)`, is not stored by code that is not verified, and is not passed to a verified function together with the struct it came from or with anything that reaches that struct. The same holds of what code that is not verified takes out of an error that a verified function returns, by a type assertion or reflection, when the error came from a call made on what a struct it was handed owns, as the error of `fmt.Fprint(r.out, ...)` may hold what `r.out` holds: no contract can say that an error lies within a struct.
+- Unverified callers respect the contract. They satisfy the `Requires` clauses, pass structs whose invariants hold, and do not pass overlapping slices for two slice parameters of the same element type. For a parameter whose footprint the contract lists in `Modifies`, they pass no other argument that reaches memory in that footprint without going through an interface value: `Log` relies on the `Lines` that `t` points to not being memory that the methods of `r` write. The same holds for a package-level variable of an interface type that the contract lists in `Modifies` by itself: they pass no argument that reaches memory in the footprint of the value the variable holds when the call begins, as `printLines` relies on its lines not being memory that the writer in `logOut` writes. For two interface parameters with states of which the contract lists one in `Modifies`, they do not pass one value twice, two values that hold one value, or a value and one whose methods change the states of the other, as one that wraps it does, unless one of them is nil. For an interface parameter with states and a pointer parameter whose type has states, of which the contract lists one, they do not pass an interface value that holds the pointer. Beside a reader that the contract requires to end, they pass no writer that writes what the reader reads: not the same value, and not another value over the same file or buffer. They call a function value that verified code made only with arguments that meet the `Requires` of its type, and a method of an interface value that verified code made only with arguments that meet the `Requires` of the method. For a parameter whose type owns memory (see [Structs that own memory](#structs-that-own-memory)), they pass a struct whose owned memory is reached by nothing else they pass: not by the other arguments, not by the struct's other fields, and not by what its other owned fields refer to. Memory that a method returns from what its struct owns, which its contract shows with `within(result, s)`, is not stored by code that is not verified, and is not passed to a verified function together with the struct it came from or with anything that reaches that struct. The same holds of what code that is not verified takes out of an error that a verified function returns, by a type assertion or reflection, when the error came from a call made on what a struct it was handed owns, as the error of `fmt.Fprint(r.out, ...)` may hold what `r.out` holds: no contract can say that an error lies within a struct. When unverified code calls a verified generic function or method, or converts a value of a generic type to an interface or uses one of its methods as a value, it instantiates each type parameter only with a type argument that verified code is allowed to pass: a modelled type that is not an array, does not reach a pointer to an array, and holds no scoped value; a type that does not hold a state (`sync.Mutex`, `sync.RWMutex`, `sync.Once`, or a stateful struct), an `@Owns` struct, a struct with an `@Invariant`, or restricted fields by value; a type in which no interface lies when the generic function or method (or what it calls) compares values of that type parameter with `==` or `!=`; a supported map key type (an integer other than `uintptr`, `string`, or `bool`) when it uses that type parameter as a map key; a type that holds no code when it passes that type parameter to a trusted generic function; and a type that holds no array by value when it places that type parameter in a multi-field struct or array.
 - When the server calls a verified handler, the writer it passes writes none of the memory that the request reaches without going through an interface value, except the field `Trailer` of the `Request` and the map it refers to, which the server fills while it reads the body, also when a write to the writer drains a body the handler left unread. Verified code cannot read or write that field. Code that is not verified does not make that map reachable from anything else it hands a verified function, as `req.Trailer = req.Header` in a middleware would. Code that is not verified uses a `ResponseWriter`, and hands one to verified code as that type or as any other interface, only while the `ServeHTTP` call that received it runs, and does not hand one, or a value that holds one at any depth, to a verified function that keeps that parameter.
 - The body of every request that reaches verified code from code that is not verified makes progress: a `Read` of it with a buffer that is not empty returns bytes or an error. The server's bodies do. Verified code cannot store into the field `Body` of a request. A middleware that is not verified and replaces the body with a reader that can return no bytes and no error for ever breaks this, and so does a test or a caller that builds a request over such a reader, as `httptest.NewRequest` can. `json.NewDecoder(io.LimitReader(req.Body, n)).Decode(&x)` in a verified function it calls may then never return.
 - The body of an `http.Response` that reaches verified code from code that is not verified writes nothing that the response reaches without going through an interface value, except the field `Trailer` of the response and the map it refers to, which reading the body fills. Verified code cannot read or write that field, and does not store into `Body` but a value it makes there. Code that is not verified does not make that map reachable from anything else it hands a verified function, as `resp.Trailer = resp.Header` would.

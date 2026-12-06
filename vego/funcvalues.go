@@ -831,7 +831,7 @@ func (pv *pkgVerifier) valueContract(t types.Type) *funcInfo {
 	fn := pv.foundValueContract(t)
 	// A census takes a function type of the module that has no contract
 	// with the weakest one.
-	if named, ok := types.Unalias(t).(*types.Named); fn == nil && ok && isFunc(t) && pv.census != nil {
+	if named, ok := types.Unalias(t).(*types.Named); fn == nil && ok && named.TypeParams() == nil && isFunc(t) && pv.census != nil {
 		if name := named.Origin().Obj(); name.Pkg() != nil && pv.inScope(name.Pkg()) {
 			return pv.assumedType(name)
 		}
@@ -842,7 +842,7 @@ func (pv *pkgVerifier) valueContract(t types.Type) *funcInfo {
 // foundValueContract is valueContract without the contracts of a census.
 func (pv *pkgVerifier) foundValueContract(t types.Type) *funcInfo {
 	named, ok := types.Unalias(t).(*types.Named)
-	if !ok || !isFunc(t) {
+	if !ok || named.TypeParams() != nil || !isFunc(t) {
 		return nil
 	}
 	name := named.Origin().Obj()

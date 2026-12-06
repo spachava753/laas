@@ -103,6 +103,9 @@ func (v *fnVerifier) enterPosition(st *state, r *mapRange, counter *logic.Term) 
 	key = number
 	inside := logic.Lt(position, r.n0)
 	switch {
+	case isOpaqueTypeParam(keyType):
+		key = v.fresh("key", logic.Param)
+		st.assume(logic.Implies(inside, logic.Eq(logic.Key(key), number)))
 	case isString(keyType):
 		key = v.fresh("key", logic.IntSeq)
 		st.assume(logic.Implies(inside, logic.Eq(logic.Key(key), number)))

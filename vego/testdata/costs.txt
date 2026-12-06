@@ -2880,8 +2880,9 @@ genericfn	genericfn.MapDelete	4	5258	0
 genericfn	genericfn.MapGetOr	5	4456	0
 genericfn	genericfn.MapKeys	26	84938	2
 genericfn	genericfn.MapLookupErr	26	1070216	1
+genericfn	genericfn.MapPurge	10	69410	1
 genericfn	genericfn.MapSet	6	7902	0
-genericfn	genericfn.MergeMaps	8	45565	0
+genericfn	genericfn.MergeMaps	8	50596	0
 genericfn	genericfn.NewBounded	6	2674	0
 genericfn	genericfn.NewZero	3	235	0
 genericfn	genericfn.NonZeroPtrEq	2	399	0
@@ -3454,6 +3455,7 @@ guide	(*guide.Account).deposit	8	13493	0
 guide	(*guide.Board).Answer	18	484478	9
 guide	(*guide.Board).Clips	17	390316	2
 guide	(*guide.Board).Longest	6	25711	0
+guide	(*guide.BoundedBox[T]).Value	3	2347	0
 guide	(*guide.Box).touch	1	241	0
 guide	(*guide.Clicks).Add	6	6415	0
 guide	(*guide.Counter).Inc	6	4989	0
@@ -3518,6 +3520,7 @@ guide	(*strings.Builder).WriteString	4	15141	0
 guide	(*sync.Mutex).Lock	1	1652	0
 guide	(*sync.Mutex).Unlock	1	1611	0
 guide	(*sync.Once).Do	1	1788	0
+guide	(*sync/atomic.Pointer[int]).Load	1	1248	0
 guide	(guide.ByteError).Error	1	107	0
 guide	(guide.CodeError).Error	1	111	0
 guide	(guide.Flat).Price	3	1429	0
@@ -3585,6 +3588,7 @@ guide	guide.AtEnd	3	1038	0
 guide	guide.AtLeastSeven	2	878	0
 guide	guide.Board	1	2913	0
 guide	guide.Bounded.Size	3	975	0
+guide	guide.BoundedBox	1	284	0
 guide	guide.Bounds	2	1237	0
 guide	guide.BufferAsWriter	1	46	0
 guide	guide.BufferThenClose	56	771160	9
@@ -3694,7 +3698,9 @@ guide	guide.First	4	1222	0
 guide	guide.FirstArg	6	3217	0
 guide	guide.FirstByte	92	363404	12
 guide	guide.FirstDigit	9	10665	0
+guide	guide.FirstElem	4	1317	0
 guide	guide.FirstField	8	7260	0
+guide	guide.FirstMember	2	670	0
 guide	guide.FirstSize	4	1439	0
 guide	guide.FirstWrong	4	1630	0
 guide	guide.FlatPricer	5	1343	0
@@ -3769,6 +3775,7 @@ guide	guide.Load	42	2096235	2
 guide	guide.LoadAll	19	456555	2
 guide	guide.LoadCache	2	895	0
 guide	guide.LoadLine	20	27846	0
+guide	guide.LoadPointer	4	2838	0
 guide	guide.LoadRows	32	485074	2
 guide	guide.LoadSettings	29	74941	0
 guide	guide.LoadVouched	33	26532	0
@@ -3912,6 +3919,8 @@ guide	guide.RowJSON	39	1067946	0
 guide	guide.RuneString	3	5162	0
 guide	guide.Runs	33	49817	0
 guide	guide.SafeOnly	3	833	0
+guide	guide.Same	1	288	0
+guide	guide.SameAny	1	744	0
 guide	guide.SameError	1	46	0
 guide	guide.SameInt	3	2528	0
 guide	guide.SameOrNot	10	10788	0
