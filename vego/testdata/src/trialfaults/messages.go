@@ -8,7 +8,7 @@ import "flag"
 // @Modifies dst
 // @Ensures True
 func Copies(dst, src []string) {
-	copy(dst, src) // want `cannot verify Copies: copy of a slice of string is not supported yet; copy is supported for slices of numbers and booleans, and from a string into a \[\]byte; write the copy as a loop that assigns each element`
+	copy(dst, src)
 }
 
 // encoder holds an array of strings, which a struct cannot hold yet.

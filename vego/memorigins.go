@@ -701,11 +701,21 @@ func (v *fnVerifier) callPollutes(call *ast.CallExpr, fact memFact) string {
 	}
 	if id, ok := ast.Unparen(call.Fun).(*ast.Ident); ok {
 		if builtin, isBuiltin := v.info.Uses[id].(*types.Builtin); isBuiltin {
-			if builtin.Name() == "append" && len(call.Args) > 0 {
-				// An append in place stores into the array of its slice.
-				for _, arg := range call.Args[1:] {
-					if why := v.memOrigin(arg, fact); why != "" {
-						return fmt.Sprintf("at %s a value was appended to a slice, and %s", v.placeOf(call.Pos()), why)
+			switch builtin.Name() {
+			case "append":
+				if len(call.Args) > 0 {
+					// An append in place stores into the array of its slice.
+					for _, arg := range call.Args[1:] {
+						if why := v.memOrigin(arg, fact); why != "" {
+							return fmt.Sprintf("at %s a value was appended to a slice, and %s", v.placeOf(call.Pos()), why)
+						}
+					}
+				}
+			case "copy":
+				// copy stores elements of src into dst's array.
+				if len(call.Args) == 2 && isSlice(v.info.TypeOf(call.Args[1])) && refersMemory(elemType(v.info.TypeOf(call.Args[1]))) {
+					if why := v.memOrigin(call.Args[1], fact); why != "" {
+						return fmt.Sprintf("at %s elements were copied into %s, and %s", v.placeOf(call.Pos()), types.ExprString(call.Args[0]), why)
 					}
 				}
 			}

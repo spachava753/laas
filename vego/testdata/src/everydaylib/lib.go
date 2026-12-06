@@ -24,3 +24,8 @@ func RunWith(n int, fn Callback) {
 		fn()
 	}
 }
+
+var (
+	GlobalCallbacks   = []Callback{}
+	GlobalCallbackMap = map[int]Callback{}
+)

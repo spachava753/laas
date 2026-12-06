@@ -1641,9 +1641,12 @@ func (v *fnVerifier) ownResults(fl *ownFlow, e ast.Expr, count int, f *ownFact) 
 				out[0] = kinds[0].union(v.ownSite(call, f))
 			case "copy":
 				// The elements are copied; a copied element that refers to
-				// memory is stored.
-				if len(call.Args) == 2 && isSlice(v.info.TypeOf(call.Args[1])) && refersMemory(elemType(v.info.TypeOf(call.Args[1]))) {
-					v.ownStoreMemory(fl, call.Args[1], ownKind{unknown: kinds[1].unknown, scoped: kinds[1].scoped, decl: kinds[1].decl, scopedBufio: kinds[1].scopedBufio, bufioSites: kinds[1].bufioSites}, f, "copied")
+				// memory or holds a scoped value is stored.
+				if len(call.Args) == 2 && isSlice(v.info.TypeOf(call.Args[1])) {
+					elem := elemType(v.info.TypeOf(call.Args[1]))
+					if refersMemory(elem) || holdsScoped(elem) != nil {
+						v.ownStoreMemory(fl, call.Args[1], ownKind{unknown: kinds[1].unknown, scoped: kinds[1].scoped, decl: kinds[1].decl, scopedBufio: kinds[1].scopedBufio, bufioSites: kinds[1].bufioSites}, f, "copied")
+					}
 				}
 			}
 			return out

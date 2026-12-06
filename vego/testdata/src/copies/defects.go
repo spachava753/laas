@@ -101,12 +101,12 @@ func BesideCall(dst, src, out []int) {
 	out[zero()] = copy(dst, src) // want `cannot verify BesideCall: copy is supported as the whole right-hand side of an assignment only when its target calls nothing; assign to a local variable first`
 }
 
-// Slices of other element types.
+// Slices of other modelled element types now verify (F49).
 //
 // @Modifies dst
 // @Ensures True
 func Strings(dst, src []string) {
-	copy(dst, src) // want `cannot verify Strings: copy of a slice of string is not supported yet; copy is supported for slices of numbers and booleans, and from a string into a \[\]byte; write the copy as a loop that assigns each element`
+	copy(dst, src)
 }
 
 type point struct{ x int }
@@ -114,13 +114,13 @@ type point struct{ x int }
 // @Modifies dst
 // @Ensures True
 func Points(dst, src []point) {
-	copy(dst, src) // want `cannot verify Points: copy of a slice of copies.point is not supported yet`
+	copy(dst, src)
 }
 
 // @Modifies dst
 // @Ensures True
 func Pointers(dst, src []*point) {
-	copy(dst, src) // want `cannot verify Pointers: copy of a slice of \*copies.point is not supported yet`
+	copy(dst, src)
 }
 
 // The loop's invariant is broken by a copy that writes the wrong element.

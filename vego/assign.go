@@ -1086,22 +1086,102 @@ func (v *fnVerifier) isCopy(e ast.Expr) bool {
 	return ok && isBuiltin(v.info, call, "copy")
 }
 
-// copyInto evaluates copy(dst, src) for slices of numbers or booleans, or
-// for a string copied into a []byte, as a statement or the whole
-// right-hand side of an assignment. It copies min(len(dst), len(src))
-// elements to the start of dst, as memmove does: what it writes is what
-// src held before the write, also when the two share an array. The write
-// must be one the function may make, of the elements of dst it covers.
+// sliceSpan returns the allocation span of n elements of type elem starting at
+// offset off (in bytes for structs, in elements otherwise).
+func (pv *pkgVerifier) sliceSpan(elem types.Type, off, n *logic.Term) spans.Span {
+	step := pv.span(elem)
+	dist := n
+	if step != 1 {
+		dist = logic.Mul(n, logic.IntLit(step))
+	}
+	hi := logic.Add(off, dist)
+	if isStructType(elem) {
+		return spans.Bytes(off, hi)
+	}
+	return spans.Elements(off, hi, pv.pass.TypesSizes.Sizeof(elem))
+}
+
+// sliceCellKeys groups cells by their distinct region keys in deterministic order.
+func sliceCellKeys(cells []cell) (keys []string, sorts map[string]logic.Sort, byKey map[string][]cell) {
+	sorts = map[string]logic.Sort{}
+	byKey = map[string][]cell{}
+	for _, c := range cells {
+		if _, seen := sorts[c.key]; !seen {
+			keys = append(keys, c.key)
+			sorts[c.key] = c.sort
+		}
+		byKey[c.key] = append(byKey[c.key], c)
+	}
+	return keys, sorts, byKey
+}
+
+// sliceStretches projects span sp onto every region in keys for frame checks.
+func (v *fnVerifier) sliceStretches(sp spans.Span, keys []string) []stretch {
+	var parts []stretch
+	for _, key := range keys {
+		if lo, hi, ok := sp.In(v.regionOfKey(key)); ok {
+			parts = append(parts, stretch{key: key, lo: lo, hi: hi})
+		}
+	}
+	return parts
+}
+
+// makeSliceLayers creates one fresh layer per distinct region key covering
+// allocation ref over span sp, preserving everything outside sp.
+func (v *fnVerifier) makeSliceLayers(st *state, prefix string, elem types.Type, ref *logic.Term, sp spans.Span, keys []string, sorts map[string]logic.Sort, byKey map[string][]cell) map[string]*logic.Term {
+	nowByKey := make(map[string]*logic.Term, len(keys))
+	for _, key := range keys {
+		table := logic.SeqOf(logic.SeqOf(sorts[key]))
+		now := v.fresh(prefix+" "+key, table)
+		v.layers[now.Name] = &layer{
+			prev:    st.mem.region(key, table),
+			bound:   st.brk,
+			key:     key,
+			targets: []target{{cells: byKey[key], ref: ref, span: sp, elem: elem}},
+		}
+		nowByKey[key] = now
+	}
+	return nowByKey
+}
+
+// checkSliceElemWrite enforces that elem is a modelled slice element type that
+// bulk slice operations (copy, clear) may safely copy or overwrite (D4 of F49).
+func (v *fnVerifier) checkSliceElemWrite(pos token.Pos, elem types.Type, op string) {
+	if _, ok := elemLayout(elem); !ok {
+		v.unsupported(pos, elemClass(elem), fmt.Sprintf("%s of a slice of %s is not supported", op, elem))
+	}
+	if _, holds := holdsState(elem); holds {
+		v.unsupported(pos, rCopyValue, fmt.Sprintf("%s on a slice of %s copies or overwrites values; %s; hold the elements by pointer",
+			op, holding(elem, types.RelativeTo(v.pass.Pkg)), copyReasonFor(elem)))
+	}
+	if inner, shared := v.sharesStates(elem); shared {
+		v.unsupported(pos, rCopyValue, fmt.Sprintf("%s on a slice of %s copies or overwrites values of %s, whose states are changed by trusted methods; hold the elements by pointer", op, elem, inner))
+	}
+	if d := holdsNotWritten(elem); d != nil {
+		v.unsupported(pos, rScopedWritten, fmt.Sprintf("%s on a slice of %s writes a %s.%s into memory, and %s", op, elem, d.pkg, d.typ, notWrittenReason(d)))
+	}
+	if d := holdsProgress(elem); d != nil {
+		v.unsupported(pos, rScopedWritten, fmt.Sprintf("%s on a slice of %s overwrites a %s.%s, and the progresses declaration of %s.%s in the shipped files says that what it holds is "+
+			"a reader that the server made, whose Read makes progress", op, elem, d.pkg, d.typ, d.pkg, d.typ))
+	}
+	if d := holdsHidden(elem); d != nil {
+		v.unsupported(pos, rScopedHidden, hiddenReason(d, d.fields[0]))
+	}
+}
+
+// copyInto evaluates copy(dst, src) for slices of any modelled element type
+// (or from a string into a []byte), as a statement, the whole right-hand side
+// of an assignment, or a single returned value. It copies min(len(dst),
+// len(src)) elements to the start of dst, as memmove does: what it writes is
+// what src held before the write, also when the two share an array.
 func (v *fnVerifier) copyInto(call *ast.CallExpr, st *state) value {
 	if _, _, multi := multiArgCall(v.info, call); multi || len(call.Args) < 2 {
 		v.unsupported(call.Pos(), rCallMultiArgs, "a call with several results as the arguments of copy is not supported yet; bind the results to variables first")
 	}
+	v.refuseWriteThroughAs(&ast.IndexExpr{X: call.Args[0]}, types.ExprString(call))
 	dstType, srcType := v.info.TypeOf(call.Args[0]), v.info.TypeOf(call.Args[1])
 	elem := elemType(dstType)
-	if _, plain := plainElem(elem); !plain && !isOpaqueTypeParam(elem) {
-		v.unsupported(call.Pos(), rCopyElements, fmt.Sprintf("copy of a slice of %s is not supported yet; copy is supported for slices of numbers and booleans, "+
-			"and from a string into a []byte; write the copy as a loop that assigns each element", elem))
-	}
+	v.checkSliceElemWrite(call.Pos(), elem, "copy")
 	defer v.begin()()
 	u := v.unit
 	start := u.start()
@@ -1113,35 +1193,137 @@ func (v *fnVerifier) copyInto(call *ast.CallExpr, st *state) value {
 		srcLen = src[2]
 	}
 	n := v.named(st, "copied", logic.Ite(logic.Le(dst[2], srcLen), dst[2], srcLen))
-	c := v.cellsOf(elem)[0]
-	at, end := dst[1], logic.Add(dst[1], n)
+	cells := v.cellsOf(elem)
+	if len(cells) == 0 {
+		return value{n}
+	}
+	keys, sorts, byKey := sliceCellKeys(cells)
+	dstSpan := v.sliceSpan(elem, dst[1], n)
 	what := types.ExprString(call.Args[0])
-	v.checkWriteOr(st, nil, written{ref: dst[0], parts: []stretch{{key: c.key, lo: at, hi: end}}}, call.Pos(),
+	v.checkWriteOr(st, nil, written{ref: dst[0], parts: v.sliceStretches(dstSpan, keys)}, call.Pos(),
 		"copy writes the elements of "+what, "", "")
 	// What is copied is read before anything is written.
-	copied := src[0]
-	if !fromString {
+	copiedByKey := make(map[string]*logic.Term, len(keys))
+	srcLoByKey := make(map[string]*logic.Term, len(keys))
+	if fromString {
+		copiedByKey[keys[0]] = src[0]
+	} else {
+		srcSpan := v.sliceSpan(elem, src[1], n)
 		before := u.pushCeiling()
-		copied = v.readAt(st, nil, start, "the elements of "+types.ExprString(call.Args[1])+" that copy reads", call.Pos(),
+		copied := v.readAt(st, nil, start, "the elements of "+types.ExprString(call.Args[1])+" that copy reads", call.Pos(),
 			func(sink *state, mem memory) value {
-				return value{logic.Subseq(v.row(sink, mem, c.key, c.sort, src[0]), src[1], logic.Add(src[1], n))}
-			})[0]
+				rows := make(value, len(keys))
+				for i, key := range keys {
+					srcLo, srcHi, _ := srcSpan.In(v.regionOfKey(key))
+					rows[i] = logic.Subseq(v.row(sink, mem, key, sorts[key], src[0]), srcLo, srcHi)
+				}
+				return rows
+			})
 		u.reach(before)
+		for i, key := range keys {
+			srcLo, _, _ := srcSpan.In(v.regionOfKey(key))
+			copiedByKey[key] = copied[i]
+			srcLoByKey[key] = srcLo
+		}
 	}
-	// The region gets a new value of which a layer says that everything
-	// outside the stretch written is as it was, read where it is read, and
-	// one fact says what the stretch holds; see writeRun.
-	table := logic.SeqOf(logic.SeqOf(c.sort))
-	now := v.fresh("copied "+c.key, table)
-	v.layers[now.Name] = &layer{prev: st.mem.region(c.key, table), bound: st.brk, key: c.key,
-		targets: []target{{cells: []cell{c}, ref: dst[0], span: spans.Elements(at, end, c.region().Size), elem: elem}}}
-	inner := v.bound("k")
-	inside := logic.And(logic.Le(logic.IntLit(0), inner), logic.Lt(inner, n))
-	st.assume(logic.Forall(inner, logic.Implies(inside, v.same(logic.Select(logic.Select(now, dst[0]), logic.Add(at, inner)), logic.Select(copied, inner)))))
-	st.mem[c.key] = now
-	v.havocOverlapping(st, []string{c.key}, dst[0])
+	nowByKey := v.makeSliceLayers(st, "copied", elem, dst[0], dstSpan, keys, sorts, byKey)
+	step := v.span(elem)
+	isStruct := isStructType(elem)
+	for _, key := range keys {
+		nowRow := logic.Select(nowByKey[key], dst[0])
+		copiedRow := copiedByKey[key]
+		reg := v.regionOfKey(key)
+		unit := int64(1)
+		if reg.Elem {
+			unit = max(reg.Size, 1)
+		}
+		// When every element advances the region by a whole number of units
+		// (always true for non-structs, byte-addressed fields, and aligned
+		// arrays), the whole stretch [dstLo, dstLo + spanLen) copies verbatim
+		// in a single flat quantifier with no division inside.
+		if !isStruct || !reg.Elem || step%unit == 0 {
+			dstLo, _, _ := dstSpan.In(reg)
+			stride := int64(1)
+			if isStruct {
+				stride = step / unit
+				if reg.Elem {
+					dstLo = v.named(st, "dstLo", dstLo)
+				}
+			}
+			spanLen := n
+			if stride != 1 {
+				spanLen = logic.Mul(n, logic.IntLit(stride))
+			}
+			i := v.bound("k")
+			inside := logic.And(logic.Le(logic.IntLit(0), i), logic.Lt(i, spanLen))
+			st.assume(logic.Forall(i, logic.Implies(inside, v.same(logic.Select(nowRow, logic.Add(dstLo, i)), logic.Select(copiedRow, i)))))
+			continue
+		}
+		// Non-aligned floored/run elem region (step % unit != 0): map each
+		// cell of element i explicitly to its floored destination and source
+		// positions.
+		srcLo := srcLoByKey[key]
+		for _, c := range byKey[key] {
+			i := v.bound("k")
+			inside := logic.And(logic.Le(logic.IntLit(0), i), logic.Lt(i, n))
+			dstBase := logic.Add(dst[1], logic.Mul(i, logic.IntLit(step)))
+			srcBase := logic.Add(src[1], logic.Mul(i, logic.IntLit(step)))
+			if !c.isRun() {
+				dstPos := c.start(dstBase)
+				srcIdx := logic.Sub(c.start(srcBase), srcLo)
+				st.assume(logic.Forall(i, logic.Implies(inside, v.same(logic.Select(nowRow, dstPos), logic.Select(copiedRow, srcIdx)))))
+			} else {
+				j := v.bound("j")
+				inRun := logic.And(logic.Le(logic.IntLit(0), j), logic.Lt(j, logic.IntLit(c.run)))
+				dstPos := logic.Add(c.start(dstBase), j)
+				srcIdx := logic.Sub(logic.Add(c.start(srcBase), j), srcLo)
+				st.assume(logic.Forall(i, logic.Implies(inside, logic.Forall(j, logic.Implies(inRun, v.same(logic.Select(nowRow, dstPos), logic.Select(copiedRow, srcIdx)))))))
+			}
+		}
+	}
+	for _, key := range keys {
+		st.mem[key] = nowByKey[key]
+	}
+	v.havocOverlapping(st, keys, dst[0])
 	u.wrote(st, "the write of copy into the array of "+what)
 	return value{n}
+}
+
+// clearSlice executes clear(s) for a slice s, zeroing its len(s) elements in
+// place while leaving elements outside [0, len(s)) untouched.
+func (v *fnVerifier) clearSlice(call *ast.CallExpr, st *state) {
+	t := v.info.TypeOf(call.Args[0])
+	elem := elemType(t)
+	v.checkSliceElemWrite(call.Pos(), elem, "clear")
+	defer v.begin()()
+	u := v.unit
+	s := v.eval(call.Args[0], st, nil)
+	cells := v.cellsOf(elem)
+	if len(cells) == 0 {
+		return
+	}
+	n := s[2]
+	sp := v.sliceSpan(elem, s[1], n)
+	keys, sorts, byKey := sliceCellKeys(cells)
+	what := types.ExprString(call.Args[0])
+	v.checkWriteOr(st, nil, written{ref: s[0], parts: v.sliceStretches(sp, keys)}, call.Pos(),
+		"clear writes the elements of "+what, "", "")
+	nowByKey := v.makeSliceLayers(st, "cleared", elem, s[0], sp, keys, sorts, byKey)
+	for _, key := range keys {
+		lo, hi, ok := sp.In(v.regionOfKey(key))
+		if !ok {
+			continue
+		}
+		zero := zeroLeaf(leaf{sort: sorts[key]})
+		nowRow := logic.Select(nowByKey[key], s[0])
+		k := v.bound("k")
+		inside := logic.And(logic.Le(lo, k), logic.Lt(k, hi))
+		st.assume(logic.Forall(k, logic.Implies(inside, v.same(logic.Select(nowRow, k), zero))))
+	}
+	for _, key := range keys {
+		st.mem[key] = nowByKey[key]
+	}
+	u.wrote(st, "the write of clear into the array of "+what)
 }
 
 // declare executes a local var declaration: variables without an initial

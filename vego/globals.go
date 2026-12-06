@@ -1528,8 +1528,14 @@ func (v *fnVerifier) refuseWriteThrough(e ast.Expr) {
 
 // refuseWriteThroughAs is refuseWriteThrough for a write that text spells.
 func (v *fnVerifier) refuseWriteThroughAs(e ast.Expr, text string) {
+	t := v.info.TypeOf(e)
+	if t == nil {
+		if idx, ok := ast.Unparen(e).(*ast.IndexExpr); ok {
+			t = v.info.TypeOf(idx.X)
+		}
+	}
 	switch root, inMemory := v.packageRoot(e); {
-	case root != nil && root.Pkg() != v.pass.Pkg && !v.dataType(v.info.TypeOf(e), map[types.Type]bool{}):
+	case root != nil && root.Pkg() != v.pass.Pkg && (t == nil || !v.dataType(t, map[types.Type]bool{})):
 		v.unsupported(e.Pos(), rGlobalType, fmt.Sprintf("%s writes code into the variable %s of package %s, and code of this package stored there would be run by that package "+
 			"at times no contract describes; keeping code to run later is not supported yet", text, v.spelling(root), root.Pkg().Path()))
 	case root != nil && (v.isAssigned(root) || root.Pkg() == v.pass.Pkg && v.isBoxedGlobal(root) || inMemory && !v.reassigned[root]):

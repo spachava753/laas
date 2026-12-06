@@ -385,11 +385,14 @@ type activeRange struct {
 // of the current iteration, which puts it in skip mode.
 func (v *fnVerifier) deletesOtherKeys(eff *effects, t types.Type, key *types.Var) bool {
 	for _, call := range eff.deletes {
-		if len(call.Args) < 2 {
-			return true
+		if len(call.Args) == 0 {
+			continue
 		}
 		if mapOwner(v.info.TypeOf(call.Args[0])) != mapOwner(t) {
 			continue
+		}
+		if isBuiltin(v.info, call, "clear") || len(call.Args) < 2 {
+			return true
 		}
 		id, ok := ast.Unparen(call.Args[1]).(*ast.Ident)
 		if key == nil || !ok || v.info.Uses[id] != key || eff.whole[key] || v.boxed[key] {
@@ -422,6 +425,22 @@ func (v *fnVerifier) checkRangedStore(st *state, t types.Type, ref, key *logic.T
 				"this may delete from %s, the map that the loop at %s ranges over, a key that the loop has not reached, which the loop takes to delete only the key of the current iteration; "+
 					"delete the key of the iteration through the loop's own key variable, or write the delete in the loop's body", r.text, v.placeOf(r.at))
 		}
+	}
+}
+
+// checkRangedClear checks clear(m) on a map of a type that a loop ranges
+// over: when the loop is not in skip mode, m must be another map or empty,
+// since clear deletes every key the loop has not reached.
+func (v *fnVerifier) checkRangedClear(st *state, t types.Type, ref *logic.Term, pos token.Pos) {
+	for _, r := range v.ranges {
+		if mapOwner(r.walk.mapType) != mapOwner(t) || r.skips {
+			continue
+		}
+		other := logic.Ne(ref, r.walk.ref)
+		empty := logic.Eq(v.mapLen(st, st.mem, t, ref), logic.IntLit(0))
+		v.check(st, nil, logic.Or(other, empty), pos,
+			"this may clear %s, the map that the loop at %s ranges over, removing keys that the loop has not reached; "+
+				"clear the map in the loop's body, or after the loop", r.text, v.placeOf(r.at))
 	}
 }
 

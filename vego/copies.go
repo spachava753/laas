@@ -209,12 +209,38 @@ func copyWalk(info *types.Info, pkg *types.Package, decl *ast.FuncDecl, conv *co
 			}
 		case *ast.CallExpr:
 			if id, ok := ast.Unparen(n.Fun).(*ast.Ident); ok && len(n.Args) > 0 {
-				if builtin, ok := info.Uses[id].(*types.Builtin); ok && builtin.Name() == "append" {
-					if t := info.TypeOf(n.Args[0]); t != nil {
-						if s, ok := t.Underlying().(*types.Slice); ok {
-							if _, holds := holdsState(s.Elem()); holds {
-								refuse(n.Pos(), s.Elem(), "append to a slice of %s, copies every element when the slice grows; "+
-									"build the slice with its final length, as in make([]T, n), or hold the elements by pointer", holding(s.Elem(), q))
+				if builtin, ok := info.Uses[id].(*types.Builtin); ok {
+					switch builtin.Name() {
+					case "append":
+						if t := info.TypeOf(n.Args[0]); t != nil {
+							if s, ok := t.Underlying().(*types.Slice); ok {
+								if _, holds := holdsState(s.Elem()); holds {
+									refuse(n.Pos(), s.Elem(), "append to a slice of %s, copies every element when the slice grows; "+
+										"build the slice with its final length, as in make([]T, n), or hold the elements by pointer", holding(s.Elem(), q))
+								}
+							}
+						}
+					case "copy":
+						if t := info.TypeOf(n.Args[0]); t != nil {
+							if s, ok := t.Underlying().(*types.Slice); ok {
+								if _, holds := holdsState(s.Elem()); holds {
+									refuse(n.Pos(), s.Elem(), "copy on a slice of %s copies and overwrites every element; hold the elements by pointer", holding(s.Elem(), q))
+								}
+							}
+						}
+					case "clear":
+						if t := info.TypeOf(n.Args[0]); t != nil {
+							var elem types.Type
+							switch u := t.Underlying().(type) {
+							case *types.Slice:
+								elem = u.Elem()
+							case *types.Map:
+								elem = u.Elem()
+							}
+							if elem != nil {
+								if _, holds := holdsState(elem); holds {
+									refuse(n.Pos(), elem, "clear on a %s overwrites values of %s; hold the elements by pointer", types.TypeString(t, q), holding(elem, q))
+								}
 							}
 						}
 					}

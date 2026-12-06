@@ -2311,3 +2311,160 @@ func MultiArgChain(a, b int) (x, y int) {
 	x, y = chainSwap(chainSwap(x, y))
 	return x, y
 }
+
+type chainStruct struct {
+	Tag int
+	Arr [2]int
+}
+
+// CopyStructChain repeats copy on struct slices with fixed arrays 30 times.
+//
+// @Requires |a| = 2 And |b| = 2
+// @Modifies a, b
+// @Ensures True
+func CopyStructChain(a, b []chainStruct) {
+	copy(a, b)
+	copy(b, a)
+	copy(a, b)
+	copy(b, a)
+	copy(a, b)
+	copy(b, a)
+	copy(a, b)
+	copy(b, a)
+	copy(a, b)
+	copy(b, a)
+	copy(a, b)
+	copy(b, a)
+	copy(a, b)
+	copy(b, a)
+	copy(a, b)
+	copy(b, a)
+	copy(a, b)
+	copy(b, a)
+	copy(a, b)
+	copy(b, a)
+	copy(a, b)
+	copy(b, a)
+	copy(a, b)
+	copy(b, a)
+	copy(a, b)
+	copy(b, a)
+	copy(a, b)
+	copy(b, a)
+	copy(a, b)
+	copy(b, a)
+}
+
+// ClearSliceChain repeats clear on a struct slice with fixed arrays 30 times.
+//
+// @Requires |a| = 2
+// @Modifies a
+// @Ensures a'[0].Tag = 0
+func ClearSliceChain(a []chainStruct) {
+	clear(a)
+	clear(a)
+	clear(a)
+	clear(a)
+	clear(a)
+	clear(a)
+	clear(a)
+	clear(a)
+	clear(a)
+	clear(a)
+	clear(a)
+	clear(a)
+	clear(a)
+	clear(a)
+	clear(a)
+	clear(a)
+	clear(a)
+	clear(a)
+	clear(a)
+	clear(a)
+	clear(a)
+	clear(a)
+	clear(a)
+	clear(a)
+	clear(a)
+	clear(a)
+	clear(a)
+	clear(a)
+	clear(a)
+	clear(a)
+}
+
+// ClearMapChain repeats clear on a map 30 times.
+//
+// @Requires m != nil
+// @Modifies m
+// @Ensures |m'| = 0
+func ClearMapChain(m map[int]int) {
+	clear(m)
+	clear(m)
+	clear(m)
+	clear(m)
+	clear(m)
+	clear(m)
+	clear(m)
+	clear(m)
+	clear(m)
+	clear(m)
+	clear(m)
+	clear(m)
+	clear(m)
+	clear(m)
+	clear(m)
+	clear(m)
+	clear(m)
+	clear(m)
+	clear(m)
+	clear(m)
+	clear(m)
+	clear(m)
+	clear(m)
+	clear(m)
+	clear(m)
+	clear(m)
+	clear(m)
+	clear(m)
+	clear(m)
+	clear(m)
+}
+
+// StringMinChain repeats string min 30 times to guard against term growth.
+//
+// @Ensures r = a Or r = b
+func StringMinChain(a, b string) (r string) {
+	r = a
+	r = min(r, b)
+	r = min(r, b)
+	r = min(r, b)
+	r = min(r, b)
+	r = min(r, b)
+	r = min(r, b)
+	r = min(r, b)
+	r = min(r, b)
+	r = min(r, b)
+	r = min(r, b)
+	r = min(r, b)
+	r = min(r, b)
+	r = min(r, b)
+	r = min(r, b)
+	r = min(r, b)
+	r = min(r, b)
+	r = min(r, b)
+	r = min(r, b)
+	r = min(r, b)
+	r = min(r, b)
+	r = min(r, b)
+	r = min(r, b)
+	r = min(r, b)
+	r = min(r, b)
+	r = min(r, b)
+	r = min(r, b)
+	r = min(r, b)
+	r = min(r, b)
+	r = min(r, b)
+	r = min(r, b)
+	return r
+}

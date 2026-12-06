@@ -828,21 +828,35 @@ func (v *fnVerifier) callExpr(e *ast.CallExpr, st *state, guard []*logic.Term) v
 		}
 		return value{operand[3]}
 	case builtin("min"), builtin("max"):
+		name := ast.Unparen(e.Fun).(*ast.Ident).Name
 		if _, _, multi := multiArgCall(v.info, e); multi {
-			v.unsupported(e.Pos(), rCallMultiArgs, fmt.Sprintf("a call with several results as the arguments of %s is not supported yet; bind the results to variables first", ast.Unparen(e.Fun).(*ast.Ident).Name))
+			v.unsupported(e.Pos(), rCallMultiArgs, fmt.Sprintf("a call with several results as the arguments of %s is not supported yet; bind the results to variables first", name))
 		}
+		t := v.info.TypeOf(e)
 		result := v.expr(e.Args[0], st, guard)
+		if result.Sort == logic.Float {
+			for _, arg := range e.Args[1:] {
+				_ = v.expr(arg, st, guard)
+			}
+			if len(e.Args) == 1 {
+				return value{result}
+			}
+			// Floating-point min/max propagates NaN and distinguishes -0/+0,
+			// so yield an opaque float (D8 of F49).
+			return value{v.fresh(name, logic.Float)}
+		}
 		for _, arg := range e.Args[1:] {
 			other := v.expr(arg, st, guard)
-			if result.Sort == logic.Int {
+			switch result.Sort {
+			case logic.Int:
 				// The least or greatest of two numbers is the one of them
 				// that is at most, or at least, both. A new number with
 				// those facts is what each step yields, so that a chain of
 				// steps neither doubles what it builds nor needs a case
 				// for each step to compare its ends.
-				extreme := v.fresh(e.Fun.(*ast.Ident).Name, logic.Int)
+				extreme := v.fresh(name, logic.Int)
 				bound := func(a *logic.Term) *logic.Term {
-					if builtin("max") {
+					if name == "max" {
 						return logic.Le(a, extreme)
 					}
 					return logic.Le(extreme, a)
@@ -851,16 +865,21 @@ func (v *fnVerifier) callExpr(e *ast.CallExpr, st *state, guard []*logic.Term) v
 				st.assume(fact)
 				v.forwards = append(v.forwards, forward{given: []*logic.Term{result, other}, produced: []string{extreme.Name}, facts: []*logic.Term{fact}})
 				result = extreme
-				continue
+			case logic.IntSeq:
+				// Strings are compared lexicographically, which the logic
+				// does not order; state only that the result is one of the
+				// operands (D8 of F49).
+				result = v.named(st, name, result)
+				other = v.named(st, name, other)
+				extreme := v.fresh(name, logic.IntSeq)
+				fact := logic.Or(v.same(extreme, result), v.same(extreme, other))
+				st.assume(fact)
+				v.noteTyped(st, value{extreme}, t)
+				v.forwards = append(v.forwards, forward{given: []*logic.Term{result, other}, produced: []string{extreme.Name}, facts: []*logic.Term{fact}})
+				result = extreme
+			default:
+				v.unsupported(e.Pos(), withDetail(rBuiltin, name), fmt.Sprintf("%s on type %s is not supported", name, t))
 			}
-			// Otherwise each step uses both operands twice.
-			result = v.named(st, "min", result)
-			other = v.named(st, "min", other)
-			smaller := logic.Le(result, other)
-			if builtin("max") {
-				smaller = logic.Le(other, result)
-			}
-			result = logic.Ite(smaller, result, other)
 		}
 		return value{result}
 	case builtin("new"):

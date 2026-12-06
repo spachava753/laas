@@ -1185,6 +1185,21 @@ func (v *fnVerifier) stmt(s ast.Stmt, st *state, c ctrl, k func(*state)) {
 			v.deleteKey(call, st)
 			break
 		}
+		if isBuiltin(v.info, call, "clear") {
+			if len(call.Args) != 1 {
+				v.unsupported(call.Pos(), withDetail(rBuiltin, "clear"), "clear is only supported with one argument")
+			}
+			v.refuseWriteThroughAs(&ast.IndexExpr{X: call.Args[0]}, types.ExprString(call))
+			switch t := v.info.TypeOf(call.Args[0]); {
+			case isMap(t):
+				v.clearMap(call, st)
+			case isSlice(t):
+				v.evaluate(st, func() { v.clearSlice(call, st) })
+			default:
+				v.unsupported(call.Pos(), withDetail(rBuiltin, "clear"), fmt.Sprintf("clear on a %s is not supported", t))
+			}
+			break
+		}
 		v.evaluate(st, func() {
 			defer v.begin()()
 			v.call(call, st, nil)

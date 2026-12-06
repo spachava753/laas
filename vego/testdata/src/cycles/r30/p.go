@@ -9,13 +9,14 @@ type Fn func() (n int)
 // Box holds a value.
 type Box struct{ f Fn }
 
-// G cannot be verified (copy of strings), and makes a literal after that.
+// G cannot be verified (channel close), and makes a literal after that.
 //
-// @Requires b != nil And |d| = 1 And |s| = 1
-// @Modifies b, d
+// @Requires b != nil
+// @Modifies b
 // @Ensures True
-func G(b *Box, d, s []string) {
-	copy(d, s) // want `cannot verify G: copy of a slice of string is not supported yet`
+func G(b *Box) {
+	var ch chan int // want `cannot verify G: ch has unsupported type chan int`
+	close(ch)
 	b.f = func() (n int) { return H(b) }
 }
 
@@ -30,6 +31,6 @@ func H(b *Box) (n int) {
 // wire is not verified.
 func wire() {
 	b := &Box{}
-	G(b, []string{"a"}, []string{"b"})
+	G(b)
 	H(b)
 }

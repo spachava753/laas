@@ -1011,8 +1011,8 @@ copies	copies.Inside	2	1959	0
 copies	copies.LoopForgets	19	39084	0
 copies	copies.Nil	3	4582	0
 copies	copies.NilWrong	3	2180	0
-copies	copies.Pointers	2	2013	0
-copies	copies.Points	2	1960	0
+copies	copies.Pointers	3	4963	0
+copies	copies.Points	3	4388	0
 copies	copies.RefillOverlap	17	14402	0
 copies	copies.RefillOverlapCall	9	4548	0
 copies	copies.RefillOverlapWrong	17	20496	0
@@ -1024,7 +1024,7 @@ copies	copies.ShiftUpWrong	7	9231	0
 copies	copies.ShiftWrong	7	2387553	1
 copies	copies.Shorter	5	11732	0
 copies	copies.ShorterWrong	3	17662	0
-copies	copies.Strings	2	2248	0
+copies	copies.Strings	3	4580	0
 copies	copies.Twice	5	1977	0
 copies	copies.Unlisted	3	3820	0
 copies	copies.zero	2	61	0
@@ -1243,7 +1243,7 @@ cycles/r29b	fmt.Sprint	1	3498	0
 cycles/r3	cycles/r3.F	4	516	0
 cycles/r3	cycles/r3.Fn	3	804	0
 cycles/r30	cycles/r30.Fn	3	804	0
-cycles/r30	cycles/r30.G	2	2793	0
+cycles/r30	cycles/r30.G	2	292	0
 cycles/r30	cycles/r30.H	5	4002	0
 cycles/r31/p	cycles/r31/p.F	1	46	0
 cycles/r31/p	cycles/r31/q.Run	1	745	0
@@ -1828,7 +1828,46 @@ everyday	everyday.CallResultPtrFieldMethodNil	10	15024	0
 everyday	everyday.CallResultValFieldMethod	10	4727	0
 everyday	everyday.CallResultValMethod	10	3596	0
 everyday	everyday.CallResultValMethodWrong	10	3700	0
+everyday	everyday.ClearBreaksStructInvariant	6	8205	0
+everyday	everyday.ClearForeignGlobalRefused	1	46	0
+everyday	everyday.ClearHTTPRequestRefused	0	0	0
+everyday	everyday.ClearIntSliceSubslice	10	10660	0
+everyday	everyday.ClearMapBasic	7	10505	0
+everyday	everyday.ClearMapInRangeSkipMode	9	20811	0
+everyday	everyday.ClearMapInRangeWrongCount	13	236290	2
+everyday	everyday.ClearMapMissingModifies	2	406	0
+everyday	everyday.ClearMapSingleKeyModifiesFails	3	4076	0
+everyday	everyday.ClearMapStringStruct	7	5882	0
+everyday	everyday.ClearMapWrongPostcond	3	3736	0
+everyday	everyday.ClearMutexMapRefused	0	0	0
+everyday	everyday.ClearMutexSliceRefused	0	0	0
+everyday	everyday.ClearNilMapNoModifies	3	436	0
+everyday	everyday.ClearNilSliceNoModifies	2	493	0
+everyday	everyday.ClearOwnedSliceRefused	0	0	0
+everyday	everyday.ClearPaddedRefArr	13	569477	0
+everyday	everyday.ClearSliceMissingModifies	3	1656	0
+everyday	everyday.ClearSliceWrongPostcond	3	6456	0
+everyday	everyday.ClearStringsAndPtrs	8	46848	0
+everyday	everyday.ClearStructWithArrSubslice	13	53075	0
+everyday	everyday.ClearZeroSizedSlice	1	422	0
 everyday	everyday.ConversionValMethod	6	698	0
+everyday	everyday.CopyBreaksStructInvariant	14	22132	0
+everyday	everyday.CopyForeignGlobalRefused	1	521	0
+everyday	everyday.CopyHTTPRequestRefused	0	0	0
+everyday	everyday.CopyMutexSliceRefused	0	0	0
+everyday	everyday.CopyOverlapShiftRight	10	27607	0
+everyday	everyday.CopyOwnedSliceRefused	0	0	0
+everyday	everyday.CopyPaddedRefArrOverlap	16	9061631	0
+everyday	everyday.CopyPointersSlicesMapsIfaces	11	313697	0
+everyday	everyday.CopyPollutesMemOrigin	9	27635	0
+everyday	everyday.CopyScopedRefused	3	4280	0
+everyday	everyday.CopyStrings	15	50383	0
+everyday	everyday.CopyStructMissingModifies	3	4313	0
+everyday	everyday.CopyStructWithFixedArray	6	49963	0
+everyday	everyday.CopyStructWithStructArr	5	20145	0
+everyday	everyday.CopyStructWrongPostcond	3	17832	1
+everyday	everyday.CopyStructs	8	96600	0
+everyday	everyday.CopyZeroSized	2	1562	0
 everyday	everyday.EmbPtrAddrOfOwnedRefused	8	24128	0
 everyday	everyday.EmbPtrAddrParamHopRefused	7	9001	0
 everyday	everyday.EmbPtrAddrPromotedOwnedRefused	8	21820	0
@@ -1856,6 +1895,13 @@ everyday	everyday.ForeignGlobalValMethod	2	120	0
 everyday	everyday.Grid2DValMethod	1	168	0
 everyday	everyday.LiteralValMethod	6	728	0
 everyday	everyday.LocalGlobalValMethod	6	491	0
+everyday	everyday.MinFloatNaNSound	2	134	0
+everyday	everyday.MinFloatSecondArgChecked	3	1185	0
+everyday	everyday.MinFloatSingle	1	46	0
+everyday	everyday.MinFloatSingleEqualNaN	2	113	0
+everyday	everyday.MinMaxParen	5	578	0
+everyday	everyday.MinMaxString	3	11189	0
+everyday	everyday.MinStringWrongOrder	3	6388	1
 everyday	everyday.MultiArgAppendRefused	2	1111	0
 everyday	everyday.MultiArgCopyRefused	2	1948	0
 everyday	everyday.MultiArgCycleCaught	1	46	0
@@ -1882,6 +1928,7 @@ everyday	everyday.MultiArgVariadicEmpty	5	2165	0
 everyday	everyday.NestedStructEq	2	5656	0
 everyday	everyday.NestedStructNeqWrong	2	7297	0
 everyday	everyday.PairFn	3	1485	0
+everyday	everyday.PosBox	1	128	0
 everyday	everyday.RuneSliceToStringBounds	6	2978	0
 everyday	everyday.RuneSliceToStringEmpty	7	4610	0
 everyday	everyday.RuneSliceToStringEvalOrder	9	637413	1
@@ -1970,11 +2017,15 @@ everyday	everyday.takeStrInt	2	660	0
 everyday	everyday.takeTwoAdderAndInt	1	559	0
 everyday	everyday.the initialiser of localReadOnlyPoint	0	0	0
 everyday	everyday.the initialiser of sharedInner	0	0	0
+everyday	everyday.the initialiser of sharedPtrSlice	0	0	0
 everyday	everyday.useStoreWithHolder	7	5687	0
+everyday	everyday.useStoreWithSlice	7	7450	0
 everyday	everydaylib.RunWith	1	154	0
 everydaylib	(everydaylib.Box).Get	2	141	0
 everydaylib	everydaylib.Callback	3	255	0
 everydaylib	everydaylib.RunWith	1	154	0
+everydaylib	everydaylib.the initialiser of GlobalCallbackMap	0	0	0
+everydaylib	everydaylib.the initialiser of GlobalCallbacks	0	0	0
 everydaylib	everydaylib.the initialiser of ReadOnlyBox	0	0	0
 exits	exits.Between	3	1090	0
 exits	exits.BetweenSwapped	3	1089	0
@@ -7888,11 +7939,14 @@ semantics	semantics.AssignmentOrder	10	5298	0
 semantics	semantics.BufferLengthChain	144	3031155	19
 semantics	semantics.CallChain	153	423611	0
 semantics	semantics.CallerSeesMutation	14	32157	0
+semantics	semantics.ClearMapChain	32	2851	0
+semantics	semantics.ClearSliceChain	32	784382	0
 semantics	semantics.CloseChain	301	15520107	124
 semantics	semantics.ClosureChain	62	55949	0
 semantics	semantics.ConvChain	2	54654	0
 semantics	semantics.CopyBuiltinChain	35	2314636	0
 semantics	semantics.CopyChain	153	424004	0
+semantics	semantics.CopyStructChain	35	3660006	0
 semantics	semantics.CountPositive	26	28432	0
 semantics	semantics.CutChain	92	900024	0
 semantics	semantics.EagerOr	3	1955	0
@@ -7931,6 +7985,7 @@ semantics	semantics.ShortCircuit	4	1307	0
 semantics	semantics.SpliceChain	278	29017706	76
 semantics	semantics.SpreadChain	102	7305112	28
 semantics	semantics.Step	3	1546	0
+semantics	semantics.StringMinChain	2	1314464	0
 semantics	semantics.StructEqChain	2	766	0
 semantics	semantics.SwitchChain	1	182	0
 semantics	semantics.TextChain	102	6651647	28
@@ -8831,7 +8886,7 @@ trialfaults	os.IsNotExist	1	209	0
 trialfaults	trialfaults.BothNil	8	19576	2
 trialfaults	trialfaults.CallsOp	8	4997	0
 trialfaults	trialfaults.Closes.Pick	4	35957	1
-trialfaults	trialfaults.Copies	2	2291	0
+trialfaults	trialfaults.Copies	3	4612	0
 trialfaults	trialfaults.DeclaredInCase	4	879	0
 trialfaults	trialfaults.Deep	4	1517	0
 trialfaults	trialfaults.Digest	0	0	0

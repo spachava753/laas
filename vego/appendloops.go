@@ -169,7 +169,7 @@ func (v *fnVerifier) appendPlace(n *ast.AssignStmt, eff *effects) (appendedPlace
 func (v *fnVerifier) writesNothing(call *ast.CallExpr) bool {
 	if id, ok := ast.Unparen(call.Fun).(*ast.Ident); ok {
 		if _, builtin := v.info.Uses[id].(*types.Builtin); builtin {
-			return id.Name != "delete" && id.Name != "clear"
+			return id.Name != "delete" && id.Name != "clear" && id.Name != "copy"
 		}
 	}
 	if tv, ok := v.info.Types[call.Fun]; ok && tv.IsType() {

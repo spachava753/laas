@@ -279,9 +279,18 @@ func (v *fnVerifier) effects(nodes ...ast.Node) *effects {
 				t := v.info.TypeOf(n.Args[0])
 				eff.sites = append(eff.sites, site{cells: v.cellsOf(elemType(t)), elem: elemType(t), root: v.unboxedLocal(n.Args[0])})
 			}
-			if isBuiltin(v.info, n, "delete") && isMap(v.info.TypeOf(n.Args[0])) {
+			if isBuiltin(v.info, n, "delete") && len(n.Args) > 0 && isMap(v.info.TypeOf(n.Args[0])) {
 				eff.sites = append(eff.sites, site{mapType: v.info.TypeOf(n.Args[0]), root: v.unboxedLocal(n.Args[0])})
 				eff.deletes = append(eff.deletes, n)
+			}
+			if isBuiltin(v.info, n, "clear") && len(n.Args) == 1 {
+				switch t := v.info.TypeOf(n.Args[0]); {
+				case isSlice(t):
+					eff.sites = append(eff.sites, site{cells: v.cellsOf(elemType(t)), elem: elemType(t), root: v.unboxedLocal(n.Args[0])})
+				case isMap(t):
+					eff.sites = append(eff.sites, site{mapType: t, root: v.unboxedLocal(n.Args[0])})
+					eff.deletes = append(eff.deletes, n)
+				}
 			}
 			v.callSites(n, eff)
 			// What is handed over runs during the call: a literal is walked

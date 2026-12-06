@@ -603,7 +603,7 @@ func pathWritten(info *types.Info, stack []ast.Node) bool {
 			return moved && (parent.Key == cur || parent.Value == cur)
 		case *ast.CallExpr:
 			id, ok := ast.Unparen(parent.Fun).(*ast.Ident)
-			if builtin, isBuiltin := info.Uses[id].(*types.Builtin); ok && isBuiltin && (builtin.Name() == "delete" || builtin.Name() == "clear") {
+			if builtin, isBuiltin := info.Uses[id].(*types.Builtin); ok && isBuiltin && (builtin.Name() == "delete" || builtin.Name() == "clear" || builtin.Name() == "copy") {
 				return len(parent.Args) > 0 && parent.Args[0] == cur
 			}
 			return false

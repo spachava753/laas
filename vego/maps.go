@@ -366,6 +366,37 @@ func (v *fnVerifier) deleteKey(call *ast.CallExpr, st *state) {
 	v.mapStore(st, t, ref, key, zeroValue(elem), false, call.Pos(), types.ExprString(call.Args[0])+" is modified")
 }
 
+// clearMap executes clear(m), removing every entry from m while doing nothing
+// when m is nil.
+func (v *fnVerifier) clearMap(call *ast.CallExpr, st *state) {
+	t := v.info.TypeOf(call.Args[0])
+	if !isMap(t) || !mapModelled(t) {
+		v.unsupported(call.Pos(), mapClass(t), fmt.Sprintf("clear on a %s is not supported", t))
+	}
+	_, elem := mapParts(t)
+	if _, holds := holdsState(elem); holds {
+		v.unsupported(call.Pos(), rCopyValue, fmt.Sprintf("clear on a %s overwrites values of %s; hold the elements by pointer", t, holding(elem, types.RelativeTo(v.pass.Pkg))))
+	}
+	if inner, shared := v.sharesStates(elem); shared {
+		v.unsupported(call.Pos(), rCopyValue, fmt.Sprintf("clear on a %s overwrites values of %s, whose states are changed by trusted methods; hold the elements by pointer", t, inner))
+	}
+	var ref *logic.Term
+	v.evaluate(st, func() {
+		ref = v.expr(call.Args[0], st, nil)
+	})
+	v.quietly(func() {
+		v.checkWriteOr(st, nil, target{mapType: t, ref: ref}.reach(v.pkgVerifier), call.Pos(), types.ExprString(call.Args[0])+" is modified", "", "")
+		v.checkRangedClear(st, t, ref, call.Pos())
+		ref = v.named(st, "cleared", ref)
+		leaves, _ := layoutOf(elem)
+		st.storeCell(mapOwner(t)+countLeaf.path, countLeaf, ref, logic.IntLit(0))
+		st.storeRow(mapOwner(t)+hasLeaf.path, hasLeaf.sort, ref, logic.Fill(logic.IntLit(0), logic.False()))
+		for _, lf := range leaves {
+			st.storeRow(mapOwner(t)+"#val"+lf.path, lf.sort, ref, logic.Fill(logic.IntLit(0), zeroLeaf(lf)))
+		}
+	})
+}
+
 // mapLiteral evaluates map[K]V{k: v, ...}: a new map that gets the entries
 // one after the other. Go does not fix the order in which the entries are
 // put into the map, so when two keys are equal it is not known which value

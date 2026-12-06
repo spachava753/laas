@@ -159,7 +159,6 @@ const (
 	rConstant              refusal = "expr:constant"
 	rAppendExpr            refusal = "append:in-expression"
 	rAppendCallTarget      refusal = "append:call-in-target"
-	rCopyElements          refusal = "copy:elements"
 	rCopyTarget            refusal = "copy:in-target"
 	rCopyValue             refusal = "copy:value-with-state"
 	rBuiltin               refusal = "call:builtin"
@@ -333,7 +332,6 @@ var refusalClasses = map[refusal]string{
 	rConstant:              "a constant not supported, or a string sliced with a capacity (Strings)",
 	rAppendExpr:            "append inside a larger expression (item 6)",
 	rAppendCallTarget:      "a call in the target of an assignment beside an append that may write in place (item 6); made only when a proof fails",
-	rCopyElements:          "copy of slices of anything but numbers and booleans (item 6)",
 	rCopyTarget:            "copy as the right-hand side of an assignment whose target calls something (item 6)",
 	rCopyValue:             "a value with states, as a mutex, or one no rule accounts for, copied by Go (State that a value owns)",
 	rBuiltin:               "a built-in function not supported there (item 6)",

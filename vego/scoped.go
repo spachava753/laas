@@ -359,6 +359,12 @@ func (v *fnVerifier) checkHidden(body ast.Node) {
 					v.unsupported(element.Pos(), rScopedHidden, hiddenReason(d, u.Field(index).Name()))
 				}
 			}
+		case *ast.CallExpr:
+			if (isBuiltin(v.info, n, "copy") || isBuiltin(v.info, n, "clear")) && len(n.Args) > 0 && isSlice(v.info.TypeOf(n.Args[0])) {
+				if d := holdsHidden(elemType(v.info.TypeOf(n.Args[0]))); d != nil {
+					v.unsupported(n.Pos(), rScopedHidden, hiddenReason(d, d.fields[0]))
+				}
+			}
 		}
 		return true
 	})
@@ -406,10 +412,10 @@ func (v *fnVerifier) newAtStore(e ast.Expr) bool {
 	return isLit
 }
 
-// holdsNotWritten returns the declaration of a struct held by value in a
+// holdsFieldDecl returns the declaration of a struct held by value in a
 // value of type t, at any depth through fields and arrays, that has a field
-// a notWrittenBy declaration covers, or nil.
-func holdsNotWritten(t types.Type) *hiddenDecl {
+// matched by decl, or nil.
+func holdsFieldDecl(t types.Type, decl func(types.Type, int) *hiddenDecl) *hiddenDecl {
 	seen := map[types.Type]bool{}
 	var walk func(t types.Type) *hiddenDecl
 	walk = func(t types.Type) *hiddenDecl {
@@ -422,7 +428,7 @@ func holdsNotWritten(t types.Type) *hiddenDecl {
 			return walk(u.Elem())
 		case *types.Struct:
 			for i := range u.NumFields() {
-				if d := notWrittenOf(t, i); d != nil {
+				if d := decl(t, i); d != nil {
 					return d
 				}
 				if d := walk(u.Field(i).Type()); d != nil {
@@ -434,6 +440,21 @@ func holdsNotWritten(t types.Type) *hiddenDecl {
 	}
 	return walk(t)
 }
+
+// holdsNotWritten returns the declaration of a struct held by value in a
+// value of type t, at any depth through fields and arrays, that has a field
+// a notWrittenBy declaration covers, or nil.
+func holdsNotWritten(t types.Type) *hiddenDecl { return holdsFieldDecl(t, notWrittenOf) }
+
+// holdsProgress returns the declaration of a struct held by value in a
+// value of type t, at any depth through fields and arrays, that has a field
+// a progresses declaration covers, or nil.
+func holdsProgress(t types.Type) *hiddenDecl { return holdsFieldDecl(t, progressOf) }
+
+// holdsHidden returns the declaration of a struct held by value in a value
+// of type t, at any depth through fields and arrays, that has a field a
+// hidden declaration covers, or nil.
+func holdsHidden(t types.Type) *hiddenDecl { return holdsFieldDecl(t, hiddenOf) }
 
 // notWrittenReason says why verified code may not store into a field that
 // a notWrittenBy declaration covers, or a whole struct that has one into
@@ -512,10 +533,21 @@ func (v *fnVerifier) checkNotWritten(body ast.Node) {
 				}
 			}
 		case *ast.CallExpr:
-			if isBuiltin(v.info, n, "append") && len(n.Args) > 1 {
+			if isBuiltin(v.info, n, "append") && len(n.Args) > 1 && isSlice(v.info.TypeOf(n.Args[0])) {
 				if d := holdsNotWritten(elemType(v.info.TypeOf(n.Args[0]))); d != nil {
 					v.unsupported(n.Pos(), rScopedWritten, fmt.Sprintf("a %s.%s is appended to %s, which may store it into memory that exists, and %s; keep the values in a slice made here",
 						d.pkg, d.typ, types.ExprString(n.Args[0]), notWrittenReason(d)))
+				}
+			}
+			if (isBuiltin(v.info, n, "copy") || isBuiltin(v.info, n, "clear")) && len(n.Args) > 0 && isSlice(v.info.TypeOf(n.Args[0])) {
+				elem := elemType(v.info.TypeOf(n.Args[0]))
+				if d := holdsNotWritten(elem); d != nil {
+					v.unsupported(n.Pos(), rScopedWritten, fmt.Sprintf("a %s.%s is written into memory at %s, and %s",
+						d.pkg, d.typ, types.ExprString(n.Args[0]), notWrittenReason(d)))
+				}
+				if d := holdsProgress(elem); d != nil {
+					v.unsupported(n.Pos(), rScopedWritten, fmt.Sprintf("a %s.%s is overwritten at %s, and the progresses declaration of %s.%s in the shipped files says that what it holds is "+
+						"a reader that the server made, whose Read makes progress", d.pkg, d.typ, types.ExprString(n.Args[0]), d.pkg, d.typ))
 				}
 			}
 		case *ast.CompositeLit:
