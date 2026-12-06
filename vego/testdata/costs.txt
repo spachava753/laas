@@ -1842,8 +1842,12 @@ everyday	everyday.AppendNilIndexBesideImpure	13	15632	0
 everyday	everyday.AppendReturnAny	8	2305	0
 everyday	everyday.AppendStructArrStmt	12	66042	0
 everyday	everyday.AppendStructWithFixedArrInExpr	12	66042	0
+everyday	everyday.AppendToSpreadGenericOverlap	5	26832	1
+everyday	everyday.AppendToSpreadGenericStructOverlap	5	17687	0
+everyday	everyday.AppendToStringBytesGenericOverlap	5	10845	0
 everyday	everyday.AppendUnknownCapIndex	11	13820	0
 everyday	everyday.AppendZeroSizedInExpr	7	2883	0
+everyday	everyday.ArrFieldWriteGenericOverlap	6	4412	0
 everyday	everyday.CallGenericMultiArg	2	819	0
 everyday	everyday.CallResultPtrFieldMethod	11	17927	0
 everyday	everyday.CallResultPtrFieldMethodNil	10	15024	0
@@ -1980,6 +1984,11 @@ everyday	everyday.NestedStructEq	2	5656	0
 everyday	everyday.NestedStructNeqWrong	2	7297	0
 everyday	everyday.PairFn	3	1485	0
 everyday	everyday.PosBox	1	128	0
+everyday	everyday.RangeClearGenericOverlap	10	237769	2
+everyday	everyday.RangeClearHelperGenericOverlap	10	237822	2
+everyday	everyday.RangeDeleteGenericOverlap	10	239862	2
+everyday	everyday.RangeStoreConcreteVsGenericOverlap	6	10907	0
+everyday	everyday.RangeStoreGenericOverlap	6	12066	0
 everyday	everyday.RuneSliceToStringBounds	6	2978	0
 everyday	everyday.RuneSliceToStringEmpty	7	4610	0
 everyday	everyday.RuneSliceToStringEvalOrder	9	637413	1
@@ -2025,6 +2034,7 @@ everyday	everyday.SwitchSliceNil	5	943	0
 everyday	everyday.SwitchStruct	7	1368	0
 everyday	everyday.SwitchStructWithIfaceCase	3	1074	0
 everyday	everyday.SwitchStructWrong	4	887	0
+everyday	everyday.TargetReadUnorderedAppendToGeneric	11	34786	0
 everyday	everyday.TwoAdder.Add	3	1485	0
 everyday	everyday.TypeSwitchInLoop	26	111073	0
 everyday	everyday.TypeSwitchInLoopWrong	25	110423	0

@@ -607,6 +607,7 @@ func (v *fnVerifier) store(lv lvalue, val value, st *state) {
 		}
 		v.noteHolder(st, lv)
 		v.writeAt(st, c.key, c.sort, lv.ref, at, val[0])
+		v.havocOverlapping(st, []string{c.key}, lv.ref)
 		return
 	}
 	switch lv.kind {
@@ -993,6 +994,7 @@ func (v *fnVerifier) appendTo(call *ast.CallExpr, st *state, k func(*state, valu
 				copyFrom(next, key, row, at)
 				next.storeRow(key, sorts[key], ref, row)
 			}
+			v.havocOverlapping(next, keys, ref)
 		}
 		for j, element := range added {
 			v.putIn(next, structOrNil(elem), cells, ref, logic.Add(at, logic.IntLit(int64(j)*step)), element)

@@ -380,6 +380,20 @@ type activeRange struct {
 	frame *litFrame
 }
 
+// mapsMayAlias reports whether two map types may refer to the same runtime map
+// under some instantiation of type parameters.
+func mapsMayAlias(a, b types.Type) bool {
+	if mapOwner(a) == mapOwner(b) {
+		return true
+	}
+	if !hasTypeParam(a) && !hasTypeParam(b) {
+		return false
+	}
+	ka, ea := mapParts(a)
+	kb, eb := mapParts(b)
+	return typesCanUnify(ka, kb) && typesCanUnify(ea, eb)
+}
+
 // deletesOtherKeys reports whether a loop over a map of type t with key
 // variable key may delete a key of a map of that type other than the key
 // of the current iteration, which puts it in skip mode.
@@ -388,7 +402,7 @@ func (v *fnVerifier) deletesOtherKeys(eff *effects, t types.Type, key *types.Var
 		if len(call.Args) == 0 {
 			continue
 		}
-		if mapOwner(v.info.TypeOf(call.Args[0])) != mapOwner(t) {
+		if !mapsMayAlias(v.info.TypeOf(call.Args[0]), t) {
 			continue
 		}
 		if isBuiltin(v.info, call, "clear") || len(call.Args) < 2 {
@@ -407,7 +421,7 @@ func (v *fnVerifier) deletesOtherKeys(eff *effects, t types.Type, key *types.Var
 // meaning.
 func (v *fnVerifier) checkRangedStore(st *state, t types.Type, ref, key *logic.Term, present bool, pos token.Pos) {
 	for _, r := range v.ranges {
-		if mapOwner(r.walk.mapType) != mapOwner(t) {
+		if !mapsMayAlias(r.walk.mapType, t) {
 			continue
 		}
 		other := logic.Ne(ref, r.walk.ref)
@@ -417,11 +431,15 @@ func (v *fnVerifier) checkRangedStore(st *state, t types.Type, ref, key *logic.T
 				"this may add a key to %s, the map that the loop at %s ranges over, and Go may or may not visit a key added during the loop; "+
 					"collect the new entries in another map and add them after the loop", r.text, v.placeOf(r.at))
 		case !r.skips:
-			passed, err := v.visitedHas(st, &visitedSet{r: r.walk, counter: r.position}, key)
-			if err != nil {
-				panic("vego: internal error: " + err.Error())
+			ok := logic.Or(other, logic.Not(v.mapHas(st, st.mem, t, ref, key)))
+			if key.Sort == keyPlaceholder(r.walk.mapType).Sort {
+				passed, err := v.visitedHas(st, &visitedSet{r: r.walk, counter: r.position}, key)
+				if err != nil {
+					panic("vego: internal error: " + err.Error())
+				}
+				ok = logic.Or(ok, logic.Eq(mapKey(key), r.number), passed)
 			}
-			v.check(st, nil, logic.Or(other, logic.Not(v.mapHas(st, st.mem, t, ref, key)), logic.Eq(mapKey(key), r.number), passed), pos,
+			v.check(st, nil, ok, pos,
 				"this may delete from %s, the map that the loop at %s ranges over, a key that the loop has not reached, which the loop takes to delete only the key of the current iteration; "+
 					"delete the key of the iteration through the loop's own key variable, or write the delete in the loop's body", r.text, v.placeOf(r.at))
 		}
@@ -433,7 +451,7 @@ func (v *fnVerifier) checkRangedStore(st *state, t types.Type, ref, key *logic.T
 // since clear deletes every key the loop has not reached.
 func (v *fnVerifier) checkRangedClear(st *state, t types.Type, ref *logic.Term, pos token.Pos) {
 	for _, r := range v.ranges {
-		if mapOwner(r.walk.mapType) != mapOwner(t) || r.skips {
+		if !mapsMayAlias(r.walk.mapType, t) || r.skips {
 			continue
 		}
 		other := logic.Ne(ref, r.walk.ref)
@@ -450,7 +468,7 @@ func (v *fnVerifier) checkRangedClear(st *state, t types.Type, ref *logic.Term, 
 func (v *fnVerifier) checkRangedCall(st *state, guard []*logic.Term, written []target, pos token.Pos, name string) {
 	for _, t := range written {
 		for _, r := range v.ranges {
-			if t.mapType == nil || mapOwner(r.walk.mapType) != mapOwner(t.mapType) {
+			if t.mapType == nil || !mapsMayAlias(r.walk.mapType, t.mapType) {
 				continue
 			}
 			v.check(st, guard, logic.Ne(t.ref, r.walk.ref), pos,
