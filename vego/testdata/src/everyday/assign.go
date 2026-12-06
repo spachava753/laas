@@ -294,6 +294,158 @@ func EmbPtrOwnsParam(w OwnedWrap, s []int) {
 	w.items = s // want `items`
 }
 
+// --- S1-1 regression: self-ownership through an embedded pointer ---
+
+type SelfStore interface {
+	// @Receiver r
+	// @Modifies r
+	// @Ensures True
+	Put(v int)
+}
+
+// @Owns sink
+type selfMid struct {
+	sink SelfStore
+	val  int
+}
+
+// Put updates val.
+//
+// @Requires s != nil
+// @Modifies s
+// @Ensures True
+func (s *selfMid) Put(v int) { s.val = v }
+
+type selfWrap struct {
+	*selfMid
+}
+
+// makeSelfWrap wraps m in a selfWrap value.
+//
+// @Ensures r.selfMid = m
+func makeSelfWrap(m *selfMid) (r selfWrap) { return selfWrap{selfMid: m} }
+
+// ExploitSelfOwn relies on a.sink being apart from a.
+//
+// @Requires a != nil And a.sink != nil
+// @Modifies a
+// @Ensures r = 1
+func ExploitSelfOwn(a *selfMid) (r int) {
+	a.val = 1
+	a.sink.Put(2)
+	return a.val
+}
+
+// EmbPtrSelfOwnRefused refuses storing an owner into its own owned field via a local embedded-pointer wrapper (S1-1).
+//
+// @Ensures r = 1
+func EmbPtrSelfOwnRefused() (r int) {
+	m := &selfMid{}
+	w := selfWrap{selfMid: m}
+	w.sink = m // want `an owner cannot own itself`
+	return ExploitSelfOwn(m)
+}
+
+// EmbPtrSelfOwnViaCallRefused refuses self-ownership via a call-result embedded-pointer wrapper (S1-1).
+//
+// @Ensures r = 1
+func EmbPtrSelfOwnViaCallRefused() (r int) {
+	m := &selfMid{}
+	makeSelfWrap(m).sink = m // want `an owner cannot own itself`
+	return ExploitSelfOwn(m)
+}
+
+// --- S1-2 regression: embedded-pointer store of unknown memory marks polluted in memorigins ---
+
+type NodeHolder struct {
+	P *Inner
+}
+
+type NodeHolderWrap struct {
+	*NodeHolder
+}
+
+var sharedInner = &Inner{V: 1}
+
+// useStoreWithHolder requires s's footprint apart from h.
+//
+// @Requires s != nil And h != nil
+// @Modifies s
+// @Ensures True
+func useStoreWithHolder(s SelfStore, h *NodeHolder) {
+	s.Put(0)
+}
+
+// EmbPtrStorePollutes catches storing an unknown pointer through an embedded pointer (S1-2).
+//
+// @Requires s != nil And h != nil
+// @Modifies s, h
+// @Ensures True
+func EmbPtrStorePollutes(s SelfStore, h *NodeHolder) {
+	w := NodeHolderWrap{NodeHolder: h}
+	w.P = sharedInner
+	useStoreWithHolder(s, h) // want `the footprint of what is passed to useStoreWithHolder as s may hold memory`
+}
+
+// --- S1-3 regression: taking address of promoted field through embedded pointer in ownAddress ---
+
+// @Owns box
+type BoxOwner struct {
+	box *Inner
+}
+
+type BoxOwnerWrap struct {
+	*BoxOwner
+}
+
+// @Owns ptr
+type IntPtrOwner struct {
+	ptr *int
+}
+
+// EmbPtrAddrOfOwnedRefused catches taking the address of a field inside an owned struct through an embedded pointer (S1-3).
+//
+// @Requires w.BoxOwner != nil And w.BoxOwner.box != nil And dst != nil
+// @Modifies dst
+// @Ensures True
+func EmbPtrAddrOfOwnedRefused(w BoxOwnerWrap, dst *IntPtrOwner) {
+	p := &w.BoxOwner.box.V
+	dst.ptr = p // want `ptr`
+}
+
+type innerBox struct {
+	V int
+}
+
+// @Owns innerBox
+type EmbeddedBoxOwner struct {
+	*innerBox
+}
+
+// EmbPtrAddrPromotedOwnedRefused refuses storing &o.V (promoted through owned *innerBox) into another owner (S1-3).
+//
+// @Requires o != nil And o.innerBox != nil And dst != nil
+// @Modifies dst
+// @Ensures True
+func EmbPtrAddrPromotedOwnedRefused(o *EmbeddedBoxOwner, dst *IntPtrOwner) {
+	dst.ptr = &o.V // want `ptr`
+}
+
+type wrapInner struct {
+	*innerBox
+	tag int
+}
+
+// EmbPtrAddrParamHopRefused refuses storing &w.V (where w is an unboxed local wrapping parameter m) into an owned *int field (S1-3).
+//
+// @Requires m != nil And dst != nil
+// @Modifies dst
+// @Ensures True
+func EmbPtrAddrParamHopRefused(m *innerBox, dst *IntPtrOwner) {
+	w := wrapInner{innerBox: m, tag: 1}
+	dst.ptr = &w.V // want `ptr`
+}
+
 // --- Type switch inside a loop (loops.go:245) ---
 
 // TypeSwitchInLoop sums int elements from a slice of any inside a loop.

@@ -1820,6 +1820,7 @@ errorsvarsclient	errorsvarsclient.Aliases	4	166	0
 errorsvarsclient	errorsvarsclient.Code	2	75	0
 errorsvarsclient	errorsvarsclient.Named	2	165	0
 errorsvarsclient	errorsvarsclient.SameSlice	1	46	0
+everyday	(*everyday.selfMid).Put	4	3538	0
 everyday	(everyday.Point).Sum	4	1146	0
 everyday	everyday.CallResultPtrFieldMethod	11	17927	0
 everyday	everyday.CallResultPtrFieldMethodNil	10	15024	0
@@ -1827,6 +1828,9 @@ everyday	everyday.CallResultValFieldMethod	10	4727	0
 everyday	everyday.CallResultValMethod	10	3596	0
 everyday	everyday.CallResultValMethodWrong	10	3700	0
 everyday	everyday.ConversionValMethod	6	698	0
+everyday	everyday.EmbPtrAddrOfOwnedRefused	8	24128	0
+everyday	everyday.EmbPtrAddrParamHopRefused	7	9001	0
+everyday	everyday.EmbPtrAddrPromotedOwnedRefused	8	21820	0
 everyday	everyday.EmbPtrAssign	4	1027	0
 everyday	everyday.EmbPtrAssignNil	4	539	0
 everyday	everyday.EmbPtrAssignUnlisted	3	768	0
@@ -1840,7 +1844,11 @@ everyday	everyday.EmbPtrInLoopStale	14	12296	0
 everyday	everyday.EmbPtrInPlace	10	8692	0
 everyday	everyday.EmbPtrOwnsFresh	11	8395	0
 everyday	everyday.EmbPtrOwnsParam	6	9870	0
+everyday	everyday.EmbPtrSelfOwnRefused	16	86257	2
+everyday	everyday.EmbPtrSelfOwnViaCallRefused	16	108143	0
+everyday	everyday.EmbPtrStorePollutes	11	10146	0
 everyday	everyday.EmptyStructEq	2	61	0
+everyday	everyday.ExploitSelfOwn	10	9439	0
 everyday	everyday.FloatArrayNotReflexive	2	696	0
 everyday	everyday.ForeignGlobalValMethod	2	120	0
 everyday	everyday.Grid2DValMethod	1	168	0
@@ -1848,6 +1856,7 @@ everyday	everyday.LiteralValMethod	6	728	0
 everyday	everyday.LocalGlobalValMethod	6	491	0
 everyday	everyday.NestedStructEq	2	5656	0
 everyday	everyday.NestedStructNeqWrong	2	7297	0
+everyday	everyday.SelfStore.Put	4	2186	0
 everyday	everyday.StructBadHiddenRefused	1	168	0
 everyday	everyday.StructBlankSkipped	2	271	0
 everyday	everyday.StructEq	2	457	0
@@ -1882,9 +1891,12 @@ everyday	everyday.VarMapCommaOkAbsent	3	3291	0
 everyday	everyday.VarMapCommaOkWrong	2	2172	0
 everyday	everyday.makeHolder	5	811	0
 everyday	everyday.makePoint	3	420	0
+everyday	everyday.makeSelfWrap	3	283	0
 everyday	everyday.makeWrap	3	283	0
 everyday	everyday.mutateInnerPtr	4	648	0
 everyday	everyday.the initialiser of localReadOnlyPoint	0	0	0
+everyday	everyday.the initialiser of sharedInner	0	0	0
+everyday	everyday.useStoreWithHolder	7	5687	0
 everydaylib	(everydaylib.Box).Get	2	141	0
 everydaylib	everydaylib.the initialiser of ReadOnlyBox	0	0	0
 exits	exits.Between	3	1090	0

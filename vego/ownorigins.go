@@ -666,18 +666,18 @@ func (v *fnVerifier) ownStoreOwned(fl *ownFlow, target *ast.SelectorExpr, rhs as
 
 // ownHopBase computes the ownership kind of the intermediate struct reached
 // across embedded pointer hops on a promoted field selection: an owned
-// embedded pointer stays inside its owner's root, whereas an unowned embedded
+// embedded pointer stays inside its owner's root, an unowned field of a
+// struct value keeps base's tags and parameters (switching to pointer mode
+// once a pointer field is crossed), and an unowned field read through a
 // pointer yields an unknown origin.
 func (v *fnVerifier) ownHopBase(holder types.Type, index []int, base ownKind, rootExpr ast.Expr) ownKind {
 	curType := holder
+	curViaPtr := false
 	if obj, isPtr := pointee(curType); isPtr {
-		curType = obj
+		curType, curViaPtr = obj, true
 	}
 	curBase := base
 	for _, idx := range index[:len(index)-1] {
-		if obj, isPtr := pointee(curType); isPtr {
-			curType = obj
-		}
 		u, isStruct := curType.Underlying().(*types.Struct)
 		if !isStruct {
 			break
@@ -689,10 +689,13 @@ func (v *fnVerifier) ownHopBase(holder types.Type, index []int, base ownKind, ro
 				root.expr = rootExpr
 			}
 			curBase = ownKind{inside: map[ownRoot]bool{root: true}}
-		} else if _, isPtr := pointee(field.Type()); isPtr {
+		} else if curViaPtr {
 			curBase = ownKind{unknown: "read through embedded pointer " + field.Name()}
 		}
 		curType = field.Type()
+		if obj, isPtr := pointee(curType); isPtr {
+			curType, curViaPtr = obj, true
+		}
 	}
 	return curBase
 }
@@ -2222,6 +2225,10 @@ func (v *fnVerifier) ownAddress(fl *ownFlow, e ast.Expr, f *ownFact) ownKind {
 		return v.ownAddress(fl, x.X, f)
 	case *ast.SelectorExpr:
 		if selection := v.info.Selections[x]; selection != nil && selection.Kind() == types.FieldVal {
+			if hopsPointer(v.info.TypeOf(x.X), selection.Index()) {
+				base := v.ownResolve(v.ownKindOf(fl, x.X, f), f)
+				return v.ownHopBase(v.info.TypeOf(x.X), selection.Index(), base, x.X)
+			}
 			if _, viaPointer := pointee(v.info.TypeOf(x.X)); viaPointer {
 				return v.ownKindOf(fl, x.X, f)
 			}

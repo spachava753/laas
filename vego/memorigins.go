@@ -356,6 +356,9 @@ func (v *fnVerifier) storePlace(e ast.Expr) (*types.Var, bool) {
 			if _, isPointer := pointee(v.info.TypeOf(x.X)); isPointer {
 				return nil, true
 			}
+			if selection := v.info.Selections[x]; selection != nil && selection.Kind() == types.FieldVal && hopsPointer(v.info.TypeOf(x.X), selection.Index()) {
+				return nil, true
+			}
 			e = x.X
 		case *ast.IndexExpr:
 			if t := v.info.TypeOf(x.X); sliceLike(t) || isMap(t) {
