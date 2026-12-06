@@ -460,6 +460,17 @@ func MinFloatNaNSound(x float64) (r bool) {
 	return m == 1.0 || m == x // want `postcondition may not hold`
 }
 
+// MinFloatNotFirst catches assuming min(x, 1.0) equals x when x == 2.0 is known (T3-1).
+//
+// @Ensures r
+func MinFloatNotFirst(x float64) (r bool) {
+	if x == 2.0 {
+		m := min(x, 1.0)
+		return m == 2.0 // want `postcondition may not hold`
+	}
+	return true
+}
+
 // MinFloatSecondArgChecked ensures later arguments of float min are still checked for panics.
 //
 // @Ensures True

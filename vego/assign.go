@@ -1238,10 +1238,11 @@ func (v *fnVerifier) copyInto(call *ast.CallExpr, st *state) value {
 			unit = max(reg.Size, 1)
 		}
 		// When every element advances the region by a whole number of units
-		// (always true for non-structs, byte-addressed fields, and aligned
-		// arrays), the whole stretch [dstLo, dstLo + spanLen) copies verbatim
-		// in a single flat quantifier with no division inside.
-		if !isStruct || !reg.Elem || step%unit == 0 {
+		// AND the element's alignment guarantees every slice offset is also
+		// aligned to unit (so dst[1] % unit == src[1] % unit == 0), the whole
+		// stretch [dstLo, dstLo + spanLen) copies verbatim in a single flat
+		// quantifier with no division inside (S3-1 of F49).
+		if !isStruct || !reg.Elem || (step%unit == 0 && v.pass.TypesSizes.Alignof(elem)%unit == 0) {
 			dstLo, _, _ := dstSpan.In(reg)
 			stride := int64(1)
 			if isStruct {

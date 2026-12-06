@@ -1896,6 +1896,7 @@ everyday	everyday.Grid2DValMethod	1	168	0
 everyday	everyday.LiteralValMethod	6	728	0
 everyday	everyday.LocalGlobalValMethod	6	491	0
 everyday	everyday.MinFloatNaNSound	2	134	0
+everyday	everyday.MinFloatNotFirst	2	129	0
 everyday	everyday.MinFloatSecondArgChecked	3	1185	0
 everyday	everyday.MinFloatSingle	1	46	0
 everyday	everyday.MinFloatSingleEqualNaN	2	113	0
