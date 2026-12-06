@@ -73,7 +73,7 @@ func (v *fnVerifier) evalMultiArgs(call *ast.CallExpr, params []*types.Var, vari
 			v.unsupported(inner.Pos(), withDetail(rPointerTo, want.String()), fmt.Sprintf("passing a result of %s from %s to %s is not supported: %s",
 				types.ExprString(inner), from, want, why))
 		}
-		if (types.IsInterface(want) || isFunc(want)) && !types.Identical(from, want) {
+		if (isRealInterface(want) || isFunc(want)) && !types.Identical(from, want) {
 			v.unsupported(inner.Pos(), rCallMultiArgs, fmt.Sprintf("passing a result of %s that converts from %s to %s is not supported yet; bind the results to variables first",
 				types.ExprString(inner), from, want))
 		}

@@ -580,6 +580,9 @@ func unifyTypes(a, b types.Type, subst map[*types.TypeParam]types.Type, seen map
 	}
 	a, b = types.Unalias(a), types.Unalias(b)
 	if tp, ok := a.(*types.TypeParam); ok {
+		if b == tp {
+			return true
+		}
 		if prev, bound := subst[tp]; bound {
 			return unifyTypes(prev, b, subst, seen, depth+1)
 		}

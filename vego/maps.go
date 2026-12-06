@@ -385,15 +385,21 @@ func (v *fnVerifier) clearMap(call *ast.CallExpr, st *state) {
 		ref = v.expr(call.Args[0], st, nil)
 	})
 	v.quietly(func() {
+		v.registerMapRegions(t)
 		v.checkWriteOr(st, nil, target{mapType: t, ref: ref}.reach(v.pkgVerifier), call.Pos(), types.ExprString(call.Args[0])+" is modified", "", "")
 		v.checkRangedClear(st, t, ref, call.Pos())
 		ref = v.named(st, "cleared", ref)
 		leaves, _ := layoutOf(elem)
-		st.storeCell(mapOwner(t)+countLeaf.path, countLeaf, ref, logic.IntLit(0))
-		st.storeRow(mapOwner(t)+hasLeaf.path, hasLeaf.sort, ref, logic.Fill(logic.IntLit(0), logic.False()))
+		owner := mapOwner(t)
+		st.storeCell(owner+countLeaf.path, countLeaf, ref, logic.IntLit(0))
+		st.storeRow(owner+hasLeaf.path, hasLeaf.sort, ref, logic.Fill(logic.IntLit(0), logic.False()))
+		writtenKeys := []string{owner + countLeaf.path, owner + hasLeaf.path}
 		for _, lf := range leaves {
-			st.storeRow(mapOwner(t)+"#val"+lf.path, lf.sort, ref, logic.Fill(logic.IntLit(0), zeroLeaf(lf)))
+			k := owner + "#val" + lf.path
+			st.storeRow(k, lf.sort, ref, logic.Fill(logic.IntLit(0), zeroLeaf(lf)))
+			writtenKeys = append(writtenKeys, k)
 		}
+		v.havocOverlapping(st, writtenKeys, ref)
 	})
 }
 

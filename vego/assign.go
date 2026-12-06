@@ -1155,7 +1155,8 @@ func (v *fnVerifier) copySliceRows(st *state, guard []*logic.Term, elem types.Ty
 		// aligned to unit (so dstOff % unit == srcOff % unit == 0), the whole
 		// stretch [dstLo, dstLo + spanLen) copies verbatim in a single flat
 		// quantifier with no division inside (S3-1 of F49).
-		if !isStruct || !reg.Elem || (step%unit == 0 && v.pass.TypesSizes.Alignof(elem)%unit == 0) {
+		alignOK := !hasByValueTypeParam(elem) && v.pass.TypesSizes.Alignof(v.sizeProxy(elem))%unit == 0
+		if !isStruct || !reg.Elem || (step%unit == 0 && alignOK) {
 			dstLo, _, _ := dstSpan.In(reg)
 			stride := int64(1)
 			if isStruct {
@@ -1374,7 +1375,7 @@ func (pv *pkgVerifier) sliceSpan(elem types.Type, off, n *logic.Term) spans.Span
 	if isStructType(elem) {
 		return spans.Bytes(off, hi)
 	}
-	return spans.Elements(off, hi, pv.pass.TypesSizes.Sizeof(elem))
+	return spans.Elements(off, hi, pv.slotSpan(elem))
 }
 
 // sliceCellKeys groups cells by their distinct region keys in deterministic order.
@@ -1517,9 +1518,20 @@ func (v *fnVerifier) clearSlice(call *ast.CallExpr, st *state) {
 	defer v.begin()()
 	u := v.unit
 	s := v.eval(call.Args[0], st, nil)
-	cells := v.cellsOf(elem)
+	cells, leaves := v.cellsOf(elem), mustLayout(elem)
 	if len(cells) == 0 {
 		return
+	}
+	zeroByKey := make(map[string]*logic.Term, len(cells))
+	for i, c := range cells {
+		if _, seen := zeroByKey[c.key]; seen {
+			continue
+		}
+		zero := zeroLeaf(leaves[i])
+		if c.isRun() {
+			zero = zeroLeaf(leaf{sort: c.sort})
+		}
+		zeroByKey[c.key] = zero
 	}
 	n := s[2]
 	sp := v.sliceSpan(elem, s[1], n)
@@ -1533,7 +1545,7 @@ func (v *fnVerifier) clearSlice(call *ast.CallExpr, st *state) {
 		if !ok {
 			continue
 		}
-		zero := zeroLeaf(leaf{sort: sorts[key]})
+		zero := zeroByKey[key]
 		nowRow := logic.Select(nowByKey[key], s[0])
 		k := v.bound("k")
 		inside := logic.And(logic.Le(lo, k), logic.Lt(k, hi))
@@ -1542,6 +1554,7 @@ func (v *fnVerifier) clearSlice(call *ast.CallExpr, st *state) {
 	for _, key := range keys {
 		st.mem[key] = nowByKey[key]
 	}
+	v.havocOverlapping(st, keys, s[0])
 	u.wrote(st, "the write of clear into the array of "+what)
 }
 

@@ -1826,8 +1826,10 @@ everyday	(everyday.Point).Sum	4	1146	0
 everyday	everyday.AppendAsCallArg	5	2488	0
 everyday	everyday.AppendBehindAndRule1	6	3394	0
 everyday	everyday.AppendBothMoveMultiAssign	17	10130	0
+everyday	everyday.AppendExprGeneric	5	3348	0
 everyday	everyday.AppendInExprHTTPRequestRefused	0	0	0
 everyday	everyday.AppendInExprLoopHavocs	11	13942	0
+everyday	everyday.AppendInExprLoopHeadHavoc	13	13462	0
 everyday	everyday.AppendInExprMissingModifies	5	1949	0
 everyday	everyday.AppendInExprMutexRefused	0	0	0
 everyday	everyday.AppendInLen	9	8185	0
@@ -1842,6 +1844,7 @@ everyday	everyday.AppendStructArrStmt	12	66042	0
 everyday	everyday.AppendStructWithFixedArrInExpr	12	66042	0
 everyday	everyday.AppendUnknownCapIndex	11	13820	0
 everyday	everyday.AppendZeroSizedInExpr	7	2883	0
+everyday	everyday.CallGenericMultiArg	2	819	0
 everyday	everyday.CallResultPtrFieldMethod	11	17927	0
 everyday	everyday.CallResultPtrFieldMethodNil	10	15024	0
 everyday	everyday.CallResultValFieldMethod	10	4727	0
@@ -1849,6 +1852,10 @@ everyday	everyday.CallResultValMethod	10	3596	0
 everyday	everyday.CallResultValMethodWrong	10	3700	0
 everyday	everyday.ClearBreaksStructInvariant	6	8205	0
 everyday	everyday.ClearForeignGlobalRefused	1	46	0
+everyday	everyday.ClearGenericMap	3	463	0
+everyday	everyday.ClearGenericMapHavocsOverlap	3	2889	0
+everyday	everyday.ClearGenericSlice	3	2320	0
+everyday	everyday.ClearGenericSliceWrong	3	4810	0
 everyday	everyday.ClearHTTPRequestRefused	0	0	0
 everyday	everyday.ClearIntSliceSubslice	10	10660	0
 everyday	everyday.ClearMapBasic	7	10505	0
@@ -1875,6 +1882,7 @@ everyday	everyday.CopyBesidePureTargetCall	10	38348	0
 everyday	everyday.CopyBreaksStructInvariant	14	22132	0
 everyday	everyday.CopyForeignGlobalRefused	1	521	0
 everyday	everyday.CopyFromAppend	11	31502	0
+everyday	everyday.CopyGenericSliceExpr	7	18832	0
 everyday	everyday.CopyHTTPRequestRefused	0	0	0
 everyday	everyday.CopyInArithExpr	7	18138	0
 everyday	everyday.CopyInMultiReturn	4	10100	0
@@ -1894,7 +1902,7 @@ everyday	everyday.CopyStructWithStructArr	5	20145	0
 everyday	everyday.CopyStructWrongPostcond	3	17832	1
 everyday	everyday.CopyStructs	8	96600	0
 everyday	everyday.CopyThenIndex	7	13026	0
-everyday	everyday.CopyZeroSized	2	1562	0
+everyday	everyday.CopyZeroSized	2	1447	0
 everyday	everyday.D1AppendThenImpureSibling	6	2845	0
 everyday	everyday.D1AppendVsReadAfterPureCall	12	7613	0
 everyday	everyday.D1AppendVsReadBehindAnd	12	7377	0
@@ -1929,6 +1937,8 @@ everyday	everyday.EmbPtrSelfOwnRefused	16	86257	2
 everyday	everyday.EmbPtrSelfOwnViaCallRefused	16	108143	0
 everyday	everyday.EmbPtrStorePollutes	11	10146	0
 everyday	everyday.EmptyStructEq	2	61	0
+everyday	everyday.EqGenericPairNotReflexive	3	879	0
+everyday	everyday.EqGenericPtrBoxZeroSized	2	935	0
 everyday	everyday.ExploitSelfOwn	10	9439	0
 everyday	everyday.FloatArrayNotReflexive	2	696	0
 everyday	everyday.ForeignGlobalValMethod	2	120	0
@@ -2029,6 +2039,7 @@ everyday	everyday.addTwo	4	1166	0
 everyday	everyday.callFirst	4	529	0
 everyday	everyday.checkSliceNonEmpty	2	619	0
 everyday	everyday.exposeOwned	7	4649	0
+everyday	everyday.firstOf	2	347	0
 everyday	everyday.makeErrPair	9	4696	0
 everyday	everyday.makeFmtArgs	5	2008	0
 everyday	everyday.makeHolder	5	811	0
@@ -2044,6 +2055,7 @@ everyday	everyday.makeTriple	4	412	0
 everyday	everyday.makeWrap	3	283	0
 everyday	everyday.mutateInnerPtr	4	648	0
 everyday	everyday.mutateRuneSlice	5	1518	0
+everyday	everyday.pairOf	3	415	0
 everyday	everyday.pairSlices	4	4105	0
 everyday	everyday.pureIntId	2	141	0
 everyday	everyday.purePairBool	2	141	0

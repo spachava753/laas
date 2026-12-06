@@ -3516,7 +3516,7 @@ vego: postcondition may not hold: A'[3] = A[3]
 
 A full slice expression limits the capacity. With `zero(A[:2:2])` the call cannot reach `A[3]`, and the function verifies.
 
-`append` is supported as the entire right-hand side of an assignment, or as the returned expression.
+`append` is supported as the right-hand side of an assignment, as a returned expression, and inside larger expressions.
 
 ```go
 // @Requires |A| < 1000
@@ -3575,7 +3575,7 @@ vego: postcondition may not hold: buf'[3] = buf[0]
 
 With `buf'[3] = buf[2]` the function verifies. `copy` of a string into a `[]byte` is supported too, as in `n = copy(name[:], "hello")` for an array `name`.
 
-`copy` is supported for slices of numbers and booleans, as a statement, as the whole right-hand side of an assignment whose target calls nothing, and as a returned value. For slices of other element types, such as strings or structs, write the copy as a loop that assigns each element, or, when the two slices have the same length, as `dst = append(dst[:0], src...)`.
+`copy` works on slices of any modelled element type, as a statement or inside any expression. Types whose values cannot be copied or overwritten, such as a `sync.Mutex` or a value that owns memory, remain refused. `clear(s)` sets every element of `s` to its zero value in place under the same `Modifies` and element-type rules, leaving elements past `len(s)` unchanged.
 
 ### Capacity and nil in a formula
 
@@ -3895,13 +3895,14 @@ These are not supported yet either, each with a message that names it:
 - an array or a value that holds one in an interface value or an error, an assertion or a type switch to such a type, and `errors.As` with such a target;
 - a function type or a method of an interface whose parameters or results hold an array;
 - formatting an array with `fmt`; format a slice of it, as in `h[:]`;
-- a `switch` on an array; compare the array with `==` in an `if`;
 - an array as a key or as the value of a map;
 - a type that holds an array and is larger than one allocation can be on the target, which Go compiles and then cannot make.
 
 ## Strings
 
-A string is an immutable sequence of bytes. `vego` supports `|s|`, `s[i]`, `==`, string literals, concatenation, substrings, and conversion to and from `[]byte`.
+A string is an immutable sequence of bytes. `vego` supports `|s|`, `s[i]`, `==`, string literals, concatenation, substrings, conversion to and from `[]byte`, and conversion to and from `[]rune`. `min` and `max` also accept strings (returning one of the arguments, bounded in length by them) and floats (returning an opaque float).
+
+Converting between `string` and `[]rune` checks that the new allocation fits in memory and gives the UTF-8 length bounds: `|[]rune(s)| <= |s|`, `|[]rune(s)| = 0` if and only if `|s| = 0`, and `|rs| <= |string(rs)| <= 4 * |rs|`. Invalid runes encode as the three bytes of U+FFFD, as in Go.
 
 ```go
 // @Requires |a| <= 1000 And |b| <= 1000
@@ -4059,7 +4060,7 @@ The contracts say how long a buffer is. They say nothing of what it holds.
 
 ## Structs and pointers
 
-Struct fields are read and written as in Go. Contracts refer to them with a dot.
+Struct fields are read and written as in Go, including promoted fields reached through embedded pointers (each pointer hop is checked for nil). Comparable structs and modelled arrays can be compared with `==` and `!=` and used in a `switch`. Contracts refer to struct fields with a dot.
 
 ```go
 type Counter struct {
@@ -4738,6 +4739,8 @@ rows[i] = append(t[:0], 5)
 
 A call among the operands of the `append`, as in `append(t[:0], five())`, orders the `append` after every call in the targets, and then any call can stand there. An `append` that moves its slice to a new array reads the old elements to copy them, and that read is checked like any other.
 
+The same rule holds for `append` and `copy` anywhere inside an expression. Neither is ordered like a call, so a statement cannot pair an unordered `append` or `copy` write with an unordered call that reads or writes memory, or with a second unordered `append` or `copy` write, unless an operand call or `&&`/`||` fixes the order. Split the statement when `vego` reports that Go does not fix the order.
+
 ## Invariants of structs
 
 A struct type can have an invariant: a formula that every value of the type should satisfy.
@@ -5314,7 +5317,7 @@ func Bump(m map[string]int, k string) {
 }
 ```
 
-Keys must be integers, strings, or booleans. Writing to a map requires a proof that the map is not nil. Reading from a map and calling `delete` do not.
+Keys must be integers, strings, or booleans. Writing to a map requires a proof that the map is not nil. Reading from a map (including `v, ok := m[k]` and `var v, ok = m[k]`), calling `delete`, and calling `clear(m)` do not. `clear(m)` removes every key from `m`, leaves `|m'| = 0`, and requires `Modifies m` (not a single-key `Modifies m[k]`).
 
 The keys of a map literal must be different. Go rejects two equal constant keys, and `vego` must prove that any other two keys differ. Go does not fix the order in which a literal puts its entries into the map, so when two keys are equal, either value may be kept:
 
@@ -11353,7 +11356,7 @@ This table lists the most common messages.
 | `cannot verify F: it calls sort.Slice with v of type any, which is not a slice; ...` | The first argument of `sort.Slice` or `sort.SliceStable` does not have a slice type, so `vego` cannot tell what is sorted. | Pass the slice itself, or call `slices.SortFunc`. |
 ## What is not supported
 
-`vego` supports functions and methods over these types: the integer types, `bool`, `string`, `error`, the float types, arrays of numbers and booleans, arrays of 1 to 8 structs or references, structs, pointers to structs, to numbers, to booleans, to strings, to slices, to maps, to pointers, to interface values, to errors, to function values, and to arrays of numbers or booleans, slices, maps with integer, string, or boolean keys, function types, and interface types. In the body it supports assignments, `if`, `switch` with `fallthrough`, `for` and `range` loops with `break` and `continue`, also with a label, `return`, `defer`, calls to named functions and methods, function literals that are called or deferred where they are written or bound to a variable that is only called, function values of named function types with a contract (see [Function values](#function-values)), calls through interface values of methods with a contract (see [Interfaces](#interfaces)), functions handed to a trusted function that calls them while it runs (see [Functions that a trusted function calls](#functions-that-a-trusted-function-calls)), and recursion. The built-ins `len`, `cap`, `min`, `max`, `new`, `make`, `append`, and `delete` are supported, and so are composite literals, slicing, and the arithmetic, comparison, shift, and bitwise operators.
+`vego` supports functions and methods over these types: the integer types, `bool`, `string`, `error`, the float types, arrays of numbers and booleans, arrays of 1 to 8 structs or references, structs, pointers to structs, to numbers, to booleans, to strings, to slices, to maps, to pointers, to interface values, to errors, to function values, and to arrays of numbers or booleans, slices, maps with integer, string, or boolean keys, function types, and interface types. In the body it supports assignments, `if`, `switch` with `fallthrough`, `for` and `range` loops with `break` and `continue`, also with a label, `return`, `defer`, calls to named functions and methods, function literals that are called or deferred where they are written or bound to a variable that is only called, function values of named function types with a contract (see [Function values](#function-values)), calls through interface values of methods with a contract (see [Interfaces](#interfaces)), functions handed to a trusted function that calls them while it runs (see [Functions that a trusted function calls](#functions-that-a-trusted-function-calls)), and recursion. The built-ins `len`, `cap`, `min`, `max`, `new`, `make`, `append`, `copy`, `clear`, and `delete` are supported, and so are composite literals, slicing, and the arithmetic, comparison, shift, and bitwise operators.
 
 A function that uses any of the following is reported as `cannot verify`:
 
@@ -11417,14 +11420,13 @@ A function that uses any of the following is reported as `cannot verify`:
 - goroutines, channels, and `select`;
 - arrays other than numbers, booleans, and 1 to 8 structs or references, in a struct or not, and the other uses of arrays listed in [What arrays do not support yet](#what-arrays-do-not-support-yet);
 - reading or changing a package-level variable of another package whose address is taken, a variable whose address is taken and whose type holds a pointer to an array, a variable that a directive or an assembly file names, an error variable that something changes, or a variable of an unsupported type such as a channel or an `unsafe.Pointer` (see [Package-level variables](#package-level-variables));
-- `copy` of slices of anything but numbers and booleans, and `copy` inside a larger expression (see [Copying between slices](#copying-between-slices));
 - in `encoding/json`, anything but `Marshal`, `MarshalIndent`, `Unmarshal`, and `json.NewEncoder(w).Encode(v)` and `json.NewDecoder(io.LimitReader(r, n)).Decode(&x)` written as one expression, and values that hold an interface value, a method that `encoding/json` would call, or one of the other types listed in [What is not supported in encoding/json](#what-is-not-supported-in-encodingjson);
 - annotations on a type declared inside a function body, such as an invariant on a local struct or a contract on a local interface;
 - formatting with `fmt.Errorf` or a function whose entry lists it under `formats` a value whose active verbs would run an unchecked `Format(fmt.State, rune)`, `GoString`, `Error`, or `String` method, dereference a pointer to a slice, map, channel, or array, walk a map, interface value (other than an error of known origin), function value, `reflect.Value`, or self-referential slice, or passing such a function a slice with `...` for the values it formats (see [What can be formatted](#what-can-be-formatted));
 - printing through a logger in an exported package-level variable, in a variable of another package, or in one used other than to print with `Printf`, `Print`, and `Println`, and `log.Default()`;
-- a call in the target of an assignment whose right-hand side is an `append` that may write into the array of its slice, unless the call modifies nothing and refers to no memory or a call among the operands of the `append` orders it (see [An append beside a call](#an-append-beside-a-call));
-- a call with several results as the arguments of another call, as in `g(f())`;
-- comparing structs with `==`;
+- an unordered `append` or `copy` write in the same statement beside an unordered call that modifies or reads memory, or beside another unordered `append` or `copy` write (see [An append beside a call](#an-append-beside-a-call));
+- a call with several results as the arguments of a built-in function, a formatting/JSON/callback-taking trusted function, or a call that converts a result to another type such as an interface;
+- comparing a struct that holds an unmodelled field whose `==` may panic;
 - comparing two errors with `==` when neither is `nil`, an error made by `errors.New` or `fmt.Errorf`, an error that a trusted contract vouches for, an error variable that holds one or holds a pointer, integer, string, or boolean, or an array or struct of these, or an error converted in the function from a value of such a type (see [Comparing errors](#comparing-errors));
 - `errors.As`, `errors.Join`, `errors.Unwrap`, and `errors.Is` on an error whose origin is not known (see [Asking errors.Is](#asking-errorsis));
 - `goto`, a label of a `select` statement, and `defer` inside a loop, except inside a function literal that the loop calls.

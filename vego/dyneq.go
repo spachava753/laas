@@ -299,7 +299,9 @@ func (v *fnVerifier) zeroSizePtrEqual(a, b *logic.Term, st *state) *logic.Term {
 // fields and array elements are compared in declaration/index order,
 // short-circuiting the panic guard on earlier unequal components, as Go does.
 func (v *fnVerifier) valuesEqual(t types.Type, a, b value, ta, tb string, st *state, guard []*logic.Term, pos token.Pos) *logic.Term {
-	switch u := t.Underlying().(type) {
+	switch u := repType(t).(type) {
+	case *types.TypeParam:
+		return v.opaque(token.EQL, a[0])
 	case *types.Basic:
 		switch info := u.Info(); {
 		case info&types.IsInteger != 0 && u.Kind() != types.Uintptr:
@@ -320,7 +322,7 @@ func (v *fnVerifier) valuesEqual(t types.Type, a, b value, ta, tb string, st *st
 			return logic.And(logic.Eq(a0, b[0]), logic.Or(logic.Eq(a0, logic.RefLit(0)), logic.Eq(a[1], b[1])))
 		}
 		if object, ok := pointee(t); ok {
-			if v.pass.TypesSizes.Sizeof(object) == 0 {
+			if mayBeZeroSized(object) {
 				return v.zeroSizePtrEqual(a[0], b[0], st)
 			}
 			a0 := v.named(st, "ptr", a[0])
@@ -342,7 +344,7 @@ func (v *fnVerifier) valuesEqual(t types.Type, a, b value, ta, tb string, st *st
 			return logic.True()
 		}
 		if sort, ok := plainElem(u.Elem()); ok {
-			if sort == logic.Float {
+			if sort == logic.Float || sort == logic.Param {
 				return v.opaque(token.EQL, a[0])
 			}
 			return logic.SeqEq(a[0], b[0], v.bound("k"))

@@ -1821,7 +1821,7 @@ func (pv *pkgVerifier) handedCode(call *ast.CallExpr, sig *types.Signature, entr
 				why = fmt.Sprintf("%s holds an unsafe.Pointer, which may point to a value of any type of the package or any function it lets out, "+
 					"and code of another package may convert it back and call that, or an exported method of it", types.ExprString(arg))
 			}
-			if as := op.passedAs; as != nil && types.IsInterface(as) && !types.IsInterface(t) {
+			if as := op.passedAs; as != nil && isRealInterface(as) && !isRealInterface(t) {
 				if len(targets) == 0 {
 					why = fmt.Sprintf("%s is converted to %s there, and code of another package may call the exported methods of its type, "+
 						"and of what it holds, by a type assertion or reflection", types.ExprString(arg), as)

@@ -73,6 +73,14 @@ VEGO_386=1 go test ./vego -run TestBase64386 -count=1
 
 It runs a 386 helper in a 4G scope of its own, up to about 3 GB, twice. Run it after any change to an entry of `encoding/base64`, and on a new toolchain.
 
+The `[]rune(s)` and `string(rs)` conversions check their 32-bit allocation limits on `GOARCH=386`. `go test` checks the Z3 bounds on 386 sizes (`TestStringRuneEdges`); the edge against the runtime is run only when asked:
+
+```sh
+VEGO_386=1 go test ./vego -run TestRunes386 -count=1
+```
+
+It runs a 386 helper in a 4G scope of its own, up to about 3 GB, sequentially. Run it after any change to `vego/runes.go`, and on a new toolchain.
+
 `laas` must be built by a Go that is at least as new as the `go` command it finds when it runs. `go run` builds it with that same `go`, so the command above works on any toolchain. A `laas` binary built earlier by an older Go fails with errors about the standard library; rebuild it, or set `GOTOOLCHAIN` to the version that built it.
 
 ## Documentation
