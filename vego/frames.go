@@ -1433,10 +1433,11 @@ func holdsFollowCell(t types.Type, seen map[types.Type]bool) bool {
 	return false
 }
 
-// untouchedRow states that no cell of a GR layer's targets lay in the row
-// of home before the call, with what the layers before say of those cells.
-func (v *fnVerifier) untouchedRow(known *layer, home *logic.Term) (*logic.Term, []*logic.Term) {
-	var outside, facts []*logic.Term
+// untouchedRowWalk states that no cell of a GR layer's targets lay in the row
+// of home before the call, recording what the layers before say of those cells
+// into w.
+func (v *fnVerifier) untouchedRowWalk(w *rowWalk, known *layer, home *logic.Term) *logic.Term {
+	var outside []*logic.Term
 	for _, t := range known.apart {
 		for _, c := range t.cells {
 			// The run of an array of numbers or booleans holds no cell
@@ -1446,14 +1447,14 @@ func (v *fnVerifier) untouchedRow(known *layer, home *logic.Term) (*logic.Term, 
 				continue
 			}
 			pos := spans.ByteOf(c.region(), c.start(t.span.Base()))
-			in, more := v.rowAt(known.prev, home, t.ref, pos)
+			in := v.rowAtWalk(w, known.prev, home, t.ref, pos)
 			// What the separation of a listed footprint says of the cell,
 			// as unchanged states it where a footprint layer is read.
-			facts = append(append(facts, more...), v.reachApart(t.ref, pos))
+			w.facts = append(w.facts, v.reachApart(t.ref, pos))
 			outside = append(outside, logic.Not(in))
 		}
 	}
-	return logic.And(outside...), facts
+	return logic.And(outside...)
 }
 
 // comparesRefs reports whether a formula can tell references apart: it

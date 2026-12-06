@@ -65,6 +65,14 @@ VEGO_386=1 go test ./vego -run TestHex386 -count=1
 
 It runs a 386 helper in a 4G scope of its own, up to about 3 GB, twice. Run it after any change to that entry, and on a new toolchain.
 
+The entries of `encoding/base64` bound `EncodedLen` and `EncodeToString` by `(|src| + 2) / 3 * 4 <= MaxInt` on a 32-bit target, since `EncodedLen` wraps past `MaxInt32` at `1610612734` bytes. `go test` evaluates the requires at that edge with the sizes of `GOARCH=386` (`TestNarrowBase64Edge`); the edge against the runtime is run only when asked:
+
+```sh
+VEGO_386=1 go test ./vego -run TestBase64386 -count=1
+```
+
+It runs a 386 helper in a 4G scope of its own, up to about 3 GB, twice. Run it after any change to an entry of `encoding/base64`, and on a new toolchain.
+
 `laas` must be built by a Go that is at least as new as the `go` command it finds when it runs. `go run` builds it with that same `go`, so the command above works on any toolchain. A `laas` binary built earlier by an older Go fails with errors about the standard library; rebuild it, or set `GOTOOLCHAIN` to the version that built it.
 
 ## Documentation

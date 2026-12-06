@@ -3367,7 +3367,7 @@ A proof obligation that stops at a limit draws a message with the note. So does 
 A frame that stops at its limit draws no message. `vego` then proves the invariant as it would without the frame. When that proof stops at its limit too, the function counts a frame and a proof obligation at the same place. For `DropThenAnswer` in [What keeps it between boundaries](#what-keeps-it-between-boundaries), in a file `kept.go`, it prints:
 
 ```text
-kept.go:153:6: vego cost of DropThenAnswer: 20 problems, 6942121 resource units, 1081820 bytes, 1.96 s
+kept.go:153:6: vego cost of DropThenAnswer: 20 problems, 6942121 resource units, 1081256 bytes, 1.96 s
 	kept.go:155:2: 2 contradiction checks stopped at a limit
 	kept.go:155:2: 1 question that names what a frame lost stopped at a limit
 	kept.go:156:1: 1 proof obligation stopped at a limit
@@ -3963,6 +3963,11 @@ A method that writes panics when the buffer cannot grow to hold what it writes. 
 | `Bytes` of a `Buffer` | nothing more | <code>&#124;result&#124; = &#124;b&#124;</code>, and the result lies within `b` |
 | `Reset` | nothing more | <code>&#124;b'&#124; = 0</code> |
 | `Truncate(n)` of a `Buffer` | <code>0 <= n <= &#124;b&#124;</code> | <code>&#124;b'&#124; = n</code> |
+| `Read`, `ReadByte`, `ReadRune`, `UnreadByte`, `UnreadRune`, `ReadString` of a `Buffer` | nothing more | updates <code>&#124;b'&#124;</code> by the bytes read or unread; vouches for its error |
+| `ReadBytes` of a `Buffer` | <code>&#124;b&#124; + 65536</code> at most `MaxAlloc` and `MaxInt` | <code>&#124;b'&#124; = &#124;b&#124; - &#124;line&#124;</code>, fresh `line`, and vouches for `err` |
+| `Next(n)` of a `Buffer` | `0 <= n` | <code>&#124;b'&#124; = &#124;b&#124; - &#124;result&#124;</code>, and the result lies within `b` |
+| `Cap`, `Available` of a `Buffer` | nothing more | <code>result >= &#124;b&#124;</code> for `Cap`, `result >= 0` for `Available` |
+| `bytes.NewBufferString(s)` | nothing more | non-nil, fresh, and <code>&#124;result&#124; = &#124;s&#124;</code> |
 
 A bound such as `|b| <= 1000000` on the buffer and one on what is written is enough. When the bound is missing, the message says what is enough on the platform:
 
@@ -4046,10 +4051,9 @@ A buffer is not copied, as described in [Writing through a buffer](#writing-thro
 
 These methods have no shipped contract, and a call of one is reported:
 
-- the methods that read, such as `Read`, `ReadByte`, `ReadString`, and `Next`;
 - `ReadFrom` and `WriteTo`, which call through the reader or writer they are given;
-- `Cap`, `Available`, and `AvailableBuffer`, which speak of the capacity;
-- `bytes.NewBuffer` and `bytes.NewBufferString`, which take over memory they are given.
+- `(*strings.Builder).Cap` and `(*bytes.Buffer).AvailableBuffer`;
+- `bytes.NewBuffer`, which takes over the byte slice it is given.
 
 The contracts say how long a buffer is. They say nothing of what it holds.
 
@@ -8695,36 +8699,41 @@ The names in an entry are the parameter and result names from the function's sou
 
 `vego` includes contracts for these functions of the standard library:
 
-- `sort.Ints`, `sort.IntsAreSorted`, `sort.SearchInts`, `sort.Search`, `sort.Find`, `sort.Strings`
-- `strings.Contains`, `strings.HasPrefix`, `strings.HasSuffix`, `strings.Index`, `strings.LastIndex`, `strings.IndexByte`, `strings.LastIndexByte`, `strings.Cut`, `strings.TrimPrefix`, `strings.TrimSuffix`, `strings.TrimSpace`, `strings.Split`, `strings.Fields`, `strings.Join`, `strings.Replace`, `strings.ReplaceAll`, `strings.Repeat`, `strings.Count`, `strings.EqualFold`, `strings.ToUpper`, `strings.ToLower`, `strings.TrimLeft`, `strings.TrimRight`, `strings.SplitAfter`
-- `bytes.Contains`, `bytes.HasPrefix`, `bytes.HasSuffix`, `bytes.Index`, `bytes.LastIndex`, `bytes.IndexByte`, `bytes.LastIndexByte`, `bytes.Cut`, `bytes.TrimPrefix`, `bytes.TrimSuffix`, `bytes.TrimSpace`, `bytes.Equal`, `bytes.Join`, `bytes.Replace`, `bytes.ReplaceAll`, `bytes.Repeat`, `bytes.Count`, `bytes.EqualFold`
+- `sort.Ints`, `sort.IntsAreSorted`, `sort.SearchInts`, `sort.Search`, `sort.Find`, `sort.Strings`, `sort.Slice`, `sort.SliceStable`
+- `strings.Contains`, `strings.HasPrefix`, `strings.HasSuffix`, `strings.Index`, `strings.LastIndex`, `strings.IndexByte`, `strings.LastIndexByte`, `strings.IndexRune`, `strings.IndexAny`, `strings.ContainsRune`, `strings.ContainsAny`, `strings.Cut`, `strings.CutPrefix`, `strings.CutSuffix`, `strings.Trim`, `strings.TrimPrefix`, `strings.TrimSuffix`, `strings.TrimSpace`, `strings.TrimLeft`, `strings.TrimRight`, `strings.Split`, `strings.SplitN`, `strings.SplitAfter`, `strings.SplitAfterN`, `strings.Fields`, `strings.Join`, `strings.Replace`, `strings.ReplaceAll`, `strings.Repeat`, `strings.Count`, `strings.EqualFold`, `strings.ToUpper`, `strings.ToLower`, `strings.ToTitle`, `strings.NewReader`, and the methods `Read`, `Len`, `Size`, `ReadByte`, `ReadRune`, `UnreadByte`, and `UnreadRune` of `*strings.Reader`
+- `bytes.Contains`, `bytes.HasPrefix`, `bytes.HasSuffix`, `bytes.Index`, `bytes.LastIndex`, `bytes.IndexByte`, `bytes.LastIndexByte`, `bytes.IndexRune`, `bytes.IndexAny`, `bytes.ContainsRune`, `bytes.ContainsAny`, `bytes.Compare`, `bytes.Equal`, `bytes.Cut`, `bytes.CutPrefix`, `bytes.CutSuffix`, `bytes.Trim`, `bytes.TrimPrefix`, `bytes.TrimSuffix`, `bytes.TrimSpace`, `bytes.TrimLeft`, `bytes.TrimRight`, `bytes.Split`, `bytes.SplitN`, `bytes.SplitAfter`, `bytes.SplitAfterN`, `bytes.Fields`, `bytes.Join`, `bytes.Replace`, `bytes.ReplaceAll`, `bytes.Repeat`, `bytes.Count`, `bytes.EqualFold`, `bytes.ToUpper`, `bytes.ToLower`, `bytes.ToTitle`, `bytes.Clone`, and the methods `Read`, `Len`, `Size`, `ReadByte`, `ReadRune`, `UnreadByte`, and `UnreadRune` of `*bytes.Reader`
 - `strings.IndexFunc`, `strings.LastIndexFunc`, `strings.ContainsFunc`, `strings.FieldsFunc`, `strings.TrimFunc`, `strings.TrimLeftFunc`, `strings.TrimRightFunc`, `strings.Map`, and the `bytes` functions of the same names
-- `unicode/utf8.RuneCountInString`, `unicode/utf8.DecodeRuneInString`, `unicode/utf8.DecodeRune`, `unicode/utf8.AppendRune`, `unicode/utf8.RuneLen`, `unicode/utf8.ValidString`
-- `unicode.IsSpace`, `unicode.IsDigit`, `unicode.IsLetter`, `unicode.IsUpper`, `unicode.IsLower`, which say what they report for ASCII and for a value that is no character
-- `strconv.Itoa`, `strconv.Atoi`, `strconv.ParseInt`, `strconv.ParseUint`, `strconv.ParseBool`, `strconv.FormatInt`, `strconv.AppendInt`, `strconv.Quote`, `strconv.Unquote`
-- `math.Sqrt`, `math.Min`, `math.Max`, `math.Abs`, `math.Floor`, `math.Ceil`, `math.Trunc`, `math.Round`, `math.Pow`, `math.Mod`, `math.Log`, `math.Exp`, `math.Inf`, `math.NaN`, `math.IsNaN`, `math.IsInf`, which say only that they return and write nothing, since nothing can be stated of a float
-- the methods `Date`, `Year`, `Month`, `Day`, `Hour`, `Minute`, `Second`, `Nanosecond`, `Weekday`, `YearDay`, `Unix`, `UnixMilli`, `Add`, `AddDate`, `Sub`, `Before`, `After`, `Equal`, and `IsZero` of `time.Time`, `time.Now`, `time.Since`, `time.Until`, `time.Unix`, `time.Date`, and the methods `Seconds`, `Milliseconds`, and `Nanoseconds` of `time.Duration`
-- `os.Remove`, `os.Open`, `os.Create`, `os.WriteFile`, `os.MkdirAll`, `os.Getenv`, `os.LookupEnv`, `os.Getwd`, and the methods `Read`, `Write`, `WriteString`, and `Close` of `*os.File`, described in [Reading and writing files](#reading-and-writing-files)
-- `math/rand.Intn`, `math/rand.Int`
+- `unicode/utf8.RuneCount`, `unicode/utf8.RuneCountInString`, `unicode/utf8.DecodeRune`, `unicode/utf8.DecodeRuneInString`, `unicode/utf8.DecodeLastRune`, `unicode/utf8.DecodeLastRuneInString`, `unicode/utf8.EncodeRune`, `unicode/utf8.AppendRune`, `unicode/utf8.RuneLen`, `unicode/utf8.Valid`, `unicode/utf8.ValidString`, `unicode/utf8.ValidRune`
+- `unicode.IsSpace`, `unicode.IsDigit`, `unicode.IsLetter`, `unicode.IsUpper`, `unicode.IsLower`, `unicode.IsNumber`, `unicode.IsPrint`, `unicode.ToLower`, `unicode.ToUpper`, `unicode.Is`, `unicode.In`, which say what they report for ASCII and for a value that is no character
+- `strconv.Itoa`, `strconv.Atoi`, `strconv.ParseInt`, `strconv.ParseUint`, `strconv.ParseBool`, `strconv.ParseFloat`, `strconv.FormatInt`, `strconv.FormatUint`, `strconv.FormatBool`, `strconv.FormatFloat`, `strconv.AppendInt`, `strconv.AppendUint`, `strconv.AppendFloat`, `strconv.Quote`, `strconv.AppendQuote`, `strconv.Unquote`, `strconv.UnquoteChar`, `strconv.CanBackquote`
+- `math.Sqrt`, `math.Min`, `math.Max`, `math.Abs`, `math.Floor`, `math.Ceil`, `math.Trunc`, `math.Round`, `math.Pow`, `math.Mod`, `math.Log`, `math.Log10`, `math.Exp`, `math.Cos`, `math.Sin`, `math.Atan2`, `math.Cbrt`, `math.Modf`, `math.Copysign`, `math.Signbit`, `math.Inf`, `math.NaN`, `math.IsNaN`, `math.IsInf`, `math.Float64bits`, `math.Float64frombits`, `math.Float32bits`, `math.Float32frombits`, which say only that they return and write nothing, since nothing can be stated of a float
+- `math/big.NewInt`, and the methods `Int64`, `Uint64`, `IsInt64`, `IsUint64`, `Sign`, `BitLen`, `Cmp`, and `CmpAbs` of `*math/big.Int`
+- the methods `Date`, `Year`, `Month`, `Day`, `Hour`, `Minute`, `Second`, `Nanosecond`, `Weekday`, `YearDay`, `Unix`, `UnixMilli`, `UnixMicro`, `UnixNano`, `Add`, `AddDate`, `Sub`, `Before`, `After`, `Equal`, `IsZero`, `UTC`, `Local`, `Location`, `Zone`, `In`, `Truncate`, and `Round` of `time.Time`, `time.Now`, `time.Since`, `time.Until`, `time.Unix`, `time.Date`, `time.Parse`, `time.ParseInLocation`, `time.ParseDuration`, `time.Sleep`, `time.NewTimer`, `(*time.Timer).Stop`, `(*time.Timer).Reset` (with the state `ready` of `time.Timer`), and the methods `Hours`, `Minutes`, `Seconds`, `Milliseconds`, `Microseconds`, `Nanoseconds`, `Abs`, `Round`, `Truncate`, and `String` of `time.Duration`
+- `os.Exit`, `os.Remove`, `os.IsExist`, `os.IsNotExist`, `os.IsPermission`, `os.IsTimeout`, `os.Open`, `os.Create`, `os.WriteFile`, `os.ReadFile`, `os.ReadDir`, `os.MkdirAll`, `os.Getenv`, `os.LookupEnv`, `os.Getwd`, `os.Stat`, `os.Lstat`, and the methods `Read`, `Write`, `WriteString`, `Close`, `Name`, and `Stat` of `*os.File`, described in [Reading and writing files](#reading-and-writing-files)
+- `math/rand.Intn`, `math/rand.Int`, `math/rand.Int31`, `math/rand.Int31n`, `math/rand.Int63`, `math/rand.Int63n`, `math/rand.Uint32`, `math/rand.Uint64`, `math/rand.Float32`, `math/rand.Float64`
+- `errors.Join`
 - `fmt.Sprintf`, `fmt.Sprint`, `fmt.Sprintln`, `fmt.Printf`, `fmt.Print`, `fmt.Println`, `fmt.Fprintf`, `fmt.Fprint`, `fmt.Fprintln`, described in [Formatting and logging](#formatting-and-logging)
-- `io.NopCloser`, `io.LimitReader`, `io.TeeReader`, `io.MultiReader`, `io.MultiWriter`, `io.WriteString`, `io.ReadAll`, and `io/ioutil.ReadAll`, described in [Wrappers in package io](#wrappers-in-package-io) and [Inputs that end](#inputs-that-end)
+- `io.NopCloser`, `io.LimitReader`, `io.TeeReader`, `io.MultiReader`, `io.MultiWriter`, `io.WriteString`, `io.ReadAll`, `io.ReadFull`, `io.ReadAtLeast`, and `io/ioutil.ReadAll`, described in [Wrappers in package io](#wrappers-in-package-io) and [Inputs that end](#inputs-that-end)
+- `(embed.FS).ReadFile`, `(embed.FS).ReadDir`
 - `bufio.NewScanner` with `Scan`, `Text`, and `Err`; `bufio.NewReader` with `ReadByte`, `ReadRune`, `ReadString`, and `ReadBytes`; `bufio.NewWriter` with `Write`, `WriteString`, `WriteByte`, and `Flush`; and the states `ready` of `bufio.Scanner`, `bufio.Reader`, and `bufio.Writer`, described in [Wrappers of readers and writers](#wrappers-of-readers-and-writers)
-- the methods `Write`, `WriteString`, `WriteByte`, `WriteRune`, `Grow`, `Len`, `String`, and `Reset` of `*strings.Builder`, and the same with `Bytes` and `Truncate` of `*bytes.Buffer`, described in [Building text in a buffer](#building-text-in-a-buffer)
-- `log.Printf`, `log.Print`, `log.Println`, `log.New`, and the methods of `*log.Logger` of the same names, with the state `ready` of `log.Logger`, described in [Writing to a writer or a logger](#writing-to-a-writer-or-a-logger)
-- `path.Join`, `path.Clean`, `path.Dir`, `path.Base`, `path.Ext`, `path.IsAbs`, `path.Split`, `path/filepath.Join`, `path/filepath.Clean`, `path/filepath.Dir`, `path/filepath.Base`, `path/filepath.Ext`, `path/filepath.Rel`, `path/filepath.Split`. The bound `|result| <= |path| + 2` of `path/filepath.Clean` and `Dir` allows for Windows, where `Clean` can put `.\` before a path. It is read from the source for every system, and the tests check it on Unix only.
-- `regexp.Compile` and the methods `MatchString`, `Match`, `FindString`, and `FindStringSubmatch` of `*regexp.Regexp`, which say nothing of what matches
-- `(*net/http.Request).PathValue`, `(net/http.Header).Get` and `Set`, and `net/http.NewServeMux`
+- the methods `Write`, `WriteString`, `WriteByte`, `WriteRune`, `Grow`, `Len`, `String`, and `Reset` of `*strings.Builder`, `bytes.NewBufferString`, and the methods `Write`, `WriteString`, `WriteByte`, `WriteRune`, `Grow`, `Len`, `String`, `Bytes`, `Reset`, `Truncate`, `Read`, `ReadByte`, `ReadRune`, `UnreadByte`, `UnreadRune`, `ReadBytes`, `ReadString`, `Next`, `Cap`, and `Available` of `*bytes.Buffer`, described in [Building text in a buffer](#building-text-in-a-buffer)
+- `log.Printf`, `log.Print`, `log.Println`, `log.Fatal`, `log.Fatalf`, `log.Fatalln`, `log.New`, and the methods `Printf`, `Print`, and `Println` of `*log.Logger`, with the state `ready` of `log.Logger`, described in [Writing to a writer or a logger](#writing-to-a-writer-or-a-logger)
+- `path.Join`, `path.Clean`, `path.Dir`, `path.Base`, `path.Ext`, `path.IsAbs`, `path.Split`, `path/filepath.Join`, `path/filepath.Clean`, `path/filepath.Dir`, `path/filepath.Base`, `path/filepath.Ext`, `path/filepath.Rel`, `path/filepath.Split`, `path/filepath.IsAbs`, `path/filepath.FromSlash`, `path/filepath.ToSlash`, `path/filepath.IsLocal`, `path/filepath.Match`. The bound `|result| <= |path| + 2` of `path/filepath.Clean` and `Dir` allows for Windows, where `Clean` can put `.\` before a path. It is read from the source for every system, and the tests check it on Unix only.
+- `regexp.Compile`, `regexp.MustCompile`, `regexp.MustCompilePOSIX`, and the methods `MatchString`, `Match`, `FindString`, and `FindStringSubmatch` of `*regexp.Regexp`, which say nothing of what matches
+- `(*net/http.Request).PathValue`, `(*net/http.Request).Context`, `(net/http.Header).Get`, `Set`, and `Del`, `net/http.NewServeMux`, `net/http.StatusText`, `net/http.Error`, `net/http.NotFound`, and `(net/http.ResponseWriter).Header`, `WriteHeader`, and `Write`
+- `net.SplitHostPort`, `net.JoinHostPort`
+- `net/url.Parse`, `net/url.ParseRequestURI`, `net/url.QueryEscape`, `net/url.PathEscape`, `net/url.QueryUnescape`, `net/url.PathUnescape`, `(*net/url.URL).Query`, `(*net/url.URL).Hostname`, `(*net/url.URL).Port`, and `(net/url.Values).Get`
 - `mime.ParseMediaType`
-- `crypto/sha256.Sum256`, `crypto/md5.Sum`, and `encoding/hex.EncodeToString`, described in [Slices of an array](#slices-of-an-array)
-- the methods of `sync.Mutex` and `sync.RWMutex` that lock and unlock, `(*sync.Once).Do`, and `(*sync/atomic.Value).Load`, described in [Locks](#locks)
-- `context.WithoutCancel`
-- `encoding/json.Marshal`, `encoding/json.MarshalIndent`, `encoding/json.Unmarshal`, `(*encoding/json.Encoder).Encode`, `(*encoding/json.Encoder).SetEscapeHTML`, and `(*encoding/json.Decoder).Decode`, described in [Encoding and decoding JSON](#encoding-and-decoding-json)
+- `crypto/sha256.Sum256`, `crypto/md5.Sum`, `encoding/hex.EncodeToString`, the `Uint16`/`Uint32`/`Uint64`, `PutUint16`/`PutUint32`/`PutUint64`, and `AppendUint16`/`AppendUint32`/`AppendUint64` methods of `encoding/binary.LittleEndian` and `encoding/binary.BigEndian`, and the methods `EncodedLen`, `DecodedLen`, `Encode`, `EncodeToString`, `AppendEncode`, `Decode`, and `DecodeString` of `*encoding/base64.Encoding`
+- the methods of `sync.Mutex` and `sync.RWMutex` that lock and unlock, `(*sync.Once).Do`, `sync.NewCond`, `(*sync.Cond).Broadcast`, `(*sync.Cond).Signal` (with the state `used` of `sync.Cond`), `(*sync/atomic.Value).Load`, and the `Load`, `Store`, `Swap`, `CompareAndSwap`, and `Add` methods of `*sync/atomic.Bool`, `Int32`, `Int64`, `Uint32`, and `Uint64` (without `Add` on `Bool`), described in [Locks](#locks)
+- `context.Background`, `context.TODO`, `context.WithoutCancel`
+- `encoding/json.Marshal`, `encoding/json.MarshalIndent`, `encoding/json.Unmarshal`, `(*encoding/json.Encoder).Encode`, `(*encoding/json.Encoder).SetEscapeHTML`, `(*encoding/json.Decoder).Decode`, and the methods `String`, `Int64`, and `Float64` of `encoding/json.Number`, described in [Encoding and decoding JSON](#encoding-and-decoding-json)
 
-It also includes contracts for generic functions of `slices`, `maps`, and `cmp`, described in [Generic functions of other packages](#generic-functions-of-other-packages), and for `(io.Writer).Write`, `(io.Reader).Read`, `(io.StringWriter).WriteString`, `(io.Closer).Close`, `(context.Context).Err`, and `context.CancelFunc`, which are described in [Interfaces and function types of other packages](#interfaces-and-function-types-of-other-packages), and the state `closed` of `io.Closer`, described in [States of interface values](#states-of-interface-values).
+It also includes contracts for generic functions of `slices`, `maps`, and `cmp`, described in [Generic functions of other packages](#generic-functions-of-other-packages), for `(io.Writer).Write`, `(io.Reader).Read`, `(io.StringWriter).WriteString`, `(io.Closer).Close`, `(context.Context).Err`, `context.CancelFunc`, `(io/fs.DirEntry).Name`, `IsDir`, and `Type`, `(io/fs.FileMode).IsDir`, `IsRegular`, and `Type`, and `(io/fs.FileInfo).Name`, `Size`, `Mode`, `ModTime`, and `IsDir`, which are described in [Interfaces and function types of other packages](#interfaces-and-function-types-of-other-packages), and the state `closed` of `io.Closer`, described in [States of interface values](#states-of-interface-values).
 
 A function of package `bytes` with two slice parameters cannot be given one slice twice, or two slices that may share memory. `bytes.Equal(a, a)` is reported as `the slices passed to Equal as a and b may overlap`, as for any function with two slice parameters of one element type (see [Slices that share no memory](#slices-that-share-no-memory)).
 
-The contracts are in `vego/trusted/std` in the source of `laas`. They state only behaviour that the function's documentation promises, read from the documentation of the oldest Go that `laas` builds with. A clause that the documentation does not give, such as `fresh` of a result, a `requires` that keeps an allocation within bounds, or a claim under `vouches`, rests on reading the function's source, and the reason of the entry says what was read. The tests of `vego` check each contract against the real function. For a function that calls a function it is given, the tests also check that it calls it only with arguments that its contract under `calls` allows. The contracts of `strconv.Atoi`, `strconv.ParseInt`, `strconv.ParseUint`, `strconv.ParseBool`, `strconv.Unquote`, `path/filepath.Rel`, `regexp.Compile`, `(context.Context).Err`, and the functions of `os` that return an error vouch for their errors. For those, the tests also check that every error in the tree of a returned error has a type whose methods were read against what `vouches` claims. A contract for a method of an interface or a function type is tested against several implementations from the standard library, and against one that does at random everything the documentation of the type allows. An entry in your own file with the same key replaces the shipped contract. The entries of `(io.Writer).Write`, `(io.Reader).Read`, `(io.Closer).Close`, `(context.Context).Err`, and the methods of `net/http.ResponseWriter` are an exception: other shipped entries rest on them, so a replacement must be the shipped entry itself, as described in [The errors of Read and Write](#the-errors-of-read-and-write).
+The contracts are in `vego/trusted/std` in the source of `laas`. They state only behaviour that the function's documentation promises, read from the documentation of the oldest Go that `laas` builds with. A clause that the documentation does not give, such as `fresh` of a result, a `requires` that keeps an allocation within bounds, or a claim under `vouches`, rests on reading the function's source, and the reason of the entry says what was read. The tests of `vego` check each contract against the real function. For a function that calls a function it is given, the tests also check that it calls it only with arguments that its contract under `calls` allows. The contracts of `strconv`, `path/filepath`, `regexp`, `encoding/base64`, `encoding/json.Number`, `net/url`, `net.SplitHostPort`, `time`, `bytes`, `strings.Reader`, `(context.Context).Err`, and the functions of `os` that return an error vouch for their errors. For those, the tests also check that every error in the tree of a returned error has a type whose methods were read against what `vouches` claims. A contract for a method of an interface or a function type is tested against several implementations from the standard library, and against one that does at random everything the documentation of the type allows. An entry in your own file with the same key replaces the shipped contract. The entries of `(io.Writer).Write`, `(io.Reader).Read`, `(io.Closer).Close`, `(context.Context).Err`, `(io/fs.DirEntry).Name`, `IsDir`, and `Type`, `(io/fs.FileInfo).Name`, `Size`, `Mode`, `ModTime`, and `IsDir`, and the methods of `net/http.ResponseWriter` are an exception: other shipped entries rest on them, so a replacement must be the shipped entry itself, as described in [The errors of Read and Write](#the-errors-of-read-and-write).
 
 ### What the shipped contracts do not say
 
@@ -8743,14 +8752,11 @@ A shipped contract states only what the documentation of its function promises, 
 
 Some functions of the standard library have no shipped contract, because no true contract can be written yet:
 
-- `os.ReadFile` does not return for every input. See [Reading and writing files](#reading-and-writing-files).
-- `os.ReadDir` and `os.Stat` return values of `io/fs.DirEntry` and `io/fs.FileInfo`, whose methods have no contracts. `os.ReadDir` also collects every entry of a directory, which on a 32-bit target can be more than can be allocated.
+- `os.ReadFile` and `os.ReadDir` require the `inputs` declaration because a file or directory may not end or fit in memory on a 32-bit target. See [Inputs that end](#inputs-that-end).
 - `flag.Parse` can end the program.
 - `sort.SearchStrings` needs a sorted slice of strings, and a formula cannot say that.
-- `bytes.Split` and `bytes.Fields` return slices inside their argument, which a contract cannot say of every element.
-- The methods of `bytes.Buffer` and `strings.Builder` that read, `ReadFrom`, `WriteTo`, and the methods that speak of the capacity. See [Building text in a buffer](#building-text-in-a-buffer).
+- `ReadFrom`, `WriteTo`, `(*strings.Builder).Cap`, `(*bytes.Buffer).AvailableBuffer`, and `bytes.NewBuffer`. See [Building text in a buffer](#building-text-in-a-buffer).
 - `(*regexp.Regexp).FindStringIndex` names its result differently in different releases of Go.
-- `regexp.MustCompile` panics on a pattern that does not compile. Call `regexp.Compile` and handle its error.
 - `Add` and `Values` of `http.Header`. `Add` appends to the slice of a key, which may write the array of a slice that the header already holds, and `Values` returns such a slice.
 - The cookie functions of `net/http`, `http.Redirect`, and the methods of a request that read its body, such as `FormValue`.
 - `slices.BinarySearchFunc` means something only when the slice is in the order of its comparison function, which a contract cannot say. See [Sorting a slice of structs](#sorting-a-slice-of-structs).
@@ -10178,7 +10184,7 @@ inputs:
     a terabyte, and the program never writes a file it reads.
 ```
 
-`bytes` is the most that any one reader of your program yields before it ends, as `sizes` declares a memory: a whole number with B, KB, MB, GB, TB, KiB, MiB, GiB, or TiB. The `reason` says why your inputs end. The declaration is an assumption about what your files and peers hold, which `vego` cannot see. [What a proof assumes](#what-a-proof-assumes) states it in full. Without it, nothing in this section applies, and `os.ReadFile`, `io.ReadAll`, `ReadString`, `ReadBytes`, and `os.ReadDir` cannot be called.
+`bytes` is the most that any one reader of your program yields before it ends, as `sizes` declares a memory: a whole number with B, KB, MB, GB, TB, KiB, MiB, GiB, or TiB. The `reason` says why your inputs end. The declaration is an assumption about what your files and peers hold, which `vego` cannot see. [What a proof assumes](#what-a-proof-assumes) states it in full. Without it, nothing in this section applies, and `os.ReadFile`, `io.ReadAll`, `io.ReadFull`, `io.ReadAtLeast`, `ReadString`, `ReadBytes`, and `os.ReadDir` cannot be called.
 
 Packages built together must declare the same inputs, as they must declare the same memory. Two that differ are reported in every package built with both.
 
@@ -11479,6 +11485,8 @@ A proof by `vego` depends on the following assumptions. Each concerns something 
 | `held(m)`, `held(a.mu')` | the goroutine that runs the function holds the `sync.Mutex` or `sync.RWMutex`; `m` is a mutex or a pointer to one |
 | `rheld(rw)` | the goroutine holds a read lock on the `sync.RWMutex` |
 | `running(o)` | the goroutine is inside a call of `Do` on the `sync.Once` |
+| `used(c)` | `Broadcast` or `Signal` has been called on the `sync.Cond` `c` |
+| `ready(x)` | the `bufio.Scanner`, `bufio.Reader`, `bufio.Writer`, `log.Logger`, or `time.Timer` `x` was initialised by its constructor and is ready for its methods |
 | `closed(c)`, `closed(resp.Body')` | `Close` has been called on what the `io.Closer` `c` holds |
 | `name(x)` | the state `name` of the interface value `x`, declared with a `State` annotation or in the trust file |
 | `name(x, y)` | a predicate |
@@ -11490,7 +11498,7 @@ A proof by `vego` depends on the following assumptions. Each concerns something 
 | --- | --- |
 | `sizes: {memory: 256GB, reason: ...}` | The machines the program runs on never hold more of its data at once than `memory`. Sizes that grow from what exists are then proved to fit; sizes that a number gives are held against five times the memory. See [Bounding what grows](#bounding-what-grows). |
 | `isolated: {reason: ...}` | Every function and method of the package runs no code but what a call hands it. See [Isolated functions](#isolated-functions). |
-| `inputs: {bytes: 1TB, reason: ...}` | What the program reads ends after at most `bytes` through any one reader. Gives `ends(r)` and `unread(r)`, and the entries of `os.ReadFile`, `io.ReadAll`, `ReadString`, `ReadBytes`, and `os.ReadDir`. See [Inputs that end](#inputs-that-end). |
+| `inputs: {bytes: 1TB, reason: ...}` | What the program reads ends after at most `bytes` through any one reader. Gives `ends(r)` and `unread(r)`, and the entries of `os.ReadFile`, `io.ReadAll`, `io.ReadFull`, `io.ReadAtLeast`, `ReadString`, `ReadBytes`, and `os.ReadDir`. See [Inputs that end](#inputs-that-end). |
 | `rewinds: [r]` in an entry | The function may make the reader `r` yield again what it already yielded. Under `inputs`, verified code cannot call it. See [Readers that rewind](#readers-that-rewind). |
 
 ### Before and after

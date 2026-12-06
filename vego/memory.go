@@ -171,7 +171,7 @@ type layer struct {
 	// reading other rows needs; nil, the row is empty, as for a value whose
 	// methods write nothing behind their receiver.
 	emptied *logic.Term
-	defines func(alloc *logic.Term, pos spans.Byte) (*logic.Term, []*logic.Term)
+	defines func(w *rowWalk, alloc *logic.Term, pos spans.Byte) *logic.Term
 	// follows is set for a layer of the footprint region that a store into
 	// an owned field leaves (step 4 of ownership in source): a row that
 	// holds the owned field's cell now holds what the stored value's
@@ -184,7 +184,7 @@ type layer struct {
 type followLayer struct {
 	ref    *logic.Term
 	pos    spans.Byte
-	stored func(alloc *logic.Term, pos spans.Byte) (*logic.Term, []*logic.Term)
+	stored func(w *rowWalk, alloc *logic.Term, pos spans.Byte) *logic.Term
 }
 
 // target is a piece of memory that may be written: a stretch of positions in

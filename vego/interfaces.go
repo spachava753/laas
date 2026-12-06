@@ -262,7 +262,7 @@ func (v *fnVerifier) interfaceValue(e ast.Expr, want types.Type, st *state, guar
 		// writes of them is memory the function made, unless it is a
 		// pointer's.
 		keyAt(at, ghost)
-		var defines func(alloc *logic.Term, pos spans.Byte) (*logic.Term, []*logic.Term)
+		var defines func(w *rowWalk, alloc *logic.Term, pos spans.Byte) *logic.Term
 		if unseen {
 			// What a method nobody verified writes is not known, so the row
 			// of the new home is a row of which nothing is known: F18's
@@ -271,8 +271,8 @@ func (v *fnVerifier) interfaceValue(e ast.Expr, want types.Type, st *state, guar
 			// review of F39). Not the structural row, which is what verified
 			// methods were shown to write.
 			row := v.fresh("unseen row", logic.SeqOf(logic.SeqOf(logic.Bool)))
-			defines = func(alloc *logic.Term, pos spans.Byte) (*logic.Term, []*logic.Term) {
-				return logic.Select(logic.Select(row, alloc), pos.Term()), nil
+			defines = func(_ *rowWalk, alloc *logic.Term, pos spans.Byte) *logic.Term {
+				return logic.Select(logic.Select(row, alloc), pos.Term())
 			}
 			text := types.ExprString(ast.Unparen(e))
 			v.convertedAt[held.Name] = conversion{text: text, at: e.Pos(),
@@ -1040,9 +1040,10 @@ func (v *fnVerifier) placeFootprint(entry *state, T *funcInfo, kept value, from 
 		return
 	}
 	a, k := v.bound("a"), v.bound("k")
-	inside, facts := defines(a, spans.AnyByte(k))
-	cell, more := v.rowAt(entry.mem.region(footprintRegion, footprintSort), home(v.entry[T.receiver][0]), a, spans.AnyByte(k))
-	entry.assume(logic.Forall(a, logic.Forall(k, logic.Implies(inside, logic.And(append(append(facts, more...), cell)...)))))
+	w := newRowWalk()
+	inside := defines(w, a, spans.AnyByte(k))
+	cell := v.rowAtWalk(w, entry.mem.region(footprintRegion, footprintSort), home(v.entry[T.receiver][0]), a, spans.AnyByte(k))
+	entry.assume(logic.Forall(a, logic.Forall(k, logic.Implies(inside, logic.And(append(w.facts, cell)...)))))
 }
 
 // isBufioWriter reports whether t is *bufio.Writer (through aliases).

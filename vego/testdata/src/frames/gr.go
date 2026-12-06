@@ -217,3 +217,75 @@ func PushInLoopThenWrite(p *Pile, w io.Writer, b []byte, n int) {
 	}
 	w.Write(b)
 } // want `vego: postcondition may not hold: p\.items'\[0\] = 5`
+
+// ManyPushesThenWrite chains many GR growth layers before a footprint write:
+// rowAt must memoize layer/cell walks and untouchedRow so this stays polynomial
+// instead of recursing exponentially across the GR chain.
+//
+// @Requires p != nil And w != nil And |p.items| = 0
+// @Modifies p, w
+// @Ensures |p.items'| = 12 And p.items'[11] = 12
+func ManyPushesThenWrite(p *Pile, w io.Writer, b []byte) {
+	p.Push(1)
+	p.Push(2)
+	p.Push(3)
+	p.Push(4)
+	p.Push(5)
+	p.Push(6)
+	p.Push(7)
+	p.Push(8)
+	p.Push(9)
+	p.Push(10)
+	p.Push(11)
+	p.Push(12)
+	w.Write(b)
+}
+
+// ManyPushesThenWriteUnlisted chains the same GR layers and omits w from
+// Modifies: the memoized rowAt walk must still reject the unlisted footprint
+// write.
+//
+// @Requires p != nil And w != nil And |p.items| = 0
+// @Modifies p
+// @Ensures True
+func ManyPushesThenWriteUnlisted(p *Pile, w io.Writer, b []byte) {
+	p.Push(1)
+	p.Push(2)
+	p.Push(3)
+	p.Push(4)
+	p.Push(5)
+	p.Push(6)
+	p.Push(7)
+	p.Push(8)
+	p.Push(9)
+	p.Push(10)
+	p.Push(11)
+	p.Push(12)
+	w.Write(b) // want `Write may modify the footprint of w, which ManyPushesThenWriteUnlisted may not modify`
+}
+
+// ManyRefillsConverted chains 12 GR layers after converting p to a Sink:
+// every layer touches p (which lies in s's row), so the memoized walk must
+// still recognize that s.Put(9) may overwrite items[0].
+//
+// @Ensures r
+func ManyRefillsConverted() (r bool) {
+	p := &Pile{}
+	var s Sink = p
+	h := &Through{p: p}
+	refillThrough(h)
+	refillThrough(h)
+	refillThrough(h)
+	refillThrough(h)
+	refillThrough(h)
+	refillThrough(h)
+	refillThrough(h)
+	refillThrough(h)
+	refillThrough(h)
+	refillThrough(h)
+	refillThrough(h)
+	refillThrough(h)
+	items := p.items
+	s.Put(9)
+	return items[0] == 5 // want `vego: postcondition may not hold: r`
+}

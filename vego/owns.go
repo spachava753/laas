@@ -1080,37 +1080,35 @@ func (v *fnVerifier) collectValueFootprint(sink *state, mem memory, val value, f
 
 // evalFootprintNodes states that a cell lies in any of the pre-fetched
 // footprint nodes, without reading memory or mutating any state.
-func (v *fnVerifier) evalFootprintNodes(mem memory, nodes []footprintNode, alloc *logic.Term, pos spans.Byte) (*logic.Term, []*logic.Term) {
-	var cases, facts []*logic.Term
+func (v *fnVerifier) evalFootprintNodes(w *rowWalk, mem memory, nodes []footprintNode, alloc *logic.Term, pos spans.Byte) *logic.Term {
+	var cases []*logic.Term
 	for _, node := range nodes {
-		in, more := v.evalFootprintNode(mem, node, alloc, pos)
-		cases = append(cases, in)
-		facts = append(facts, more...)
+		cases = append(cases, v.evalFootprintNode(w, mem, node, alloc, pos))
 	}
-	return logic.Or(cases...), facts
+	return logic.Or(cases...)
 }
 
 // evalFootprintNode states that a cell lies in what a pre-fetched footprintNode
 // refers to: a slice's stretch, a map, a struct with what it owns, or an
 // interface value's row and (for a source owner or a stateful interface, matching
 // ownedParts) the states of what it holds.
-func (v *fnVerifier) evalFootprintNode(mem memory, node footprintNode, alloc *logic.Term, pos spans.Byte) (*logic.Term, []*logic.Term) {
+func (v *fnVerifier) evalFootprintNode(w *rowWalk, mem memory, node footprintNode, alloc *logic.Term, pos spans.Byte) *logic.Term {
 	switch node.kind {
 	case fpSlice:
-		return logic.And(logic.Lt(logic.IntLit(0), node.val[3]), logic.Eq(alloc, node.val[0]), node.span.HoldsByte(pos)), nil
+		return logic.And(logic.Lt(logic.IntLit(0), node.val[3]), logic.Eq(alloc, node.val[0]), node.span.HoldsByte(pos))
 	case fpMap:
-		return logic.And(logic.Not(isNilRef(node.val)), logic.Eq(alloc, node.val[0]), logic.Eq(pos.Term(), logic.IntLit(0))), nil
+		return logic.And(logic.Not(isNilRef(node.val)), logic.Eq(alloc, node.val[0]), logic.Eq(pos.Term(), logic.IntLit(0)))
 	case fpIface:
-		inRow, facts := v.rowAt(mem.region(footprintRegion, footprintSort), home(node.val[0]), alloc, pos)
+		inRow := v.rowAtWalk(w, mem.region(footprintRegion, footprintSort), home(node.val[0]), alloc, pos)
 		if v.hasStates(node.typ) || node.source {
 			// The states of what it holds lie at their own key (S0b of F34).
 			inRow = logic.Or(inRow, logic.Eq(alloc, skey(node.val[0])))
 		}
-		return logic.And(logic.Not(isNilRef(node.val)), inRow), facts
+		return logic.And(logic.Not(isNilRef(node.val)), inRow)
 	}
 	inStruct := logic.And(logic.Eq(alloc, node.val[0]), node.span.HoldsByte(pos))
-	owned, facts := v.evalFootprintNodes(mem, node.owned, alloc, pos)
-	return logic.And(logic.Not(isNilRef(node.val)), logic.Or(inStruct, owned)), facts
+	owned := v.evalFootprintNodes(w, mem, node.owned, alloc, pos)
+	return logic.And(logic.Not(isNilRef(node.val)), logic.Or(inStruct, owned))
 }
 
 // followStore leaves, after the function has converted an owner, a layer
@@ -1130,8 +1128,8 @@ func (v *fnVerifier) followStore(st *state, lv lvalue, val value) {
 		node = v.collectValueFootprint(st, snapshot, val, ft, map[types.Type]bool{}, true)
 	})
 	follow := &followLayer{ref: lv.ref, pos: spans.ByteOf(lv.cells[0].region(), lv.cells[0].start(lv.at)),
-		stored: func(alloc *logic.Term, pos spans.Byte) (*logic.Term, []*logic.Term) {
-			return v.evalFootprintNode(snapshot, node, alloc, pos)
+		stored: func(w *rowWalk, alloc *logic.Term, pos spans.Byte) *logic.Term {
+			return v.evalFootprintNode(w, snapshot, node, alloc, pos)
 		}}
 	next := v.fresh("mem'"+footprintRegion, footprintSort)
 	v.layers[next.Name] = &layer{prev: st.mem.region(footprintRegion, footprintSort), key: footprintRegion, growth: true, follows: follow}

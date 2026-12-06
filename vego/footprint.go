@@ -5,6 +5,7 @@ import (
 	"go/token"
 	"go/types"
 	"slices"
+	"strconv"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -174,6 +175,72 @@ func (v *fnVerifier) grow(st *state, bound, skipped *logic.Term) *layer {
 	return known
 }
 
+// rowKey identifies one layer/cell lookup within a rowAt walk so recursive
+// walks through untouchedRow, follows, and rowClaims emit each layer's facts
+// for a given (layer, home, alloc, pos) at most once.
+type rowKey struct {
+	layer string
+	home  string
+	alloc string
+	pos   string
+}
+
+// untouchedKey identifies one GR growth layer and home whose untouchedRow
+// conjunction has already been computed during the current rowAt walk.
+type untouchedKey struct {
+	layer string
+	home  string
+}
+
+// rowWalk holds the memo tables and collected facts of one top-level rowAt
+// walk. Without sharing seen and untouched across recursive rowAt calls, a
+// chain of k GR growth layers with m cells each recurses O((m+1)^k) times.
+type rowWalk struct {
+	seen      map[rowKey]bool
+	untouched map[untouchedKey]*logic.Term
+	facts     []*logic.Term
+}
+
+func newRowWalk() *rowWalk {
+	return &rowWalk{
+		seen:      map[rowKey]bool{},
+		untouched: map[untouchedKey]*logic.Term{},
+	}
+}
+
+// termKey returns an unambiguous canonical string for t, injective across Op,
+// Sort, Name, integer values, and Args.
+func termKey(t *logic.Term) string {
+	var b strings.Builder
+	appendTermKey(&b, t)
+	return b.String()
+}
+
+func appendTermKey(b *strings.Builder, t *logic.Term) {
+	b.WriteString(strconv.Itoa(int(t.Op)))
+	b.WriteByte('.')
+	b.WriteString(strconv.Itoa(int(t.Sort)))
+	b.WriteByte(':')
+	switch t.Op {
+	case logic.OpIntLit:
+		b.WriteString(t.Value().String())
+	case logic.OpConst, logic.OpBound, logic.OpPred:
+		b.WriteString(strconv.Itoa(len(t.Name)))
+		b.WriteByte('#')
+		b.WriteString(t.Name)
+	}
+	if len(t.Args) > 0 {
+		b.WriteByte('(')
+		for i, a := range t.Args {
+			if i > 0 {
+				b.WriteByte(',')
+			}
+			appendTermKey(b, a)
+		}
+		b.WriteByte(')')
+	}
+}
+
 // rowAt reads whether a cell is in the footprint at a home, in the rows
 // given, and returns with it what the layers of the footprint region say
 // of that very cell: each growth layer keeps it if its allocation is old
@@ -183,19 +250,28 @@ func (v *fnVerifier) grow(st *state, bound, skipped *logic.Term) *layer {
 // and pos may be bound variables, and the facts are then true for every
 // value of them, to be conjoined inside the quantifier.
 func (v *fnVerifier) rowAt(rows, home, alloc *logic.Term, cell spans.Byte) (*logic.Term, []*logic.Term) {
+	w := newRowWalk()
+	return v.rowAtWalk(w, rows, home, alloc, cell), w.facts
+}
+
+// rowAtWalk traverses the footprint layer and join DAG for (rows, home, alloc,
+// cell), deduplicating visited (layer, home, alloc, pos) keys in w.seen and
+// memoizing GR untouchedRow checks in w.untouched so chained layers stay
+// polynomial instead of recursing exponentially.
+func (v *fnVerifier) rowAtWalk(w *rowWalk, rows, home, alloc *logic.Term, cell spans.Byte) *logic.Term {
 	pos := cell.Term()
 	cellOf := func(t *logic.Term) *logic.Term {
 		return logic.Select(logic.Select(logic.Select(t, home), alloc), pos)
 	}
-	var facts []*logic.Term
-	seen := map[string]bool{}
+	homeK, allocK, posK := termKey(home), termKey(alloc), termKey(pos)
 	for pending := []*logic.Term{rows}; len(pending) > 0; {
 		at := pending[len(pending)-1]
 		pending = pending[:len(pending)-1]
-		if seen[at.Name] {
+		rk := rowKey{layer: at.Name, home: homeK, alloc: allocK, pos: posK}
+		if w.seen[rk] {
 			continue
 		}
-		seen[at.Name] = true
+		w.seen[rk] = true
 		// What a callee promised of a stretch of memory, at this cell: it
 		// lies in the row of one of the values it named.
 		for _, claim := range v.stretchClaims[at.Name] {
@@ -204,44 +280,39 @@ func (v *fnVerifier) rowAt(rows, home, alloc *logic.Term, cell spans.Byte) (*log
 			for _, y := range claim.ys {
 				options = append(options, logic.And(logic.Not(isNilRef(y.val)), logic.Select(logic.Select(logic.Select(at, logic.Select(homes, y.val[0])), alloc), pos)))
 			}
-			facts = append(facts, logic.Implies(held, logic.Or(options...)))
+			w.facts = append(w.facts, logic.Implies(held, logic.Or(options...)))
 		}
 		// What a callee promised of a row in this region, at this cell.
 		for _, claim := range v.rowClaims[at.Name] {
 			held := logic.And(claim.holds, logic.Eq(home, claim.home), cellOf(at))
-			options, known := v.newOrInParts(alloc, cell, claim.before, claim.ys, claim.yRows)
-			facts = append(facts, logic.Implies(held, options))
-			facts = append(facts, known...)
+			options := v.newOrInPartsWalk(w, alloc, cell, claim.before, claim.ys, claim.yRows)
+			w.facts = append(w.facts, logic.Implies(held, options))
 		}
 		switch {
 		case at.Name == entryRegion+footprintRegion:
 			// What existed on entry held only what existed on entry; a home
 			// made since has a footprint this row does not describe.
-			facts = append(facts, logic.Implies(logic.And(logic.Lt(home, v.entryBrk), cellOf(at)), logic.And(logic.Lt(logic.IntLit(0), alloc), logic.Lt(alloc, v.entryBrk))))
+			w.facts = append(w.facts, logic.Implies(logic.And(logic.Lt(home, v.entryBrk), cellOf(at)), logic.And(logic.Lt(logic.IntLit(0), alloc), logic.Lt(alloc, v.entryBrk))))
 			// No row holds a cell of a struct variable whose address is
 			// closed (K1).
 			if apart := v.apartFromClosed(alloc); apart != nil {
-				facts = append(facts, logic.Implies(cellOf(at), apart))
+				w.facts = append(w.facts, logic.Implies(cellOf(at), apart))
 			}
 		case v.layers[at.Name] != nil && v.layers[at.Name].follows != nil:
 			// A row that holds the owned field's cell follows what is
 			// stored there: the row of a converted owner grows with it.
 			known := v.layers[at.Name]
-			holds, more := v.rowAt(known.prev, home, known.follows.ref, known.follows.pos)
-			stored, more2 := known.follows.stored(alloc, cell)
-			facts = append(facts, more...)
-			facts = append(facts, more2...)
-			facts = append(facts, logic.Iff(cellOf(at), logic.Or(cellOf(known.prev), logic.And(holds, stored))))
+			holds := v.rowAtWalk(w, known.prev, home, known.follows.ref, known.follows.pos)
+			stored := known.follows.stored(w, alloc, cell)
+			w.facts = append(w.facts, logic.Iff(cellOf(at), logic.Or(cellOf(known.prev), logic.And(holds, stored))))
 			pending = append(pending, known.prev)
 		case v.layers[at.Name] != nil && v.layers[at.Name].emptied != nil:
 			known := v.layers[at.Name]
 			defined := logic.False()
 			if known.defines != nil {
-				var more []*logic.Term
-				defined, more = known.defines(alloc, cell)
-				facts = append(facts, more...)
+				defined = known.defines(w, alloc, cell)
 			}
-			facts = append(facts, logic.Implies(logic.Eq(home, known.emptied), logic.Iff(cellOf(at), defined)),
+			w.facts = append(w.facts, logic.Implies(logic.Eq(home, known.emptied), logic.Iff(cellOf(at), defined)),
 				logic.Implies(logic.Ne(home, known.emptied), logic.Iff(cellOf(at), cellOf(known.prev))))
 			pending = append(pending, known.prev)
 		case v.layers[at.Name] != nil:
@@ -253,33 +324,37 @@ func (v *fnVerifier) rowAt(rows, home, alloc *logic.Term, cell spans.Byte) (*log
 			// so only the rows of homes that existed keep their cells.
 			kept := logic.And(logic.Lt(alloc, known.bound), logic.Lt(home, known.bound))
 			if known.apart != nil {
-				untouched, more := v.untouchedRow(known, home)
-				facts = append(facts, more...)
+				uk := untouchedKey{layer: at.Name, home: homeK}
+				untouched, ok := w.untouched[uk]
+				if !ok {
+					untouched = v.untouchedRowWalk(w, known, home)
+					w.untouched[uk] = untouched
+				}
 				kept = logic.Or(kept, logic.And(logic.Lt(home, known.bound), untouched))
 			}
 			if known.skipped != nil {
 				kept = logic.Or(kept, known.skipped)
 			}
-			facts = append(facts, logic.Implies(kept, logic.Iff(cellOf(at), cellOf(known.prev))))
+			w.facts = append(w.facts, logic.Implies(kept, logic.Iff(cellOf(at), cellOf(known.prev))))
 			if known.after != nil {
-				facts = append(facts, logic.Implies(cellOf(at), logic.And(logic.Lt(logic.IntLit(0), alloc), logic.Lt(alloc, known.after))))
+				w.facts = append(w.facts, logic.Implies(cellOf(at), logic.And(logic.Lt(logic.IntLit(0), alloc), logic.Lt(alloc, known.after))))
 			}
 			// Nor does the row of a value the call made (K1).
 			if apart := v.apartFromClosed(alloc); apart != nil {
-				facts = append(facts, logic.Implies(logic.And(logic.Le(known.bound, home), cellOf(at)), apart))
+				w.facts = append(w.facts, logic.Implies(logic.And(logic.Le(known.bound, home), cellOf(at)), apart))
 			}
 			pending = append(pending, known.prev)
 		case v.joins[at.Name] != nil:
 			joined := v.joins[at.Name]
 			for i, alternative := range joined.alternatives {
-				facts = append(facts, logic.Implies(joined.which[i], logic.Iff(cellOf(at), cellOf(alternative))))
+				w.facts = append(w.facts, logic.Implies(joined.which[i], logic.Iff(cellOf(at), cellOf(alternative))))
 				pending = append(pending, alternative)
 			}
 		default:
 			panic(fmt.Sprintf("vego: internal error: the footprint region %s has no layer, join, or entry", at.Name))
 		}
 	}
-	return cellOf(rows), facts
+	return cellOf(rows)
 }
 
 // hasFootprint reports whether values of a type have a footprint: an
@@ -1435,16 +1510,20 @@ func (v *fnVerifier) newOrIn(alloc *logic.Term, pos spans.Byte, before *logic.Te
 // newOrInParts is newOrIn apart: the disjunction, and what rowAt says of
 // the cells it reads, which are facts.
 func (v *fnVerifier) newOrInParts(alloc *logic.Term, pos spans.Byte, before *logic.Term, ys []reached, rows *logic.Term) (*logic.Term, []*logic.Term) {
-	var options, facts []*logic.Term
+	w := newRowWalk()
+	return v.newOrInPartsWalk(w, alloc, pos, before, ys, rows), w.facts
+}
+
+func (v *fnVerifier) newOrInPartsWalk(w *rowWalk, alloc *logic.Term, pos spans.Byte, before *logic.Term, ys []reached, rows *logic.Term) *logic.Term {
+	var options []*logic.Term
 	if before != nil {
 		options = append(options, logic.Le(before, alloc))
 	}
 	for _, y := range ys {
-		cell, known := v.rowAt(rows, home(y.val[0]), alloc, pos)
-		facts = append(facts, known...)
+		cell := v.rowAtWalk(w, rows, home(y.val[0]), alloc, pos)
 		options = append(options, logic.And(logic.Not(isNilRef(y.val)), cell))
 	}
-	return logic.Or(options...), facts
+	return logic.Or(options...)
 }
 
 // stretchNewOrIn states newOrIn of every position of an allocation from lo
@@ -1559,16 +1638,16 @@ func (v *fnVerifier) withinOwned(sink *state, x, y reached) *logic.Term {
 // which stratification refuses, bytes.Buffer and strings.Builder grow
 // without a bound that can be stated, and types of the project own nothing
 // until ownership in source.
-func (v *fnVerifier) structuralFootprint(sink *state, mem memory, val value, t types.Type) func(alloc *logic.Term, pos spans.Byte) (*logic.Term, []*logic.Term) {
+func (v *fnVerifier) structuralFootprint(sink *state, mem memory, val value, t types.Type) func(w *rowWalk, alloc *logic.Term, pos spans.Byte) *logic.Term {
 	switch {
 	case sliceLike(t):
 		extent := v.extent(val, t)
-		return func(alloc *logic.Term, pos spans.Byte) (*logic.Term, []*logic.Term) {
-			return logic.And(logic.Lt(logic.IntLit(0), val[3]), logic.Eq(alloc, val[0]), extent.HoldsByte(pos)), nil
+		return func(_ *rowWalk, alloc *logic.Term, pos spans.Byte) *logic.Term {
+			return logic.And(logic.Lt(logic.IntLit(0), val[3]), logic.Eq(alloc, val[0]), extent.HoldsByte(pos))
 		}
 	case isMap(t):
-		return func(alloc *logic.Term, pos spans.Byte) (*logic.Term, []*logic.Term) {
-			return logic.And(logic.Not(isNilRef(val)), logic.Eq(alloc, val[0]), logic.Eq(pos.Term(), logic.IntLit(0))), nil
+		return func(_ *rowWalk, alloc *logic.Term, pos spans.Byte) *logic.Term {
+			return logic.And(logic.Not(isNilRef(val)), logic.Eq(alloc, val[0]), logic.Eq(pos.Term(), logic.IntLit(0)))
 		}
 	}
 	object, isPointer := pointee(t)
@@ -1576,8 +1655,8 @@ func (v *fnVerifier) structuralFootprint(sink *state, mem memory, val value, t t
 		// D5: Value-receiver struct converted by value freezes its direct and
 		// inline-struct interface fields in the interface box.
 		if structValueHasIfaceFields(t) {
-			return func(alloc *logic.Term, pos spans.Byte) (*logic.Term, []*logic.Term) {
-				return v.structValueIfaceFootprintAt(sink, mem, val, t, alloc, pos)
+			return func(w *rowWalk, alloc *logic.Term, pos spans.Byte) *logic.Term {
+				return v.structValueIfaceFootprintAt(w, sink, mem, val, t, alloc, pos)
 			}
 		}
 		return nil
@@ -1595,24 +1674,19 @@ func (v *fnVerifier) structuralFootprint(sink *state, mem memory, val value, t t
 				immut = v.collectImmutableIfaceFootprint(sink, mem, val, t, map[types.Type]bool{})
 			}
 		})
-		return func(alloc *logic.Term, pos spans.Byte) (*logic.Term, []*logic.Term) {
+		return func(w *rowWalk, alloc *logic.Term, pos spans.Byte) *logic.Term {
 			parts := []*logic.Term{logic.And(logic.Eq(alloc, val[0]), extent.HoldsByte(pos))}
-			var facts []*logic.Term
 			if len(owned) > 0 {
-				in, more := v.evalFootprintNodes(mem, owned, alloc, pos)
-				parts = append(parts, in)
-				facts = append(facts, more...)
+				parts = append(parts, v.evalFootprintNodes(w, mem, owned, alloc, pos))
 			}
 			if len(immut) > 0 {
-				in, more := v.evalFootprintNodes(mem, immut, alloc, pos)
-				parts = append(parts, in)
-				facts = append(facts, more...)
+				parts = append(parts, v.evalFootprintNodes(w, mem, immut, alloc, pos))
 			}
-			return logic.And(logic.Not(isNilRef(val)), logic.Or(parts...)), facts
+			return logic.And(logic.Not(isNilRef(val)), logic.Or(parts...))
 		}
 	}
-	return func(alloc *logic.Term, pos spans.Byte) (*logic.Term, []*logic.Term) {
-		return logic.And(logic.Not(isNilRef(val)), logic.Eq(alloc, val[0]), extent.HoldsByte(pos)), nil
+	return func(_ *rowWalk, alloc *logic.Term, pos spans.Byte) *logic.Term {
+		return logic.And(logic.Not(isNilRef(val)), logic.Eq(alloc, val[0]), extent.HoldsByte(pos))
 	}
 }
 
@@ -1684,12 +1758,12 @@ func (v *fnVerifier) immutableFieldsKept(st *state, before, after memory, ptr va
 
 // structValueIfaceFootprintAt states that a cell lies in the footprint or states
 // of a direct or inline-struct interface field of a struct value converted by value.
-func (v *fnVerifier) structValueIfaceFootprintAt(sink *state, mem memory, val value, t types.Type, alloc *logic.Term, pos spans.Byte) (*logic.Term, []*logic.Term) {
+func (v *fnVerifier) structValueIfaceFootprintAt(w *rowWalk, sink *state, mem memory, val value, t types.Type, alloc *logic.Term, pos spans.Byte) *logic.Term {
 	u, ok := types.Unalias(t).Underlying().(*types.Struct)
 	if !ok {
-		return logic.False(), nil
+		return logic.False()
 	}
-	var cases, facts []*logic.Term
+	var cases []*logic.Term
 	for i := range u.NumFields() {
 		ft := u.Field(i).Type()
 		lo, hi, has := fieldLeaves(t, i)
@@ -1698,14 +1772,12 @@ func (v *fnVerifier) structValueIfaceFootprintAt(sink *state, mem memory, val va
 		}
 		fval := val[lo:hi]
 		if isIface(ft) {
-			in, more := v.evalFootprintNode(mem, footprintNode{kind: fpIface, val: fval, typ: ft, source: false}, alloc, pos)
-			cases, facts = append(cases, in), append(facts, more...)
+			cases = append(cases, v.evalFootprintNode(w, mem, footprintNode{kind: fpIface, val: fval, typ: ft, source: false}, alloc, pos))
 		} else if _, isStruct := ft.Underlying().(*types.Struct); isStruct && structValueHasIfaceFields(ft) {
-			in, more := v.structValueIfaceFootprintAt(sink, mem, fval, ft, alloc, pos)
-			cases, facts = append(cases, in), append(facts, more...)
+			cases = append(cases, v.structValueIfaceFootprintAt(w, sink, mem, fval, ft, alloc, pos))
 		}
 	}
-	return logic.Or(cases...), facts
+	return logic.Or(cases...)
 }
 
 // ownsMemory reports whether a value of the type, or what a pointer of it
