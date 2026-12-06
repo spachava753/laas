@@ -222,7 +222,7 @@ func (v *fnVerifier) evalAs(e ast.Expr, want types.Type, st *state, guard []*log
 	if isIface(want) && !v.isNil(e) {
 		return v.interfaceValue(e, want, st, guard)
 	}
-	if types.IsInterface(want) && !isError(want) && !isIface(want) {
+	if isRealInterface(want) && !isError(want) && !isIface(want) {
 		v.unsupported(e.Pos(), typeClass(want), fmt.Sprintf("values of type %s are not supported%s", want, unsupportedHint(want)))
 	}
 	if !v.isNil(e) {
@@ -230,6 +230,9 @@ func (v *fnVerifier) evalAs(e ast.Expr, want types.Type, st *state, guard []*log
 		// that holds it (dyntypes.go). Its origin is not known: what its
 		// methods do is decided where the error is used.
 		if from := v.info.TypeOf(e); isError(want) && !isError(from) {
+			if hasTypeParam(from) {
+				v.unsupported(e.Pos(), rGenericTypeParam, fmt.Sprintf("converting a %s to error is not supported: values whose type mentions a type parameter cannot be converted to an interface yet", from))
+			}
 			return value{v.typedError(e, from, v.evalConverted(e, want, st, guard), st, guard)}
 		}
 		return v.eval(e, st, guard)
@@ -338,7 +341,7 @@ func hopsPointer(t types.Type, path []int) bool {
 // newObject creates a struct holding the given value in an allocation of its
 // own and returns the pointer to it.
 func (v *fnVerifier) newObject(st *state, t types.Type, val value) value {
-	ref := v.alloc(st, v.pass.TypesSizes.Sizeof(t) > 0)
+	ref := v.allocForType(st, t, false)
 	cells := ownPlace(v.cellsOf(t))
 	v.putIn(st, structOrNil(t), cells, ref, logic.IntLit(0), val)
 	v.noteBorn(st, ref, rowKeys(cells))
@@ -365,7 +368,7 @@ func (v *fnVerifier) addressOf(e ast.Expr, st *state, guard []*logic.Term) value
 		}
 		return v.arrayHeader(e, st, guard)
 	}
-	_, isStruct := v.info.TypeOf(e).Underlying().(*types.Struct)
+	_, isStruct := repType(v.info.TypeOf(e)).(*types.Struct)
 	single := boxable(v.info.TypeOf(e))
 	_, named := ast.Unparen(e).(*ast.Ident)
 	switch lv := v.place(e); {
@@ -399,7 +402,7 @@ func (v *fnVerifier) addressOf(e ast.Expr, st *state, guard []*logic.Term) value
 func (v *fnVerifier) unary(e *ast.UnaryExpr, st *state, guard []*logic.Term) value {
 	if e.Op == token.AND {
 		t := v.info.TypeOf(e.X)
-		_, isStruct := t.Underlying().(*types.Struct)
+		_, isStruct := repType(t).(*types.Struct)
 		if lit, ok := ast.Unparen(e.X).(*ast.CompositeLit); ok && isStruct {
 			return v.newObject(st, t, v.literal(lit, t, st, guard))
 		}
@@ -492,7 +495,7 @@ func (v *fnVerifier) binaryExpr(e *ast.BinaryExpr, st *state, guard []*logic.Ter
 		return same
 	}
 	if object, isPointer := pointee(v.info.TypeOf(e.X)); isPointer {
-		if v.pass.TypesSizes.Sizeof(object) == 0 {
+		if mayBeZeroSized(object) {
 			v.unsupported(e.Pos(), rOpPointer, "pointers to values of size zero may or may not be equal, so comparing them is not supported")
 		}
 		// Two pointers are equal when both are nil, or when they point to
@@ -705,7 +708,7 @@ func (v *fnVerifier) literal(e *ast.CompositeLit, t types.Type, st *state, guard
 	if isMap(t) {
 		return v.mapLiteral(e, t, st, guard)
 	}
-	switch u := t.Underlying().(type) {
+	switch u := repType(t).(type) {
 	case *types.Struct:
 		val := zeroValue(t)
 		for i, element := range e.Elts {
@@ -863,7 +866,7 @@ func (v *fnVerifier) callExpr(e *ast.CallExpr, st *state, guard []*logic.Term) v
 			}
 			return made
 		}
-		if _, isStruct := t.Underlying().(*types.Struct); !isStruct && !boxable(t) {
+		if _, isStruct := repType(t).(*types.Struct); !isStruct && !boxable(t) {
 			v.unsupported(e.Pos(), pointerClass(t), fmt.Sprintf("new(%s) is not supported; only structs, numbers, booleans, strings, slices, maps, pointers, interface values, errors, and functions can be pointed to", t))
 		}
 		// new takes a type, or a value to start from.
@@ -928,12 +931,12 @@ func (v *fnVerifier) makeSlice(e *ast.CallExpr, st *state, guard []*logic.Term) 
 // is, in the same regions of memory, since those do not depend on the names
 // of types or on tags.
 func sameValue(from, to types.Type) bool {
-	a, fromPointer := from.Underlying().(*types.Pointer)
-	b, toPointer := to.Underlying().(*types.Pointer)
+	a, fromPointer := repType(from).(*types.Pointer)
+	b, toPointer := repType(to).(*types.Pointer)
 	if fromPointer && toPointer {
-		return types.IdenticalIgnoreTags(a.Elem().Underlying(), b.Elem().Underlying())
+		return types.IdenticalIgnoreTags(repType(a.Elem()), repType(b.Elem()))
 	}
-	return types.IdenticalIgnoreTags(from.Underlying(), to.Underlying())
+	return types.IdenticalIgnoreTags(repType(from), repType(to))
 }
 
 // conversion evaluates T(x). Conversions between integers must fit the

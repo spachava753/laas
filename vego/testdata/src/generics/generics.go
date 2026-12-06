@@ -434,7 +434,7 @@ func CallsLocal(x int) (r int) {
 // Annotated is a generic function of this package with annotations.
 //
 // @Ensures r = x
-func Annotated[E any](x E) (r E) { return x } // want `generic functions are not supported yet`
+func Annotated[E any](x E) (r E) { return x }
 
 // CallsAnnotated calls it.
 //
@@ -444,11 +444,11 @@ func CallsAnnotated(x int) (r int) {
 }
 
 // Wrap is generic and calls a generic function with its own type
-// parameter, which is never verified.
+// parameter, which is refused until generic calls are supported.
 //
 // @Ensures True
-func Wrap[T comparable](xs []T, x T) (r int) { // want `generic functions are not supported yet`
-	return genericslib.Find(xs, x)
+func Wrap[T comparable](xs []T, x T) (r int) {
+	return genericslib.Find(xs, x) // want `calls to generic functions are not supported yet`
 }
 
 // Nested hands over a literal that hands over another.

@@ -1433,9 +1433,16 @@ func (pv *pkgVerifier) handedCode(call *ast.CallExpr, sig *types.Signature, entr
 	// through its constraint, through an interface, or by reflection,
 	// unless the entry claims under asserts that it runs none.
 	if made := pv.instanceOf[pv.staticCalleeAt(call)]; made != nil && !(verifiedNode && errorsErrMethods(made.origin) != nil) {
-		params := made.origin.Type().(*types.Signature).TypeParams()
+		originSig := made.origin.Type().(*types.Signature)
+		params := originSig.TypeParams()
+		if params.Len() == 0 {
+			params = originSig.RecvTypeParams()
+		}
 		claimed := typeParamClaims(entry, made.origin)
 		for i, t := range made.targs {
+			if i >= params.Len() {
+				break
+			}
 			if claimed[params.At(i)] {
 				continue
 			}

@@ -12,11 +12,12 @@ import (
 type Sort int
 
 // The sorts of the logic. Integers are mathematical (unbounded) integers.
-// Float and Err are opaque. A float has no known properties at all. Of an
-// error the logic knows its identity, so two errors are equal when they are
-// the same error, and whether it is nil, which is equality with the nil
-// error. A Ref is the identity of an object in memory; the logic treats it
-// as a number, and nil is zero.
+// Float, Err, and Param are opaque. A float has no known properties at all. Of
+// an error the logic knows its identity, so two errors are equal when they are
+// the same error, and whether it is nil, which is equality with the nil error.
+// A Ref is the identity of an object in memory; the logic treats it as a
+// number, and nil is zero. Param is an opaque value of a Go type parameter,
+// with no cardinality assumption (it may have only one value, as struct{} does).
 //
 // A sequence sort is its element sort plus seqStep for each level, so
 // sequences nest to any depth: a sequence of integers models a slice or a
@@ -28,11 +29,13 @@ const (
 	Float
 	Err
 	Ref
+	Param
 	seqStep
 
 	IntSeq   = Int + seqStep
 	BoolSeq  = Bool + seqStep
 	FloatSeq = Float + seqStep
+	ParamSeq = Param + seqStep
 )
 
 // IsSeq reports whether the sort is a sequence sort.
@@ -53,7 +56,7 @@ func (s Sort) String() string {
 	if s.IsSeq() {
 		return "[]" + s.Elem().String()
 	}
-	return [...]string{"int", "bool", "float", "error", "pointer"}[s]
+	return [...]string{"int", "bool", "float", "error", "pointer", "value"}[s]
 }
 
 // Op identifies the head symbol of a term.
@@ -82,7 +85,7 @@ const (
 	OpIsNil    // IsNil(err): whether an error value is nil
 	OpIs       // Is(err, target): whether errors.Is(err, target) reports true
 	OpErrRef   // ErrRef(err): the reference at which the type and value an error holds are read
-	OpKey      // Key(seq): a number that identifies a sequence by its contents
+	OpKey      // Key(x): a number that identifies a sequence by its contents or a Param value by identity
 	OpPair     // Pair(ref, at): a pointer, which only ever occurs as an operand of RefEq
 	OpFuncVal  // FuncVal(ref): a function value, which only ever occurs as an operand of RefEq
 	OpIfaceVal // IfaceVal(ref): an interface value, which only ever occurs as an operand of RefEq

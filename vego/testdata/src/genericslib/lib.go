@@ -108,10 +108,10 @@ func Keep[T any](x T) *T { return &x }
 // parameter under asserts.
 func Count[E any](s []E) int { return len(s) }
 
-// Verified has annotations, but is generic, so it cannot be verified.
+// Verified has annotations and is verified parametrically.
 //
 // @Ensures r = x
-func Verified[E any](x E) (r E) { return x } // want `generic functions are not supported yet`
+func Verified[E any](x E) (r E) { return x }
 
 // Unentered has no entry.
 func Unentered[E any](x E) E { return x }

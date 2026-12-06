@@ -572,8 +572,10 @@ func (v *fnVerifier) forget(st *state, eff *effects) *state {
 			ref := v.fresh(variable.Name(), logic.Ref)
 			head.vals[variable] = value{ref, logic.IntLit(0)}
 			made := logic.And(logic.Lt(logic.IntLit(0), ref), logic.Lt(ref, head.brk))
-			if v.pass.TypesSizes.Sizeof(variable.Type()) > 0 {
+			if !mayBeZeroSized(variable.Type()) {
 				made = logic.And(logic.Le(st.brk, ref), logic.Lt(ref, head.brk))
+			} else if sz := v.noteSizeTerm(head, variable.Type()); sz.Op == logic.OpConst {
+				made = logic.And(made, logic.Implies(logic.Lt(logic.IntLit(0), sz), logic.Le(st.brk, ref)))
 			}
 			head.assume(logic.Or(logic.Eq(ref, before[0]), made))
 			continue
@@ -587,11 +589,15 @@ func (v *fnVerifier) forget(st *state, eff *effects) *state {
 			// A slice that is only appended to is still in its old array,
 			// or in one created since.
 			inOld := logic.And(logic.Eq(now[0], before[0]), logic.Eq(now[1], before[1]), logic.Eq(now[3], before[3]), logic.Le(before[2], now[2]))
+			elem := elemType(variable.Type())
 			inNew := logic.And(logic.Le(st.brk, now[0]), logic.Eq(now[1], logic.IntLit(0)))
-			if v.pass.TypesSizes.Sizeof(elemType(variable.Type())) == 0 {
+			if mayBeZeroSized(elem) {
 				// An array of elements without size has no identity:
 				// it may be where anything else is.
 				inNew = logic.Eq(now[1], logic.IntLit(0))
+				if sz := v.noteSizeTerm(head, elem); sz.Op == logic.OpConst {
+					inNew = logic.And(inNew, logic.Implies(logic.Lt(logic.IntLit(0), sz), logic.Le(st.brk, now[0])))
+				}
 			}
 			head.assume(logic.Or(inOld, inNew))
 		}
@@ -703,8 +709,10 @@ func (v *fnVerifier) forget(st *state, eff *effects) *state {
 			regions[key].targets = append(regions[key].targets, footprints...)
 		}
 	}
+	var loopWrittenKeys []string
 	for _, key := range slices.Sorted(maps.Keys(regions)) {
 		written := regions[key]
+		loopWrittenKeys = append(loopWrittenKeys, key)
 		sort := logic.SeqOf(logic.SeqOf(written.sort))
 		if written.flat {
 			sort = logic.SeqOf(written.sort)
@@ -721,6 +729,7 @@ func (v *fnVerifier) forget(st *state, eff *effects) *state {
 		v.layers[forgotten.Name] = known
 		head.mem[key] = forgotten
 	}
+	v.havocOverlapping(head, loopWrittenKeys, nil)
 	// What an owner held in a variable the loop does not assign owns grows
 	// only by what the loop creates, since every call that changes it
 	// does; with the owner's struct forgotten, this is what keeps its

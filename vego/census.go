@@ -82,6 +82,7 @@ const (
 	rGenericHanded         refusal = "generic:as-value"
 	rGenericTypeArgs       refusal = "generic:type-args"
 	rGenericTypeParam      refusal = "generic:type-param"
+	rGenericConstraint     refusal = "generic:constraint"
 	rAddrField             refusal = "address-of:field"
 	rAddrElement           refusal = "address-of:element"
 	rAddrGlobal            refusal = "address-of:global"
@@ -256,6 +257,7 @@ var refusalClasses = map[refusal]string{
 	rGenericHanded:         "a generic function used as a value or handed over (item 10)",
 	rGenericTypeArgs:       "a call of a generic function with type arguments its entry does not cover (item 10)",
 	rGenericTypeParam:      "a value whose type is a type parameter (item 10)",
+	rGenericConstraint:     "a generic function or type whose type parameter constraint is a union or carries methods (item 10)",
 	rAddrField:             "&s.f of a number, a boolean, or a string, or a pointer method called on such a field (item 7, interior pointers)",
 	rAddrElement:           "&xs[i] or &a[i] of a number, a boolean, or a string, or a pointer method called on such an element (item 7, interior pointers)",
 	rAddrGlobal:            "&g of a package-level variable, or a pointer method called on one (item 7, interior pointers)",
@@ -909,7 +911,7 @@ type censusEvent struct {
 
 // censusFatal holds the classes after which an attempt cannot be helped by
 // a stub: a body in type parameters and the bound on paths.
-var censusFatal = map[refusal]bool{rGenericDeclared: true, rPaths: true, rFacts: true}
+var censusFatal = map[refusal]bool{rGenericDeclared: true, rGenericConstraint: true, rPaths: true, rFacts: true}
 
 // censusMaxAttempts bounds the attempts of one function, and
 // censusBranches the branches of all of them together.

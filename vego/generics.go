@@ -239,33 +239,13 @@ func throughTypeParam(what string, t types.Type, steps []logic.Step, isState fun
 }
 
 // coreType returns the underlying type of a type, and of a type parameter
-// the one underlying type that every type of its constraint has, or nil.
+// the one methodless underlying type that every type of its constraint has,
+// or nil (D4, Q4).
 func coreType(t types.Type) types.Type {
-	param, ok := types.Unalias(t).(*types.TypeParam)
-	if !ok {
-		return t.Underlying()
+	if _, ok := types.Unalias(t).(*types.TypeParam); ok {
+		return methodlessCoreType(t)
 	}
-	iface, ok := param.Constraint().Underlying().(*types.Interface)
-	if !ok {
-		return nil
-	}
-	var core types.Type
-	for embedded := range iface.EmbeddedTypes() {
-		var terms []*types.Term
-		if union, isUnion := embedded.(*types.Union); isUnion {
-			terms = slices.Collect(union.Terms())
-		} else {
-			terms = []*types.Term{types.NewTerm(false, embedded)}
-		}
-		for _, term := range terms {
-			u := coreType(term.Type())
-			if u == nil || (core != nil && !types.Identical(core, u)) {
-				return nil
-			}
-			core = u
-		}
-	}
-	return core
+	return t.Underlying()
 }
 
 // strictlyComparable reports whether == on values of a type never panics:

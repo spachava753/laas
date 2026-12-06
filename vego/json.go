@@ -235,6 +235,9 @@ func jsonPlainReason(pkg *types.Package, sizes types.Sizes, t types.Type, name s
 
 // jsonWalkWith is jsonPlainReason with a table of weights.
 func jsonWalkWith(wt jsonWeightTable, pkg *types.Package, sizes types.Sizes, t types.Type, name string) (string, *jsonWalk) {
+	if hasTypeParam(t) {
+		return fmt.Sprintf("%s has type %s, which mentions a type parameter and may be instantiated with a type whose methods encoding/json would call", name, types.TypeString(t, types.RelativeTo(pkg))), nil
+	}
 	w := &jsonWalk{wt: wt, pkg: pkg, sizes: sizes}
 	top := &jsonGroup{}
 	w.groups = append(w.groups, top)

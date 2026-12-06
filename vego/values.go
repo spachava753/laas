@@ -22,7 +22,7 @@ func isSlice(t types.Type) bool {
 	if t == nil {
 		return false
 	}
-	_, ok := t.Underlying().(*types.Slice)
+	_, ok := repType(t).(*types.Slice)
 	return ok
 }
 
@@ -34,7 +34,7 @@ func isFunc(t types.Type) bool {
 	if t == nil {
 		return false
 	}
-	sig, ok := t.Underlying().(*types.Signature)
+	sig, ok := repType(t).(*types.Signature)
 	return ok && sig.TypeParams() == nil && sig.RecvTypeParams() == nil
 }
 
@@ -47,7 +47,7 @@ func isFunc(t types.Type) bool {
 // reference that is not zero, even for a nil pointer, as in Go; converting
 // one interface value to another keeps the reference.
 func isIface(t types.Type) bool {
-	if t == nil || isError(t) {
+	if t == nil || isError(t) || isTypeParam(t) {
 		return false
 	}
 	u, ok := t.Underlying().(*types.Interface)
@@ -220,13 +220,13 @@ func holdsCodeRef(t types.Type) bool {
 }
 
 func isString(t types.Type) bool {
-	basic, ok := t.Underlying().(*types.Basic)
+	basic, ok := repType(t).(*types.Basic)
 	return ok && basic.Info()&types.IsString != 0
 }
 
 // isBool reports whether a type is a boolean type.
 func isBool(t types.Type) bool {
-	basic, ok := t.Underlying().(*types.Basic)
+	basic, ok := repType(t).(*types.Basic)
 	return ok && basic.Info()&types.IsBoolean != 0
 }
 

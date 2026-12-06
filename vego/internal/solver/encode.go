@@ -210,6 +210,12 @@ func (e *encoder) sort(s logic.Sort) string {
 	case s == logic.Float:
 		name = "Float"
 		e.out.WriteString("(declare-sort Float 0)\n")
+	case s == logic.Param:
+		name = "Param"
+		// Param has no cardinality >= 2 axiom: a Go type parameter may
+		// instantiate to a zero-sized type such as struct{}, which has only
+		// one value.
+		e.out.WriteString("(declare-sort Param 0)\n")
 	case s == logic.Err:
 		name = "Err"
 		// Some error is not nil. Without that fact a model could have
@@ -328,11 +334,13 @@ func (e *encoder) remark(name string) {
 // written once the problem is complete; see keyFacts.
 func (e *encoder) key(b *strings.Builder, t *logic.Term) {
 	s := plain(t.Args[0].Sort)
-	if s.Elem().IsSeq() {
+	if s.IsSeq() && s.Elem().IsSeq() {
 		fault("a key of a sequence of sequences, %v", s)
 	}
 	sort := e.sort(s)
-	e.tellsApart = true
+	if s.IsSeq() {
+		e.tellsApart = true
+	}
 	if !e.keyed[s] {
 		e.keyed[s] = true
 		fmt.Fprintf(&e.out, "(declare-fun %s.key (%s) Int)\n", sort, sort)
@@ -366,6 +374,11 @@ func (e *encoder) keyFacts() {
 	for i, a := range e.keys {
 		for _, b := range e.keys[i+1:] {
 			if a.sort != b.sort {
+				continue
+			}
+			if a.sort == "Param" {
+				fmt.Fprintf(&e.out, "(assert (= (= (%[1]s.key %[2]s) (%[1]s.key %[3]s)) (= %[2]s %[3]s)))\n",
+					a.sort, a.name, b.name)
 				continue
 			}
 			j := e.name("j")
@@ -799,7 +812,7 @@ func checkSorts(t *logic.Term) {
 	case logic.OpErrRef:
 		ok = arity(1) && t.Sort == logic.Ref && t.Args[0].Sort == logic.Err
 	case logic.OpKey:
-		ok = arity(1) && numeric(t) && t.Args[0].Sort.IsSeq()
+		ok = arity(1) && numeric(t) && (t.Args[0].Sort.IsSeq() || t.Args[0].Sort == logic.Param)
 	case logic.OpIte:
 		ok = arity(3) && t.Args[0].Sort == logic.Bool && is(t.Args[1], t.Sort) && is(t.Args[2], t.Sort)
 	case logic.OpEq:

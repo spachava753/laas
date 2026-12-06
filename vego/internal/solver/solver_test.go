@@ -212,6 +212,18 @@ func (m model) eval(t *logic.Term) int64 {
 	case logic.OpLen:
 		return m.seq(t.Args[0]).length
 	case logic.OpKey:
+		if t.Args[0].Sort == logic.Param {
+			// An injective numbering of Param values into Int, varied by
+			// relation so no specific constant value is assumed.
+			v := arg(0)
+			switch m.relation {
+			case 0:
+				return v*3 + 7
+			case 1:
+				return -v - 2
+			}
+			return v
+		}
 		return m.key(m.seq(t.Args[0]))
 	case logic.OpSelect:
 		return m.seq(t.Args[0]).at(arg(1))
@@ -339,6 +351,7 @@ type generator struct {
 	// over all integers. Bound variables are then named by how deeply they
 	// are nested, so that quantifiers side by side share a name.
 	wide   bool
+	param  bool
 	nested int
 }
 
@@ -378,6 +391,67 @@ func (g *generator) failure(depth int) *logic.Term {
 		return logic.Select(logic.Store(memory, g.ref(), g.failure(depth-1)), g.ref())
 	}
 	return logic.Const([]string{"e", "f"}[g.rng.IntN(2)], logic.Err)
+}
+
+// paramTerm picks an opaque type-parameter value: a named constant, a read
+// from a Param sequence, or an ite.
+func (g *generator) paramTerm(depth int) *logic.Term {
+	if depth > 0 && g.rng.IntN(4) == 0 {
+		return logic.Ite(g.formula(0), g.paramTerm(depth-1), g.paramTerm(depth-1))
+	}
+	if depth > 0 && g.rng.IntN(3) == 0 {
+		seq := logic.Const("P", logic.ParamSeq)
+		if g.rng.IntN(2) == 0 {
+			seq = logic.Store(seq, g.intTerm(0), g.paramTerm(depth-1))
+		}
+		return logic.Select(seq, g.intTerm(0))
+	}
+	return logic.Const([]string{"pa", "pb", "pz"}[g.rng.IntN(3)], logic.Param)
+}
+
+// paramFormula generates formulas exercising Param equality, cardinality-1
+// safety, Param sequences, and injective Param.key.
+func (g *generator) paramFormula(depth int) *logic.Term {
+	switch g.rng.IntN(7) {
+	case 0:
+		return logic.Eq(g.paramTerm(depth), g.paramTerm(depth))
+	case 1:
+		a, b := g.paramTerm(depth), g.paramTerm(depth)
+		return logic.Iff(logic.Eq(logic.Key(a), logic.Key(b)), logic.Eq(a, b))
+	case 2:
+		a, b := g.paramTerm(0), g.paramTerm(0)
+		return logic.Eq(logic.Key(a), logic.Key(b))
+	case 3:
+		i, j := g.intTerm(0), g.intTerm(0)
+		w := g.paramTerm(0)
+		seq := logic.Const("P", logic.ParamSeq)
+		written := logic.Store(seq, i, w)
+		fact := logic.Eq(logic.Select(written, j), w)
+		if g.rng.IntN(2) == 0 {
+			return logic.Implies(logic.Eq(i, j), fact)
+		}
+		return fact
+	case 4:
+		i, j := g.intTerm(0), g.intTerm(0)
+		w := g.paramTerm(0)
+		seq := logic.Const("P", logic.ParamSeq)
+		written := logic.Store(seq, i, w)
+		fact := logic.Eq(logic.Select(written, j), logic.Select(seq, j))
+		if g.rng.IntN(2) == 0 {
+			return logic.Implies(logic.Ne(i, j), fact)
+		}
+		return fact
+	case 5:
+		// Cardinality-1 probe: true when |Param| == 1 (struct{}), false when
+		// |Param| >= 2. A sound prover must never prove its negation.
+		a, b := g.paramTerm(0), g.paramTerm(0)
+		return logic.Ne(a, b)
+	}
+	// Map-like lookup indexed by Key(Param).
+	keys := logic.Const("H", logic.BoolSeq)
+	a, b := g.paramTerm(0), g.paramTerm(0)
+	written := logic.Store(keys, logic.Key(a), logic.True())
+	return logic.Implies(logic.Eq(a, b), logic.Select(written, logic.Key(b)))
 }
 
 // errorOverWrite says whether an error read from memory after a write is nil:
@@ -488,6 +562,9 @@ func (g *generator) intTerm(depth int) *logic.Term {
 
 func (g *generator) formula(depth int) *logic.Term {
 	if depth <= 0 || g.rng.IntN(3) == 0 {
+		if g.param {
+			return g.paramFormula(depth)
+		}
 		if g.wide {
 			switch g.rng.IntN(13) {
 			case 12:
@@ -806,12 +883,19 @@ func models() (small, large []model) {
 			ints: map[string]int64{
 				"x": x, "y": y, "z": z, "p": shape % 2,
 				"e": int64(rng.IntN(3)), "f": int64(rng.IntN(3)), "r": int64(rng.IntN(3)), "s": int64(rng.IntN(3)),
+				// Half of models give Param cardinality 1 (all 0, like struct{}),
+				// half give cardinality 3 so proofs must hold for both.
+				"pa": (shape % 2) * int64(rng.IntN(3)),
+				"pb": (shape % 2) * int64(rng.IntN(3)),
+				"pz": 0,
 			},
 			seqs: map[string]seqValue{
 				"A": {shape % 4, func(i int64) int64 { return (shape%3 + i*i) % 3 }},
 				"B": {second % 4, func(i int64) int64 { return (second/4 + i*i*(second%2+1)) % 3 }},
 				// The errors in memory, of which those numbered zero are nil.
 				"E": {3, func(i int64) int64 { return (errs + i*i) % 3 }},
+				"P": {3, func(i int64) int64 { return (shape % 2) * ((errs + i) % 3) }},
+				"H": {3, func(i int64) int64 { return (shape + i) % 2 }},
 			},
 			keys: map[string]int64{},
 			maps: map[string]func(int64) seqValue{"M": func(r int64) seqValue {
@@ -907,6 +991,7 @@ func TestProveIsSound(t *testing.T) {
 	tests := []struct {
 		name     string
 		wide     bool
+		param    bool
 		seed     uint64
 		problems int
 		least    int
@@ -920,11 +1005,12 @@ func TestProveIsSound(t *testing.T) {
 		// first attempt at a contradiction check does; see Model.
 		noEMatching bool
 	}{
-		{"plain problems", false, 1, 4000, 1000, small, false, false},
-		{"wide problems", true, 3, 4000, 1100, append(small, large...), false, false},
-		{"plain problems without extensionality", false, 1, 4000, 1000, small, true, false},
-		{"wide problems without extensionality", true, 3, 4000, 1100, append(small, large...), true, false},
-		{"wide problems without e-matching", true, 3, 4000, 1100, append(small, large...), false, true},
+		{"plain problems", false, false, 1, 4000, 1000, small, false, false},
+		{"wide problems", true, false, 3, 4000, 1100, append(small, large...), false, false},
+		{"param problems", false, true, 7, 1000, 250, small, false, false},
+		{"plain problems without extensionality", false, false, 1, 4000, 1000, small, true, false},
+		{"wide problems without extensionality", true, false, 3, 4000, 1100, append(small, large...), true, false},
+		{"wide problems without e-matching", true, false, 3, 4000, 1100, append(small, large...), false, true},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -935,7 +1021,7 @@ func TestProveIsSound(t *testing.T) {
 			}
 			problems := make([]problem, test.problems)
 			for i := range problems {
-				g := &generator{rng: rng, wide: test.wide, vars: []*logic.Term{
+				g := &generator{rng: rng, wide: test.wide, param: test.param, vars: []*logic.Term{
 					logic.Const("x", logic.Int), logic.Const("y", logic.Int), logic.Const("z", logic.Int),
 				}}
 				var hyps []*logic.Term
@@ -1293,6 +1379,7 @@ func TestTranslation(t *testing.T) {
 	x := logic.Const("x", logic.Int)
 	e := logic.Bound("e", logic.Err)
 	ea, eb, ec := logic.Const("ea", logic.Err), logic.Const("eb", logic.Err), logic.Const("ec", logic.Err)
+	pKeys, pMarks := logic.Const("H", logic.BoolSeq), logic.Const("G", logic.BoolSeq)
 	tests := []struct {
 		name string
 		opts Options
@@ -1371,6 +1458,20 @@ func TestTranslation(t *testing.T) {
 		{"the reference of nil is not known", Options{}, nil, logic.Eq(logic.ErrRef(logic.NilErr()), logic.RefLit(0)), Refuted},
 		{"a table read at the reference of an error follows the error", Options{}, []*logic.Term{logic.Eq(ea, eb), logic.Eq(logic.Select(A, logic.ErrRef(ea)), lit(3))},
 			logic.Eq(logic.Select(A, logic.ErrRef(eb)), lit(3)), Proved},
+		// Guards against Param having a cardinality >= 2 axiom (struct{} has
+		// only one value) or Param.key failing injectivity/congruence.
+		{"two param values may be equal", Options{}, nil, logic.Ne(logic.Const("pa", logic.Param), logic.Const("pb", logic.Param)), Refuted},
+		{"two param values may differ", Options{}, nil, logic.Eq(logic.Const("pa", logic.Param), logic.Const("pb", logic.Param)), Refuted},
+		{"param may have cardinality one", Options{}, nil, logic.Not(logic.Forall(logic.Bound("u", logic.Param), logic.Eq(logic.Bound("u", logic.Param), logic.Const("pz", logic.Param)))), Refuted},
+		{"equal params have equal keys", Options{}, []*logic.Term{logic.Eq(logic.Const("pa", logic.Param), logic.Const("pb", logic.Param))}, logic.Eq(logic.Key(logic.Const("pa", logic.Param)), logic.Key(logic.Const("pb", logic.Param))), Proved},
+		{"equal param keys mean equal params", Options{}, []*logic.Term{logic.Eq(logic.Key(logic.Const("pa", logic.Param)), logic.Key(logic.Const("pb", logic.Param)))}, logic.Eq(logic.Const("pa", logic.Param), logic.Const("pb", logic.Param)), Proved},
+		{"different params have different keys", Options{}, []*logic.Term{logic.Ne(logic.Const("pa", logic.Param), logic.Const("pb", logic.Param))}, logic.Ne(logic.Key(logic.Const("pa", logic.Param)), logic.Key(logic.Const("pb", logic.Param))), Proved},
+		{"a param key quantifier with tie guard", Options{},
+			[]*logic.Term{logic.Forall(logic.Bound("k", logic.Param), logic.Implies(logic.And(logic.Select(pKeys, logic.Key(logic.Bound("k", logic.Param))), logic.Ne(logic.Key(logic.Bound("k", logic.Param)), logic.Key(logic.Const("pa", logic.Param)))), logic.Select(pMarks, logic.Key(logic.Bound("k", logic.Param)))))},
+			logic.Forall(logic.Bound("k", logic.Param), logic.Implies(logic.And(logic.Select(pKeys, logic.Key(logic.Bound("k", logic.Param))), logic.Iff(logic.Eq(logic.Key(logic.Bound("k", logic.Param)), logic.Key(logic.Const("pa", logic.Param))), logic.Eq(logic.Bound("k", logic.Param), logic.Const("pa", logic.Param)))), logic.Or(logic.Eq(logic.Bound("k", logic.Param), logic.Const("pa", logic.Param)), logic.Select(pMarks, logic.Key(logic.Bound("k", logic.Param)))))), Proved},
+		{"a param key quantifier without tie guard fails", Options{},
+			[]*logic.Term{logic.Forall(logic.Bound("k", logic.Param), logic.Implies(logic.And(logic.Select(pKeys, logic.Key(logic.Bound("k", logic.Param))), logic.Ne(logic.Key(logic.Bound("k", logic.Param)), logic.Key(logic.Const("pa", logic.Param)))), logic.Select(pMarks, logic.Key(logic.Bound("k", logic.Param)))))},
+			logic.Forall(logic.Bound("k", logic.Param), logic.Implies(logic.Select(pKeys, logic.Key(logic.Bound("k", logic.Param))), logic.Or(logic.Eq(logic.Bound("k", logic.Param), logic.Const("pa", logic.Param)), logic.Select(pMarks, logic.Key(logic.Bound("k", logic.Param)))))), Refuted},
 		// Guards against a predicate written out in place capturing a
 		// variable bound around its application.
 		{"an inlined predicate does not capture", Options{Preds: map[string]*logic.PredDef{"some": {Name: "some", Params: []*logic.Term{n2}, Body: logic.Exists(k, logic.Lt(n2, k))}}},

@@ -2078,3 +2078,79 @@ func UnrolledWriteChain(i, j, k int) (r, b int) {
 	a[k].A = 30
 	return a[k].A, a[i].B
 }
+
+// ParamSliceChain writes 30 elements of a generic slice []T in a row (F48).
+//
+// @Requires |s| >= 30
+// @Modifies s
+// @Ensures s'[0] = v And s'[29] = v
+func ParamSliceChain[T any](s []T, v T) {
+	s[0] = v
+	s[1] = v
+	s[2] = v
+	s[3] = v
+	s[4] = v
+	s[5] = v
+	s[6] = v
+	s[7] = v
+	s[8] = v
+	s[9] = v
+	s[10] = v
+	s[11] = v
+	s[12] = v
+	s[13] = v
+	s[14] = v
+	s[15] = v
+	s[16] = v
+	s[17] = v
+	s[18] = v
+	s[19] = v
+	s[20] = v
+	s[21] = v
+	s[22] = v
+	s[23] = v
+	s[24] = v
+	s[25] = v
+	s[26] = v
+	s[27] = v
+	s[28] = v
+	s[29] = v
+}
+
+// ParamMapChain writes 30 entries of a generic map[K]V in a row (F48).
+//
+// @Requires m != nil
+// @Modifies m
+// @Ensures has(m', k) And m'[k] = v
+func ParamMapChain[K comparable, V any](m map[K]V, k K, v V) {
+	m[k] = v
+	m[k] = v
+	m[k] = v
+	m[k] = v
+	m[k] = v
+	m[k] = v
+	m[k] = v
+	m[k] = v
+	m[k] = v
+	m[k] = v
+	m[k] = v
+	m[k] = v
+	m[k] = v
+	m[k] = v
+	m[k] = v
+	m[k] = v
+	m[k] = v
+	m[k] = v
+	m[k] = v
+	m[k] = v
+	m[k] = v
+	m[k] = v
+	m[k] = v
+	m[k] = v
+	m[k] = v
+	m[k] = v
+	m[k] = v
+	m[k] = v
+	m[k] = v
+	m[k] = v
+}

@@ -760,7 +760,7 @@ func (v *fnVerifier) partApartFromParams(st *state, t target, owner *types.Var) 
 			fact = logic.Or(logic.Le(val[3], logic.IntLit(0)), logic.Eq(t.ref, zero), logic.Ne(val[0], t.ref), spans.Apart(t.span, v.extent(val, ot)))
 		default:
 			object, isPointer := pointee(ot)
-			if !isPointer || !isStructType(object) {
+			if !isPointer || !isStructType(object) || mayBeZeroSized(object) {
 				continue
 			}
 			// Where the pointer points, counted as the region it points
@@ -768,7 +768,7 @@ func (v *fnVerifier) partApartFromParams(st *state, t target, owner *types.Var) 
 			// a box at an element at its position among elements.
 			inPart := logic.And(logic.Eq(val[0], t.ref), t.span.Holds(spans.AtBytes, val[1]))
 			if _, boxed := isBox(object); boxed && len(val) > 2 {
-				inElem := t.span.Holds(spans.Region{Elem: true, Size: v.pass.TypesSizes.Sizeof(object)}, val[1])
+				inElem := t.span.Holds(spans.Region{Elem: true, Size: v.slotSpan(object)}, val[1])
 				inPart = logic.And(logic.Eq(val[0], t.ref), logic.Ite(val[2], inElem, t.span.Holds(spans.AtBytes, val[1])))
 			}
 			// A pointer to a single value may point to a field of the part

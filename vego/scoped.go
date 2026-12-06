@@ -375,7 +375,7 @@ func (pv *pkgVerifier) hiddenOffsets(t types.Type) []int64 {
 			return
 		}
 		fields := slices.Collect(st.Fields())
-		for i, offset := range pv.pass.TypesSizes.Offsetsof(fields) {
+		for i, offset := range pv.structOffsets(t) {
 			if hiddenOf(t, i) != nil {
 				offsets = append(offsets, base+offset)
 				continue

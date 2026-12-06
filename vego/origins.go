@@ -855,6 +855,9 @@ func (pv *pkgVerifier) findKnownReturns() {
 // return what the named results hold where it panicked, but recover is
 // not supported, and in a function that verifies nothing panics.
 func (pv *pkgVerifier) returnsKnown(o *origins, body *ast.BlockStmt, results []*types.Var) bool {
+	if slices.ContainsFunc(results, func(r *types.Var) bool { return hasTypeParam(r.Type()) }) {
+		return false
+	}
 	known := true
 	check := func(e ast.Expr, index int) {
 		known = known && pv.knownError(o, e, index)

@@ -17,7 +17,7 @@ import (
 // platform being analysed. The logic computes with mathematical integers, so
 // these bounds are what ties a program value to its Go type.
 func (pv *pkgVerifier) intRange(t types.Type) (lo, hi *big.Int, ok bool) {
-	basic, isBasic := t.Underlying().(*types.Basic)
+	basic, isBasic := repType(t).(*types.Basic)
 	if !isBasic || basic.Info()&types.IsInteger == 0 || basic.Info()&types.IsUntyped != 0 || basic.Kind() == types.Uintptr {
 		return nil, nil, false
 	}
@@ -34,6 +34,12 @@ func (pv *pkgVerifier) intRange(t types.Type) (lo, hi *big.Int, ok bool) {
 // range of its type, and a string is no longer than an allocation can be
 // and than an int can count, whichever is less on the platform.
 func (pv *pkgVerifier) typeFact(value *logic.Term, t types.Type) *logic.Term {
+	if value.Sort == logic.Param {
+		sz := pv.sizeTerm(t)
+		zero := logic.IntLit(0)
+		return logic.And(logic.Le(zero, sz), logic.Le(sz, logic.BigLit(pv.maxAlloc())),
+			logic.Implies(logic.Eq(sz, zero), logic.Eq(value, paramZero(t))))
+	}
 	if value.Sort.IsSeq() {
 		// The bound is marked: the declared memory bounds it more tightly
 		// in the second try of a size goal (sizes.go).
@@ -86,7 +92,18 @@ func (v *fnVerifier) refuseTooLarge(pos token.Pos, t types.Type) {
 	if !holdsArrayValue(t) {
 		return
 	}
-	size := big.NewInt(v.pass.TypesSizes.Sizeof(t))
+	sz, ok := v.knownSize(t)
+	if !ok {
+		// A struct holding both an array and a by-value type parameter has
+		// unknown size; check its concrete lower bound here, and refuse under
+		// a declared memory bound where the reserved size must be bounded (D6).
+		sz = v.minConcreteSize(t)
+		if decl != nil {
+			v.unsupported(pos, rSizeTooLarge, fmt.Sprintf("%s holds an array and a type parameter, so its size cannot be bounded against the declared memory",
+				types.TypeString(t, types.RelativeTo(v.pass.Pkg))))
+		}
+	}
+	size := big.NewInt(sz)
 	if size.Cmp(v.maxAlloc()) > 0 {
 		v.unsupported(pos, rSizeTooLarge, fmt.Sprintf("%s is %s bytes, more than one allocation can be (MaxAlloc, %s bytes), so no program can make it",
 			types.TypeString(t, types.RelativeTo(v.pass.Pkg)), size, v.maxAlloc()))
@@ -102,8 +119,7 @@ func (v *fnVerifier) refuseTooLarge(pos token.Pos, t types.Type) {
 func (v *fnVerifier) checkAlloc(st *state, guard []*logic.Term, count *logic.Term, elem types.Type, pos token.Pos, what string) {
 	// The number of elements must be an int whatever their size, which is
 	// all that limits elements of size zero.
-	size := v.pass.TypesSizes.Sizeof(elem)
-	bytes := logic.Mul(count, logic.IntLit(size))
+	bytes := logic.Mul(count, v.noteSizeTerm(st, elem))
 	fits := logic.And(logic.Le(bytes, logic.BigLit(v.maxAlloc())), v.typeFact(count, types.Typ[types.Int]))
 	v.checkSized(st, guard, fits, pos, "%s may be more than can be allocated", what)
 }
@@ -114,7 +130,7 @@ func (v *fnVerifier) checkAlloc(st *state, guard []*logic.Term, count *logic.Ter
 func (v *fnVerifier) checkMade(st *state, guard []*logic.Term, count *logic.Term, elem types.Type, pos token.Pos, what string) {
 	saved := v.alsoDeclared
 	v.alsoDeclared = func(decl *sizesDecl) *logic.Term {
-		return logic.Le(logic.Mul(count, logic.IntLit(v.pass.TypesSizes.Sizeof(elem))), logic.BigLit(decl.arrayBound()))
+		return logic.Le(logic.Mul(count, v.noteSizeTerm(st, elem)), logic.BigLit(decl.arrayBound()))
 	}
 	defer func() { v.alsoDeclared = saved }()
 	v.checkAlloc(st, guard, count, elem, pos, what)
@@ -131,7 +147,7 @@ func (v *fnVerifier) checkReserved(st *state, guard []*logic.Term, count *logic.
 	if decl == nil {
 		return false
 	}
-	bytes := logic.Mul(count, logic.IntLit(v.pass.TypesSizes.Sizeof(elem)))
+	bytes := logic.Mul(count, v.noteSizeTerm(st, elem))
 	v.checkDeclared(st, guard, logic.And(logic.Le(bytes, logic.BigLit(decl.arrayBound())), v.typeFact(count, types.Typ[types.Int])), pos,
 		"%s may reserve more than the declared memory allows a value to: at most %s bytes, five times the %s declared, and a page; "+
 			"a size that a number gives is not bounded by what the machines hold, so bound it", what, decl.arrayBound(), decl.written)

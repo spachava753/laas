@@ -687,7 +687,11 @@ func (e *specEnv) locateAt(name string, steps []logic.Step, when logic.When, thr
 	}
 	hops, final, err := plan(t, steps, e.writtenIn())
 	if err != nil {
-		return reached{}, fmt.Errorf("%s%v", name, err)
+		wrapped := fmt.Errorf("%s%v", name, err)
+		if errors.Is(err, errIncomparable) && e.genericAt(name, steps) != nil {
+			return reached{}, incomparable{wrapped}
+		}
+		return reached{}, wrapped
 	}
 	mem := e.now
 	switch {
@@ -936,7 +940,7 @@ func (e *specEnv) Path(name string, steps []logic.Step, when logic.When) (*logic
 	if object, isPointer := pointee(found.typ); isPointer {
 		// Two pointers to values without size may or may not be equal, so
 		// such a pointer can only be compared with nil.
-		if e.v.pass.TypesSizes.Sizeof(object) == 0 {
+		if mayBeZeroSized(object) {
 			return logic.Pair(found.val[0], nil), nil
 		}
 		if len(found.val) == 3 {
@@ -1204,16 +1208,33 @@ func (e *specEnv) genericAt(name string, steps []logic.Step) *types.TypeParam {
 	}
 	t := e.fn.genericTypes[root]
 	for _, step := range steps {
-		switch u := coreType(t).(type) {
-		case *types.Slice, *types.Array:
-			t = u.(interface{ Elem() types.Type }).Elem()
-		case *types.Map:
-			t = u.Elem()
+		switch {
+		case step.Deref:
+			p, ok := repType(t).(*types.Pointer)
+			if !ok {
+				return nil
+			}
+			t = p.Elem()
+		case step.Field != "":
+			cur := t
+			if p, ok := repType(cur).(*types.Pointer); ok {
+				cur = p.Elem()
+			}
+			obj, _, _ := types.LookupFieldOrMethod(cur, false, e.writtenIn(), step.Field)
+			field, ok := obj.(*types.Var)
+			if !ok {
+				return nil
+			}
+			t = field.Type()
 		default:
-			return nil
-		}
-		if step.Field != "" {
-			return nil
+			switch u := coreType(t).(type) {
+			case *types.Slice, *types.Array:
+				t = u.(interface{ Elem() types.Type }).Elem()
+			case *types.Map:
+				t = u.Elem()
+			default:
+				return nil
+			}
 		}
 	}
 	param, _ := types.Unalias(t).(*types.TypeParam)
@@ -1266,7 +1287,7 @@ func (e *specEnv) elemSize(name string, steps []logic.Step, when logic.When) (*l
 	if t == nil || !sliceLike(t) {
 		return nil, fmt.Errorf("elemsize(%s): %s is not a slice or pointer to an array; elemsize is the size of an element", what, what)
 	}
-	return logic.IntLit(e.v.pass.TypesSizes.Sizeof(elemType(t))), nil
+	return e.v.noteSizeTerm(e.sink, elemType(t)), nil
 }
 
 // sliceOrAddress resolves cap(A), A = nil for a slice A, and &x.f: the
@@ -1340,7 +1361,7 @@ func (v *fnVerifier) noteNamed(part *logic.Term, how string) {
 // slice, and nothing is checked: for a nil pointer it is a pointer with the
 // allocation 0, which is nil, where Go would panic.
 func (e *specEnv) address(what string, found reached) (*logic.Term, error) {
-	_, isStruct := types.Unalias(found.typ).Underlying().(*types.Struct)
+	_, isStruct := repType(found.typ).(*types.Struct)
 	if found.constant != nil || !isStruct {
 		return nil, fmt.Errorf("&%s: %s has type %s, and & gives only pointers to structs", what, what, found.typ)
 	}
@@ -1348,7 +1369,7 @@ func (e *specEnv) address(what string, found reached) (*logic.Term, error) {
 	if !inMemory {
 		return nil, fmt.Errorf("&%s: %s is not reached through a pointer or an element of a slice, so it has no address a formula can name", what, what)
 	}
-	if e.v.pass.TypesSizes.Sizeof(found.typ) == 0 {
+	if mayBeZeroSized(found.typ) {
 		// Two pointers to values without size may or may not be equal, as
 		// for a pointer read from memory.
 		return logic.Pair(ref, nil), nil
@@ -1378,7 +1399,7 @@ func (e *specEnv) location(found reached) (ref, position *logic.Term, inMemory b
 			ref, at, offset, inMemory = cur[0], e.v.elementAt(cur, h.from, h.index), 0, true
 		case isArray(h.from) && structArray(h.from):
 			if inMemory {
-				size := e.v.pass.TypesSizes.Sizeof(h.from.Underlying().(*types.Array).Elem())
+				size := e.v.slotSpan(h.from.Underlying().(*types.Array).Elem())
 				at = logic.Add(at, logic.Add(logic.IntLit(offset), logic.Mul(h.index, logic.IntLit(size))))
 				offset = 0
 			}
@@ -1752,6 +1773,18 @@ func (e *specEnv) Relation(name string, paths []logic.Path) (*logic.Term, error)
 		// reaches nothing, and so lies within anything; a nil pointer
 		// points nowhere, and so lies within nothing.
 		outer := found[1].val
+		if obj0, isPtr0 := pointee(found[0].typ); isPtr0 && hasTypeParam(obj0) && mayBeZeroSized(obj0) {
+			return nil, fmt.Errorf("within(%s, %s): %s points to a value whose size may be zero, so within is not supported",
+				spell(paths[0].Root, paths[0].Steps), spell(paths[1].Root, paths[1].Steps), spell(paths[0].Root, paths[0].Steps))
+		}
+		if obj1, isPtr1 := pointee(found[1].typ); isPtr1 && hasTypeParam(obj1) && mayBeZeroSized(obj1) {
+			return nil, fmt.Errorf("within(%s, %s): %s points to a value whose size may be zero, so within is not supported",
+				spell(paths[0].Root, paths[0].Steps), spell(paths[1].Root, paths[1].Steps), spell(paths[1].Root, paths[1].Steps))
+		}
+		if (hasTypeParam(found[0].typ) || hasTypeParam(found[1].typ)) && !types.Identical(repType(found[0].typ), repType(found[1].typ)) {
+			return nil, fmt.Errorf("within(%s, %s): within across different types involving a type parameter is not supported",
+				spell(paths[0].Root, paths[0].Steps), spell(paths[1].Root, paths[1].Steps))
+		}
 		// A pointer to a number, a boolean, or a string points to a box,
 		// which lies in no slice and no struct, and in which nothing lies
 		// but what points to it (ptrvalues.go, F20).
@@ -1792,7 +1825,7 @@ func (e *specEnv) Relation(name string, paths []logic.Path) (*logic.Term, error)
 		// fields and nothing else. A slice target covers a range, so this
 		// matters only for a pointer within a pointer.
 		object, _ := pointee(found[0].typ)
-		if outerObject, isPointer := pointee(found[1].typ); isPointer && e.v.pass.TypesSizes.Sizeof(object) > 0 {
+		if outerObject, isPointer := pointee(found[1].typ); isPointer && !mayBeZeroSized(object) {
 			offsets := e.v.offsetsOf(outerObject, object)
 			if len(offsets) == 0 {
 				return nil, fmt.Errorf("within(%s, %s): no field of %s, at any depth, has the type %s, so %s cannot lie within %s",
@@ -1836,12 +1869,24 @@ func (e *specEnv) Relation(name string, paths []logic.Path) (*logic.Term, error)
 // bound. A slice without capacity shares nothing with anything, and a nil
 // interface value holds nothing, so both count as fresh; a nil pointer or
 // map does not, so fresh(p) gives p != nil.
-func freshSince(before *logic.Term, found reached) *logic.Term {
+// For a pointer or slice whose element may have size zero (such as an opaque
+// type parameter T), Go's runtime.zerobase may share an existing address when
+// $sizeof == 0, so fresh requires before <= ref only when $sizeof > 0 (D2).
+func (v *fnVerifier) freshSince(sink *state, before *logic.Term, found reached) *logic.Term {
 	switch {
 	case isIface(found.typ):
 		return logic.Or(isNilRef(found.val), logic.And(logic.Le(before, home(found.val[0])), logic.Le(before, skey(found.val[0]))))
 	case isSlice(found.typ):
+		elem := elemType(found.typ)
+		if mayBeZeroSized(elem) {
+			sz := v.noteSizeTerm(sink, elem)
+			return logic.Or(logic.Le(found.val[3], logic.IntLit(0)), logic.Implies(logic.Lt(logic.IntLit(0), sz), logic.Le(before, found.val[0])))
+		}
 		return logic.Or(logic.Le(found.val[3], logic.IntLit(0)), logic.Le(before, found.val[0]))
+	}
+	if obj, isPtr := pointee(found.typ); isPtr && mayBeZeroSized(obj) {
+		sz := v.noteSizeTerm(sink, obj)
+		return logic.And(logic.Lt(logic.IntLit(0), found.val[0]), logic.Implies(logic.Lt(logic.IntLit(0), sz), logic.Le(before, found.val[0])))
 	}
 	return logic.Le(before, found.val[0])
 }
@@ -1891,12 +1936,12 @@ func plan(t types.Type, steps []logic.Step, from *types.Package) ([]hop, types.T
 				continue
 			}
 			// *p reads the one field of the box p points to (ptrvalues.go).
-			pointer, isPointer := t.Underlying().(*types.Pointer)
+			pointer, isPointer := repType(t).(*types.Pointer)
 			switch {
 			case !isPointer:
 				return nil, nil, fmt.Errorf("%s has type %s, and * follows only a pointer", spelled, t)
 			case isStructType(pointer.Elem()):
-				return nil, nil, fmt.Errorf("%s points to a struct, which a formula cannot name as a whole after *; name its fields", spelled)
+				return nil, nil, incomparable{fmt.Errorf("%s points to a struct, which a formula cannot name as a whole after *; name its fields", spelled)}
 			case !boxable(pointer.Elem()):
 				return nil, nil, fmt.Errorf("%s has type %s, and * follows only a pointer to a number, a boolean, a string, a slice, a map, a pointer, an interface value, an error, or a function", spelled, t)
 			}
@@ -1911,7 +1956,9 @@ func plan(t types.Type, steps []logic.Step, from *types.Package) ([]hop, types.T
 				return nil, nil, fmt.Errorf("%s.(%s) cannot be used here", spelled, step.Assert)
 			case !isError(t) && !isIface(t):
 				return nil, nil, fmt.Errorf("%s.(%s): a %s is not an error or an interface value", spelled, step.Assert, t)
-			case types.IsInterface(target):
+			case hasTypeParam(target):
+				return nil, nil, fmt.Errorf("%s.(%s): %s mentions a type parameter, which is not supported in a type assertion yet", spelled, step.Assert, step.Assert)
+			case isRealInterface(target):
 				return nil, nil, fmt.Errorf("%s.(%s): %s is an interface, and naming what a value holds as another interface is not supported yet", spelled, step.Assert, step.Assert)
 			}
 			if _, named := canonicalName(target); !named {
@@ -2316,14 +2363,14 @@ func (v *fnVerifier) walkTarget(fn *funcInfo, m *modTarget, param *types.Var, ro
 			}
 			cur.cells = v.cellsOf(object)[lo:hi]
 			inStruct = object
-			offset = v.pass.TypesSizes.Offsetsof(slices.Collect(object.Underlying().(*types.Struct).Fields()))[h.field]
+			offset = v.structOffsets(object)[h.field]
 		case h.field >= 0:
 			lo, hi, _ := fieldLeaves(h.from, h.field)
 			if !symbolic {
 				cur.val = cur.val[lo:hi]
 			}
 			if !inVar {
-				offset += v.pass.TypesSizes.Offsetsof(slices.Collect(h.from.Underlying().(*types.Struct).Fields()))[h.field]
+				offset += v.structOffsets(h.from)[h.field]
 			}
 			if inMemory {
 				cur.cells = cur.cells[lo:hi]
@@ -2351,7 +2398,7 @@ func (v *fnVerifier) walkTarget(fn *funcInfo, m *modTarget, param *types.Var, ro
 			}
 			if !symbolic {
 				if inMemory {
-					cur.at = logic.Add(cur.at, logic.Add(logic.IntLit(offset), logic.Mul(h.index, logic.IntLit(v.pass.TypesSizes.Sizeof(elem)))))
+					cur.at = logic.Add(cur.at, logic.Add(logic.IntLit(offset), logic.Mul(h.index, logic.IntLit(v.slotSpan(elem)))))
 				}
 				cur.val = v.unrolledAtFormula(cur.val, h.from, h.index)
 			}
@@ -2391,6 +2438,10 @@ func (v *fnVerifier) walkTarget(fn *funcInfo, m *modTarget, param *types.Var, ro
 	}
 	form := shape{param: param}
 	t := target{text: m.text, clause: m.clause}
+	if isOpaqueTypeParam(final) && (len(hops) > 0 || entry != nil) {
+		return shape{}, target{}, fmt.Errorf("%s has type parameter %s, which may be instantiated with a pointer, slice, map, or struct; name what holds it in Modifies instead (for example, %s)",
+			m.text, final, m.name)
+	}
 	object, isPointer := pointee(final)
 	switch {
 	case isPointer:
@@ -2479,7 +2530,7 @@ func (v *fnVerifier) walkTarget(fn *funcInfo, m *modTarget, param *types.Var, ro
 		form.cells, form.direct = cur.cells, first
 		form.lo, form.hi = bounds(cur.cells)
 		if !inVar && (isStructType(final) || isArray(final)) {
-			if size := v.pass.TypesSizes.Sizeof(final); size > 0 {
+			if size := v.slotSpan(final); size > 0 {
 				form.lo, form.hi = offset, offset+size
 			}
 		}
@@ -2489,7 +2540,7 @@ func (v *fnVerifier) walkTarget(fn *funcInfo, m *modTarget, param *types.Var, ro
 		if !symbolic {
 			t.ref = cur.ref
 			if inStruct != nil && !isStructType(inStruct) {
-				t.span = spans.Elements(cur.at, logic.Add(cur.at, logic.IntLit(1)), v.pass.TypesSizes.Sizeof(inStruct))
+				t.span = spans.Elements(cur.at, logic.Add(cur.at, logic.IntLit(1)), v.slotSpan(inStruct))
 			} else {
 				t.span = spans.Bytes(logic.Add(cur.at, logic.IntLit(form.lo)), logic.Add(cur.at, logic.IntLit(form.hi)))
 			}
@@ -2695,13 +2746,16 @@ func isSinglePointer(t types.Type) bool {
 // than a byte lies in no struct.
 func (v *fnVerifier) singleIn(p, y reached, ps, ys string) (*logic.Term, error) {
 	held, _ := isBox(mustPointee(p.typ))
+	if hasTypeParam(held) && mayBeZeroSized(held) {
+		return nil, fmt.Errorf("within(%s, %s): %s points to a value whose size may be zero, so within is not supported", ps, ys, ps)
+	}
 	pv := p.val
 	notNil := logic.Not(logic.Eq(pv[0], logic.RefLit(0)))
 	same := logic.Eq(pv[0], y.val[0])
 	switch {
 	case isSinglePointer(y.typ):
 		other, _ := isBox(mustPointee(y.typ))
-		if typeKey(untagged(held.Underlying())) != typeKey(untagged(other.Underlying())) {
+		if typeKey(untagged(repType(held))) != typeKey(untagged(repType(other))) {
 			return nil, fmt.Errorf("%s and %s point to values of two types, which are never one value, so there is nothing to state", ps, ys)
 		}
 		return logic.And(notNil, same, logic.Eq(pv[1], y.val[1]), logic.Eq(pv[2], y.val[2])), nil
@@ -2712,9 +2766,9 @@ func (v *fnVerifier) singleIn(p, y reached, ps, ys string) (*logic.Term, error) 
 		// array of its type and at its floor in a run inside a struct, a
 		// place at its byte (internal/spans).
 		extent := v.extent(y.val, y.typ)
-		inElem := logic.And(notNil, same, extent.Holds(spans.Region{Elem: true, Size: v.pass.TypesSizes.Sizeof(held)}, pv[1]))
+		inElem := logic.And(notNil, same, extent.Holds(spans.Region{Elem: true, Size: v.slotSpan(held)}, pv[1]))
 		inPlace := logic.And(notNil, same, extent.Holds(spans.AtBytes, pv[1]))
-		if typeKey(untagged(held.Underlying())) == typeKey(untagged(elem.Underlying())) {
+		if typeKey(untagged(repType(held))) == typeKey(untagged(repType(elem))) {
 			// An element of the slice.
 			return logic.And(inElem, pv[2]), nil
 		}
@@ -2727,9 +2781,9 @@ func (v *fnVerifier) singleIn(p, y reached, ps, ys string) (*logic.Term, error) 
 		if isStructType(elem) {
 			for _, c := range v.cellsOf(elem) {
 				switch {
-				case c.isRun() && typeKey(untagged(held.Underlying())) == strings.TrimPrefix(c.key, "elem "):
+				case c.isRun() && typeKey(untagged(repType(held))) == strings.TrimPrefix(c.key, "elem "):
 					run = true
-				case !c.isRun() && c.key == "place "+typeKey(untagged(held.Underlying())):
+				case !c.isRun() && c.key == "place "+typeKey(untagged(repType(held))):
 					place = true
 				}
 			}

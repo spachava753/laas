@@ -812,13 +812,16 @@ func (v *fnVerifier) reachedBy(rel *logic.Term, val value, t types.Type) *logic.
 // holdsMemory reports whether a value of a type refers to memory directly,
 // not through an interface value or a function value.
 func holdsMemory(t types.Type) bool {
+	if isOpaqueTypeParam(t) {
+		return true
+	}
 	if _, isPointer := pointee(t); isPointer {
 		return true
 	}
 	if _, isArrPtr := arrayPointer(t); isArrPtr {
 		return true
 	}
-	switch u := t.Underlying().(type) {
+	switch u := repType(t).(type) {
 	case *types.Slice, *types.Map:
 		return true
 	case *types.Array:
@@ -839,10 +842,13 @@ func holdsMemory(t types.Type) bool {
 // holdsIface reports whether a value of a type holds an interface value (other
 // than error), directly or through structs or non-zero arrays (F9 of F45).
 func holdsIface(t types.Type) bool {
+	if isOpaqueTypeParam(t) {
+		return true
+	}
 	if isIface(t) {
 		return true
 	}
-	switch u := t.Underlying().(type) {
+	switch u := repType(t).(type) {
 	case *types.Array:
 		if u.Len() == 0 {
 			return false
@@ -1436,7 +1442,7 @@ func (v *fnVerifier) ownerGrowthSeen(sink *state, before, after memory, ptr valu
 // bufio.NewWriter does.
 func (v *fnVerifier) freshOf(sink *state, x reached, mem memory, before *logic.Term, ys []reached, yMem memory) *logic.Term {
 	if len(ys) == 0 {
-		claim := logic.And(freshSince(before, x), v.ownedFreshSeen(sink, mem, x.val, x.typ, before, map[types.Type]bool{}))
+		claim := logic.And(v.freshSince(sink, before, x), v.ownedFreshSeen(sink, mem, x.val, x.typ, before, map[types.Type]bool{}))
 		if isIface(x.typ) && v.hasFootprint(x.typ) {
 			claim = logic.And(claim, logic.Or(isNilRef(x.val), v.rowNewOrIn(mem, home(x.val[0]), before, nil, nil)))
 		}
@@ -1817,7 +1823,7 @@ func (pv *pkgVerifier) inlineOwners(t types.Type) []inlineField {
 		return nil
 	}
 	fields := slices.Collect(u.Fields())
-	offsets := pv.pass.TypesSizes.Offsetsof(fields)
+	offsets := pv.structOffsets(t)
 	var found []inlineField
 	for i, field := range fields {
 		if _, inner := field.Type().Underlying().(*types.Struct); inner && pv.ownsMemory(field.Type()) {

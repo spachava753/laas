@@ -266,7 +266,7 @@ func (pv *pkgVerifier) pointerStatesWhy(t types.Type) string {
 		// box of its underlying type, which no method's receiver names.
 		return "it points to a number, a boolean, or a string, and the states of what a pointer points to are supported only for a pointer to a struct"
 	}
-	if pv.pass.TypesSizes.Sizeof(object) == 0 {
+	if mayBeZeroSized(object) {
 		return "it points to a value of size zero, and two such pointers may or may not be one, so nothing tells their states apart"
 	}
 	if inner := pv.sharesAddress(object); inner != nil {
@@ -301,9 +301,10 @@ func (pv *pkgVerifier) sharesAddress(t types.Type) types.Type {
 		if u.NumFields() == 0 {
 			return nil
 		}
-		offs := pv.pass.TypesSizes.Offsetsof(slices.Collect(u.Fields()))
+		offs := pv.structOffsets(t)
+		atZero := true
 		for i := range u.NumFields() {
-			if offs[i] != 0 {
+			if offs[i] != 0 && !atZero {
 				break
 			}
 			ft := u.Field(i).Type()
@@ -312,6 +313,9 @@ func (pv *pkgVerifier) sharesAddress(t types.Type) types.Type {
 			}
 			if inner := pv.sharesAddress(ft); inner != nil {
 				return inner
+			}
+			if !mayBeZeroSized(ft) {
+				atZero = false
 			}
 		}
 	case *types.Array:

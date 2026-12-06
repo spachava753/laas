@@ -663,10 +663,13 @@ func reachesCode(t types.Type, seen map[types.Type]bool) bool {
 		return false
 	}
 	seen[t] = true
+	if isOpaqueTypeParam(t) {
+		return true
+	}
 	if object, isPointer := pointee(t); isPointer {
 		return reachesCode(object, seen)
 	}
-	switch u := t.Underlying().(type) {
+	switch u := repType(t).(type) {
 	case *types.Interface, *types.Signature, *types.Chan:
 		return true
 	case *types.Slice:
@@ -701,6 +704,11 @@ func (v *fnVerifier) callPollutes(call *ast.CallExpr, fact memFact) string {
 					if why := v.memOrigin(arg, fact); why != "" {
 						return fmt.Sprintf("at %s a value was appended to a slice, and %s", v.placeOf(call.Pos()), why)
 					}
+				}
+			}
+			if builtin.Name() == "copy" && len(call.Args) == 2 && isSlice(v.info.TypeOf(call.Args[1])) && holdsMemory(elemType(v.info.TypeOf(call.Args[1]))) {
+				if why := v.memOrigin(call.Args[1], fact); why != "" {
+					return fmt.Sprintf("at %s values were copied into a slice, and %s", v.placeOf(call.Pos()), why)
 				}
 			}
 			return ""
@@ -818,6 +826,10 @@ func (pv *pkgVerifier) memSummary(obj *types.Func) memSummary {
 	}
 	if fn := pv.contractOf(origin); fn != nil && fn.imported != nil && fn.imported.Verified {
 		return memSummary{results: fn.imported.DerivedResults, stores: fn.imported.DerivedStores}
+	}
+	var fact contractFact
+	if pv.pass.ImportObjectFact(origin, &fact) && fact.Verified {
+		return memSummary{results: fact.DerivedResults, stores: fact.DerivedStores}
 	}
 	return memSummary{}
 }

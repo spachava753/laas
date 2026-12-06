@@ -189,29 +189,32 @@ func pointee(t types.Type) (types.Type, bool) {
 // ends a type such as type P *P, whose chain of pointers has no end. seen
 // breaks cycles through recursive structs holding [N]*Self (D12 of F42).
 func pointeeAt(t types.Type, depth int, seen map[types.Type]bool) (types.Type, bool) {
-	pointer, ok := t.Underlying().(*types.Pointer)
+	pointer, ok := repType(t).(*types.Pointer)
 	if !ok || depth > 8 {
 		return nil, false
 	}
 	if boxableAt(pointer.Elem(), depth+1, seen) {
 		return boxOf(pointer.Elem()), true
 	}
-	_, ok = pointer.Elem().Underlying().(*types.Struct)
-	return pointer.Elem(), ok && !holdsArrayAt(pointer.Elem(), seen)
+	_, ok = repType(pointer.Elem()).(*types.Struct)
+	return pointer.Elem(), ok && !holdsArrayAt(pointer.Elem(), seen) && !holdsArrayAfterTypeParam(pointer.Elem())
 }
 
 // boxable reports whether a pointer to a value of the type points to the
 // box of its type (F37, step 2, and F42, step 2): a number, a boolean, or
 // a string; a slice of anything but arrays; a map, a pointer, an interface
-// value, an error, or a function value that is modelled. A struct is not:
-// a pointer to one points to the struct itself.
+// value, an error, or a function value that is modelled; or an opaque type
+// parameter. A struct is not: a pointer to one points to the struct itself.
 func boxable(t types.Type) bool { return boxableAt(t, 0, nil) }
 
 func boxableAt(t types.Type, depth int, seen map[types.Type]bool) bool {
+	if isOpaqueTypeParam(t) {
+		return true
+	}
 	if singleValue(t) {
 		return true
 	}
-	switch u := t.Underlying().(type) {
+	switch u := repType(t).(type) {
 	case *types.Slice:
 		return !isArray(u.Elem())
 	case *types.Map:
@@ -230,7 +233,7 @@ func boxableAt(t types.Type, depth int, seen map[types.Type]bool) bool {
 // singleValue reports whether a type is a number, a boolean, or a string:
 // a single value that a pointer may point to (F37, step 2).
 func singleValue(t types.Type) bool {
-	u, ok := t.Underlying().(*types.Basic)
+	u, ok := repType(t).(*types.Basic)
 	if !ok {
 		return false
 	}
@@ -257,8 +260,12 @@ var boxes = struct {
 
 // boxOf returns the box of a type of single value.
 func boxOf(t types.Type) types.Type {
-	u := untagged(t.Underlying())
-	switch t.Underlying().(type) {
+	r := repType(t)
+	var u types.Type
+	switch r.(type) {
+	case *types.TypeParam:
+		// Keep each opaque type parameter distinct in its own box (D4).
+		u = r
 	case *types.Interface, *types.Signature:
 		// An interface value and a function value are modelled by their
 		// named types, whose contracts and states they carry, and the
@@ -267,6 +274,8 @@ func boxOf(t types.Type) types.Type {
 		// (cellsOf), so a pointer converted between two such named types
 		// sees one memory.
 		u = types.Unalias(t)
+	default:
+		u = untagged(r)
 	}
 	boxes.Lock()
 	defer boxes.Unlock()
@@ -308,7 +317,7 @@ func elemType(t types.Type) types.Type {
 	if array, ok := arrayPointer(t); ok {
 		return array.Elem()
 	}
-	return t.Underlying().(*types.Slice).Elem()
+	return repType(t).(*types.Slice).Elem()
 }
 
 // arrayPointer reports whether a type is a pointer to an array of numbers
@@ -396,7 +405,9 @@ func layoutOf(t types.Type) ([]leaf, bool) {
 		return nil, false
 	}
 	one := func(sort logic.Sort) ([]leaf, bool) { return []leaf{{sort: sort, typ: t}}, true }
-	switch u := t.Underlying().(type) {
+	switch u := repType(t).(type) {
+	case *types.TypeParam:
+		return one(logic.Param)
 	case *types.Basic:
 		switch info := u.Info(); {
 		case info&types.IsInteger != 0 && u.Kind() != types.Uintptr:
@@ -459,7 +470,7 @@ func layoutOf(t types.Type) ([]leaf, bool) {
 			{"#len", logic.Int, t, partLen}, {"#cap", logic.Int, t, partCap},
 		}, true
 	case *types.Struct:
-		if holdsArray(t) {
+		if holdsArray(t) || holdsArrayAfterTypeParam(t) {
 			return nil, false
 		}
 		var leaves []leaf
@@ -564,7 +575,7 @@ func structArrayAt(t types.Type, seen map[types.Type]bool) bool {
 		return false
 	}
 	elem := u.Elem()
-	if !isStructType(elem) || zeroSized(elem) {
+	if !isStructType(elem) || zeroSized(elem) || mentionsTypeParam(elem, map[types.Type]bool{}) {
 		return false
 	}
 	if _, stateful := holdsState(elem); stateful {
@@ -594,6 +605,9 @@ func refArrayAt(t types.Type, depth int, seen map[types.Type]bool) bool {
 		return false
 	}
 	elem := u.Elem()
+	if mentionsTypeParam(elem, map[types.Type]bool{}) {
+		return false
+	}
 	return !singleValue(elem) && boxableAt(elem, depth, seen)
 }
 
@@ -1032,12 +1046,12 @@ func (c cell) isRun() bool { return c.unit > 0 }
 // cellsOf returns the cells of the leaves of a type, in the order of
 // layoutOf.
 func (pv *pkgVerifier) cellsOf(t types.Type) []cell {
-	u, isStruct := t.Underlying().(*types.Struct)
+	u, isStruct := repType(t).(*types.Struct)
 	leaves, _ := layoutOf(t)
-	if array, ok := t.Underlying().(*types.Array); ok {
+	if array, ok := repType(t).(*types.Array); ok {
 		if unrolledArray(t) {
 			elemCells := pv.cellsOf(array.Elem())
-			size := pv.pass.TypesSizes.Sizeof(array.Elem())
+			size := pv.slotSpan(array.Elem())
 			floored := refArray(t)
 			cells := make([]cell, 0, int(array.Len())*len(elemCells))
 			for k := range array.Len() {
@@ -1052,25 +1066,31 @@ func (pv *pkgVerifier) cellsOf(t types.Type) []cell {
 			return cells
 		}
 		elem := pv.cellsOf(array.Elem())[0]
-		elem.run, elem.unit = array.Len(), pv.pass.TypesSizes.Sizeof(array.Elem())
+		elem.run, elem.unit = array.Len(), pv.slotSpan(array.Elem())
 		return []cell{elem}
 	}
 	if !isStruct {
 		cells := make([]cell, len(leaves))
+		elemSize := pv.slotSpan(t)
+		hasTP := mentionsTypeParam(t, map[types.Type]bool{})
 		for i, lf := range leaves {
 			key := "elem " + typeKey(t) + lf.path
-			if boxable(t) {
+			if isOpaqueTypeParam(t) {
+				key = "elem " + typeKey(repType(t)) + lf.path
+			} else if boxable(t) {
 				// An element of a []MyInt is an int that &xs[i] can point
 				// to as a *MyInt and convert to an *int.
-				key = "elem " + typeKey(untagged(t.Underlying())) + lf.path
+				key = "elem " + typeKey(untagged(repType(t))) + lf.path
 			}
-			cells[i] = cell{key: key, sort: lf.sort, size: pv.pass.TypesSizes.Sizeof(t)}
-			elemSizes.LoadOrStore(elemSizeKey{wordSize: pv.pass.TypesSizes.Sizeof(types.Typ[types.Uintptr]), key: key}, cells[i].size)
+			cells[i] = cell{key: key, sort: lf.sort, size: elemSize}
+			elemSizes.LoadOrStore(elemSizeKey{wordSize: pv.wordSize(), key: key}, cells[i].size)
+			registerRegion(regionMeta{key: key, sort: lf.sort, cellType: t, addressable: true, hasTypeParam: hasTP})
 		}
 		return cells
 	}
 	fields := slices.Collect(u.Fields())
-	offsets := pv.pass.TypesSizes.Offsetsof(fields)
+	offsets := pv.structOffsets(u)
+	holderHasTP := mentionsTypeParam(t, map[types.Type]bool{})
 	var cells []cell
 	for i, field := range fields {
 		inner, ok := fieldLayout(field.Type())
@@ -1078,7 +1098,9 @@ func (pv *pkgVerifier) cellsOf(t types.Type) []cell {
 			continue
 		}
 		if !ok {
-			cells = append(cells, cell{key: typeKey(u) + "." + field.Name(), sort: logic.Int, off: offsets[i]})
+			k := typeKey(u) + "." + field.Name()
+			cells = append(cells, cell{key: k, sort: logic.Int, off: offsets[i]})
+			registerRegion(regionMeta{key: k, sort: logic.Int, holder: t, fieldName: field.Name(), cellType: field.Type(), hasTypeParam: holderHasTP || mentionsTypeParam(field.Type(), map[types.Type]bool{})})
 			continue
 		}
 		if isArray(field.Type()) {
@@ -1090,7 +1112,7 @@ func (pv *pkgVerifier) cellsOf(t types.Type) []cell {
 			}
 			continue
 		}
-		if _, nested := field.Type().Underlying().(*types.Struct); nested {
+		if _, nested := repType(field.Type()).(*types.Struct); nested {
 			for _, c := range pv.cellsOf(field.Type()) {
 				c.off += offsets[i]
 				cells = append(cells, c)
@@ -1109,14 +1131,34 @@ func (pv *pkgVerifier) cellsOf(t types.Type) []cell {
 			fact := pv.addressedFactOf(field.Pkg())
 			addressable = fact == nil || fact.All || slices.Contains(fact.Names, field.Name())
 		}
+		fieldIsPlace := false
 		if boxable(field.Type()) && addressable {
-			key = "place " + typeKey(untagged(field.Type().Underlying()))
+			fieldIsPlace = true
+			if isOpaqueTypeParam(field.Type()) {
+				key = "place " + typeKey(repType(field.Type()))
+			} else {
+				key = "place " + typeKey(untagged(repType(field.Type())))
+			}
 		}
+		fieldHasTP := holderHasTP || mentionsTypeParam(field.Type(), map[types.Type]bool{})
 		for _, lf := range inner {
-			c := cell{key: key + lf.path, sort: lf.sort, off: offsets[i]}
+			k := key + lf.path
+			c := cell{key: k, sort: lf.sort, off: offsets[i]}
+			if fieldIsPlace {
+				registerRegion(regionMeta{key: k, sort: lf.sort, cellType: field.Type(), addressable: true, hasTypeParam: mentionsTypeParam(field.Type(), map[types.Type]bool{})})
+			} else {
+				registerRegion(regionMeta{key: k, sort: lf.sort, holder: t, fieldName: field.Name(), cellType: field.Type(), hasTypeParam: fieldHasTP})
+			}
 			if box {
-				c.either = &cell{key: "elem " + typeKey(untagged(field.Type().Underlying())) + lf.path, sort: lf.sort, size: pv.pass.TypesSizes.Sizeof(field.Type())}
-				elemSizes.LoadOrStore(elemSizeKey{wordSize: pv.pass.TypesSizes.Sizeof(types.Typ[types.Uintptr]), key: c.either.key}, c.either.size)
+				var ek string
+				if isOpaqueTypeParam(field.Type()) {
+					ek = "elem " + typeKey(repType(field.Type())) + lf.path
+				} else {
+					ek = "elem " + typeKey(untagged(repType(field.Type()))) + lf.path
+				}
+				c.either = &cell{key: ek, sort: lf.sort, size: pv.slotSpan(field.Type())}
+				elemSizes.LoadOrStore(elemSizeKey{wordSize: pv.wordSize(), key: c.either.key}, c.either.size)
+				registerRegion(regionMeta{key: ek, sort: lf.sort, cellType: field.Type(), addressable: true, hasTypeParam: mentionsTypeParam(field.Type(), map[types.Type]bool{})})
 			}
 			cells = append(cells, c)
 		}
@@ -1125,7 +1167,9 @@ func (pv *pkgVerifier) cellsOf(t types.Type) []cell {
 	// states of this struct type with this name use. A type with a state
 	// has a size, so two values of it never start at the same position.
 	for _, decl := range statesOf(u) {
-		cells = append(cells, cell{key: typeKey(u) + "@" + decl.name, sort: logic.Bool})
+		k := typeKey(u) + "@" + decl.name
+		cells = append(cells, cell{key: k, sort: logic.Bool})
+		registerRegion(regionMeta{key: k, sort: logic.Bool, isState: true})
 	}
 	return cells
 }
@@ -1150,8 +1194,8 @@ func (pv *pkgVerifier) span(t types.Type) int64 {
 	if _, box := isBox(t); box {
 		return 1
 	}
-	if _, isStruct := t.Underlying().(*types.Struct); isStruct {
-		return pv.pass.TypesSizes.Sizeof(t)
+	if _, isStruct := repType(t).(*types.Struct); isStruct {
+		return pv.slotSpan(t)
 	}
 	return 1
 }
@@ -1164,22 +1208,22 @@ func (pv *pkgVerifier) offsetsOf(outer, inner types.Type) []int64 {
 	var offsets []int64
 	var walk func(t types.Type, base int64)
 	walk = func(t types.Type, base int64) {
-		if types.IdenticalIgnoreTags(t.Underlying(), inner.Underlying()) {
+		if types.IdenticalIgnoreTags(repType(t), repType(inner)) {
 			offsets = append(offsets, base)
 		}
-		if arr, ok := t.Underlying().(*types.Array); ok && structArray(t) {
-			size := pv.pass.TypesSizes.Sizeof(arr.Elem())
+		if arr, ok := repType(t).(*types.Array); ok && structArray(t) {
+			size := pv.slotSpan(arr.Elem())
 			for k := range arr.Len() {
 				walk(arr.Elem(), base+k*size)
 			}
 			return
 		}
-		st, ok := t.Underlying().(*types.Struct)
+		st, ok := repType(t).(*types.Struct)
 		if !ok {
 			return
 		}
 		fields := slices.Collect(st.Fields())
-		for i, offset := range pv.pass.TypesSizes.Offsetsof(fields) {
+		for i, offset := range pv.structOffsets(st) {
 			walk(fields[i].Type(), base+offset)
 		}
 	}
@@ -1189,8 +1233,7 @@ func (pv *pkgVerifier) offsetsOf(outer, inner types.Type) []int64 {
 
 // fieldOffset returns the byte offset of a field in a struct type.
 func (pv *pkgVerifier) fieldOffset(t types.Type, index int) int64 {
-	fields := slices.Collect(t.Underlying().(*types.Struct).Fields())
-	return pv.pass.TypesSizes.Offsetsof(fields)[index]
+	return pv.structOffsets(repType(t).(*types.Struct))[index]
 }
 
 // zeroLeaf returns the zero value of one leaf.
@@ -1210,6 +1253,8 @@ func zeroLeaf(lf leaf) *logic.Term {
 		return logic.Const("float 0", logic.Float)
 	case lf.sort == logic.Err:
 		return logic.NilErr()
+	case lf.sort == logic.Param:
+		return paramZero(lf.typ)
 	}
 	return logic.Fill(logic.IntLit(0), logic.IntLit(0))
 }
@@ -1249,11 +1294,23 @@ func (pv *pkgVerifier) wellFormed(val value, t types.Type, brk *logic.Term) *log
 			// Elements of size zero take no room, so any number of them
 			// that an int can count fits.
 			elem := elemType(lf.typ)
-			size, unit := pv.pass.TypesSizes.Sizeof(elem), int64(1)
-			if pv.span(elem) == 1 {
-				unit = size
+			var end *logic.Term
+			if size, ok := pv.knownSize(elem); ok {
+				unit := int64(1)
+				if pv.span(elem) == 1 {
+					unit = size
+				}
+				end = logic.Add(logic.Mul(off, logic.IntLit(unit)), logic.Mul(capacity, logic.IntLit(size)))
+			} else {
+				sz := pv.sizeTerm(elem)
+				lo := pv.minConcreteSize(elem)
+				facts = append(facts, logic.Le(logic.IntLit(lo), sz), logic.Le(sz, logic.BigLit(pv.maxAlloc())))
+				offElems := off
+				if sp := pv.span(elem); sp > 1 {
+					offElems = logic.Div(off, logic.IntLit(sp))
+				}
+				end = logic.Mul(logic.Add(offElems, capacity), sz)
 			}
-			end := logic.Add(logic.Mul(off, logic.IntLit(unit)), logic.Mul(capacity, logic.IntLit(size)))
 			// A slice without an array is nil, and Go gives a nil slice no
 			// length and no capacity: without unsafe nothing else makes one.
 			nilEmpty := logic.Implies(logic.Eq(ref, logic.RefLit(0)), logic.Eq(capacity, zero))

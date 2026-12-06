@@ -210,8 +210,13 @@ func (v *fnVerifier) readPlace(st *state, place appendedPlace) value {
 func (v *fnVerifier) keptInArray(now, before value, t types.Type, brk *logic.Term) *logic.Term {
 	inOld := logic.And(logic.Eq(now[0], before[0]), logic.Eq(now[1], before[1]), logic.Eq(now[3], before[3]), logic.Le(before[2], now[2]))
 	inNew := logic.And(logic.Le(brk, now[0]), logic.Eq(now[1], logic.IntLit(0)))
-	if v.pass.TypesSizes.Sizeof(elemType(t)) == 0 {
-		inNew = logic.Eq(now[1], logic.IntLit(0))
+	elem := elemType(t)
+	if sz, ok := v.knownSize(elem); ok {
+		if sz == 0 {
+			inNew = logic.Eq(now[1], logic.IntLit(0))
+		}
+	} else if mayBeZeroSized(elem) {
+		inNew = logic.And(logic.Implies(logic.Lt(logic.IntLit(0), v.sizeTerm(elem)), logic.Le(brk, now[0])), logic.Eq(now[1], logic.IntLit(0)))
 	}
 	return logic.Or(inOld, inNew)
 }
@@ -220,6 +225,9 @@ func (v *fnVerifier) keptInArray(now, before value, t types.Type, brk *logic.Ter
 // a field or an element of an array, a value of the underlying type of t,
 // so that assigning it may write a place of type t.
 func holdsType(held, t types.Type) bool {
+	if mentionsTypeParam(held, map[types.Type]bool{}) || mentionsTypeParam(t, map[types.Type]bool{}) {
+		return typeMayContainByValue(held, t)
+	}
 	if types.IdenticalIgnoreTags(held.Underlying(), t.Underlying()) {
 		return true
 	}

@@ -1663,7 +1663,7 @@ func (pv *pkgVerifier) modifiesMutableCallable(fn *funcInfo) bool {
 			return true
 		}
 		ct := coveredType(fn, m)
-		if ct == nil || isIface(ct) {
+		if ct == nil || isIface(ct) || hasTypeParam(ct) {
 			return true
 		}
 		if pv.isMutableCallableContainer(ct) {
@@ -5621,6 +5621,11 @@ func (pv *pkgVerifier) exportRankSummary(fn *funcInfo) RankSummaryFact {
 	fact.ReturnReasons = make([]string, len(sum.returnRanks))
 	fact.ReturnRanks = make([][]RankTermFact, len(sum.returnRanks))
 	for i, rr := range sum.returnRanks {
+		if i < sig.Results().Len() && hasTypeParam(sig.Results().At(i).Type()) {
+			fact.ReturnUnbounded[i] = true
+			fact.ReturnReasons[i] = fmt.Sprintf("result %d mentions a type parameter", i)
+			continue
+		}
 		if ok, why := rr.isUnbounded(); ok {
 			fact.ReturnUnbounded[i] = true
 			fact.ReturnReasons[i] = why
@@ -5754,12 +5759,15 @@ func (pv *pkgVerifier) immutableIfaceFields(object types.Type) []int {
 // immutableInlineStructs returns inline struct fields of object whose nested
 // fields are Rule-3-immutable and contain interface fields.
 func (pv *pkgVerifier) immutableInlineStructs(object types.Type) []inlineField {
+	if hasTypeParam(object) {
+		return nil
+	}
 	u, ok := types.Unalias(object).Underlying().(*types.Struct)
 	if !ok {
 		return nil
 	}
 	fields := slices.Collect(u.Fields())
-	offsets := pv.pass.TypesSizes.Offsetsof(fields)
+	offsets := pv.structOffsets(object)
 	var out []inlineField
 	for i, f := range fields {
 		if _, isStruct := f.Type().Underlying().(*types.Struct); !isStruct {
@@ -5815,7 +5823,7 @@ func (v *fnVerifier) snapshotImmutableFields(st *state, held value, from types.T
 	var walk func(ptr value, off int64, ptrT types.Type)
 	walk = func(ptr value, off int64, ptrT types.Type) {
 		object, isPtr := pointee(ptrT)
-		if !isPtr {
+		if !isPtr || hasTypeParam(object) {
 			return
 		}
 		u, isStruct := types.Unalias(object).Underlying().(*types.Struct)
@@ -5823,7 +5831,7 @@ func (v *fnVerifier) snapshotImmutableFields(st *state, held value, from types.T
 			return
 		}
 		fields := slices.Collect(u.Fields())
-		offsets := v.pass.TypesSizes.Offsetsof(fields)
+		offsets := v.structOffsets(object)
 		for i, f := range fields {
 			if ok, _ := v.pkgVerifier.immutableStructField(object, i); !ok {
 				continue

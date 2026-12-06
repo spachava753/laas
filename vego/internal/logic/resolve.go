@@ -1010,6 +1010,12 @@ func (s *scope) relation(op string, a, b *Term) *Term {
 			article = "an"
 		}
 		failSort("operator %s cannot be applied to %s %s", op, article, kind)
+	case a.Sort == Param && equality:
+		result = Eq(a, b)
+		s.noteCompared(a, b)
+		s.noteCompared(b, a)
+	case a.Sort == Param:
+		failSort("operator %s cannot be applied to values of a type parameter; compare them with = or !=", op)
 	case a.Sort == Float:
 		failIncomparable("operator %s cannot be applied to float values; a formula can say nothing of a float", op)
 	case a.Sort.IsSeq():
@@ -1065,7 +1071,7 @@ func (s *scope) quantifier(n *Node) *Term {
 			v, guard := s.keyOf(n.Kids[0], name)
 			vars, guards = append(vars, v), append(guards, guard)
 			inner.bound[name] = v
-			if v.Sort.IsSeq() {
+			if v.Sort.IsSeq() || v.Sort == Param {
 				keyed = append(keyed, v)
 				inner.compared[v.Name] = &comparedKey{}
 			}
@@ -1127,7 +1133,11 @@ func (s *scope) quantifier(n *Node) *Term {
 	// as in k = node, is known to be the one a write to Key(node) reached.
 	for _, v := range keyed {
 		for _, t := range inner.compared[v.Name].terms {
-			guards = append(guards, Iff(Eq(Key(v), Key(t)), SeqEq(v, t, s.r.newBound("k", Int))))
+			if v.Sort == Param {
+				guards = append(guards, Iff(Eq(Key(v), Key(t)), Eq(v, t)))
+			} else {
+				guards = append(guards, Iff(Eq(Key(v), Key(t)), SeqEq(v, t, s.r.newBound("k", Int))))
+			}
 		}
 	}
 	for i := len(vars) - 1; i >= 0; i-- {

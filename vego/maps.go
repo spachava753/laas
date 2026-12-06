@@ -21,30 +21,38 @@ func isMap(t types.Type) bool {
 	if t == nil {
 		return false
 	}
-	_, ok := t.Underlying().(*types.Map)
+	_, ok := repType(t).(*types.Map)
 	return ok
 }
 
 // mapParts returns the key and value types of a map type.
 func mapParts(t types.Type) (key, elem types.Type) {
-	m := t.Underlying().(*types.Map)
+	m := repType(t).(*types.Map)
 	return m.Key(), m.Elem()
 }
 
 // mapKeyed reports whether the keys of a map type are modelled: integers,
-// strings, or booleans. A map with such keys is a value the verifier can
-// hold, whatever its values are.
+// strings, booleans, or a comparable type parameter (Q1, whose verified call
+// sites enforce mapKeyed on the concrete key type). A map with such keys is a
+// value the verifier can hold, whatever its values are.
 func mapKeyed(t types.Type) bool {
 	key, _ := mapParts(t)
-	basic, ok := key.Underlying().(*types.Basic)
+	if tp, ok := repType(key).(*types.TypeParam); ok {
+		iface, ok := tp.Constraint().Underlying().(*types.Interface)
+		return ok && iface.IsComparable()
+	}
+	basic, ok := repType(key).(*types.Basic)
 	return ok && basic.Info()&(types.IsInteger|types.IsString|types.IsBoolean) != 0 && basic.Kind() != types.Uintptr
 }
 
 // keyPlaceholder returns a term of the sort that keys of a map type have
-// in the logic: a sequence for strings, a boolean for booleans, and a
-// number otherwise.
+// in the logic: a sequence for strings, a boolean for booleans, a Param for
+// a comparable type parameter, and a number otherwise.
 func keyPlaceholder(t types.Type) *logic.Term {
 	key, _ := mapParts(t)
+	if isOpaqueTypeParam(key) {
+		return paramZero(key)
+	}
 	switch {
 	case isString(key):
 		return logic.Fill(logic.IntLit(0), logic.IntLit(0))
@@ -70,15 +78,15 @@ var (
 	countLeaf = leaf{path: "#len", sort: logic.Int}
 )
 
-// mapOwner names the regions of a map type. A named map type shares them
-// with the map type it is made of, since a map converts between the two and
-// stays the same map.
-func mapOwner(t types.Type) string { return "map " + typeKey(t.Underlying()) }
+// mapOwner names the regions of a map type. A named map type (or ~map[K]V
+// type parameter) shares them with the map type it is made of, since a map
+// converts between the two and stays the same map (D4).
+func mapOwner(t types.Type) string { return "map " + typeKey(repType(t)) }
 
 // mapKey turns a key into the number a map is indexed by.
 func mapKey(key *logic.Term) *logic.Term {
 	switch {
-	case key.Sort.IsSeq():
+	case key.Sort.IsSeq() || key.Sort == logic.Param:
 		return logic.Key(key)
 	case key.Sort == logic.Bool:
 		// false is 0 and true 1, as no two booleans share a number.
@@ -152,7 +160,19 @@ func (v *fnVerifier) noteMap(sink *state, mem memory, t types.Type, ref, key *lo
 	count := v.cell(nil, mem, mapOwner(t)+countLeaf.path, countLeaf, ref)
 	isNil := logic.Eq(ref, logic.RefLit(0))
 	keyType, elemType := mapParts(t)
-	entry := v.pass.TypesSizes.Sizeof(keyType) + v.pass.TypesSizes.Sizeof(elemType)
+	v.registerMapRegions(t)
+	v.noteAccessedRegion(mapOwner(t) + countLeaf.path)
+	v.noteAccessedRegion(mapOwner(t) + hasLeaf.path)
+	var entryTerm *logic.Term
+	if ks, kok := v.knownSize(keyType); kok {
+		if es, eok := v.knownSize(elemType); eok {
+			entryTerm = logic.IntLit(max(ks+es, 1))
+		}
+	}
+	if entryTerm == nil {
+		raw := logic.Add(v.noteSizeTerm(sink, keyType), v.noteSizeTerm(sink, elemType))
+		entryTerm = logic.Ite(logic.Le(raw, logic.IntLit(1)), logic.IntLit(1), raw)
+	}
 	_, most, _ := v.intRange(types.Typ[types.Int])
 	// A map has no more keys than its key type has values.
 	if lo, hi, ok := v.intRange(keyType); ok {
@@ -171,7 +191,7 @@ func (v *fnVerifier) noteMap(sink *state, mem memory, t types.Type, ref, key *lo
 		countLimit = v.marks().mapCount
 	}
 	facts := []*logic.Term{logic.Le(logic.IntLit(0), count), logic.Implies(isNil, logic.Eq(count, logic.IntLit(0))),
-		logic.Le(count, countLimit), logic.Le(logic.Mul(count, logic.IntLit(max(entry, 1))), v.marks().mapBytes)}
+		logic.Le(count, countLimit), logic.Le(logic.Mul(count, entryTerm), v.marks().mapBytes)}
 	if key != nil {
 		present := logic.Select(v.row(nil, mem, mapOwner(t)+hasLeaf.path, hasLeaf.sort, ref), mapKey(key))
 		facts = append(facts, logic.Implies(present, logic.Le(logic.IntLit(1), count)), logic.Implies(isNil, logic.Not(present)))
@@ -252,7 +272,10 @@ func (v *fnVerifier) storeKey(st *state, t types.Type, ref, key *logic.Term, val
 	// since a path to it names what the value refers to.
 	unlisted := ""
 	_, elem := mapParts(t)
-	if _, isPointer := pointee(elem); isPointer || isSlice(elem) || isMap(elem) || isIface(elem) {
+	if isOpaqueTypeParam(elem) {
+		unlisted = "list the whole map in a // @Modifies clause: an entry of a map whose values have a type parameter " +
+			"is covered only by the map, since a path such as m[k] in a Modifies clause cannot name a type parameter"
+	} else if _, isPointer := pointee(elem); isPointer || isSlice(elem) || isMap(elem) || isIface(elem) {
 		unlisted = "list the whole map in a // @Modifies clause: an entry of a map whose values are pointers, slices, maps, or interface values " +
 			"is covered only by the map, since a path such as m[k] in a Modifies clause names what the value refers to"
 	}
@@ -273,9 +296,13 @@ func (v *fnVerifier) storeKey(st *state, t types.Type, ref, key *logic.Term, val
 	}
 	st.storeCell(mapOwner(t)+countLeaf.path, countLeaf, ref, logic.Add(count, change))
 	v.writeAt(st, mapOwner(t)+hasLeaf.path, hasLeaf.sort, ref, mapKey(key), logic.BoolLit(present))
+	writtenKeys := []string{mapOwner(t) + countLeaf.path, mapOwner(t) + hasLeaf.path}
 	for i, lf := range leaves {
-		v.writeAt(st, mapOwner(t)+"#val"+lf.path, lf.sort, ref, mapKey(key), val[i])
+		k := mapOwner(t) + "#val" + lf.path
+		v.writeAt(st, k, lf.sort, ref, mapKey(key), val[i])
+		writtenKeys = append(writtenKeys, k)
 	}
+	v.havocOverlapping(st, writtenKeys, ref)
 }
 
 // havocEntry forgets one entry of a map: a call that may write it has run.
@@ -308,9 +335,13 @@ func (v *fnVerifier) havocEntry(st *state, t target, skipped *logic.Term, guarde
 	one, none := logic.IntLit(1), logic.IntLit(0)
 	st.storeCell(owner+countLeaf.path, countLeaf, t.ref, logic.Sub(logic.Add(count, logic.Ite(has, one, none)), logic.Ite(had, one, none)))
 	v.writeAt(st, owner+hasLeaf.path, hasLeaf.sort, t.ref, key, has)
+	writtenKeys := []string{owner + countLeaf.path, owner + hasLeaf.path}
 	for i, lf := range leaves {
-		v.writeAt(st, owner+"#val"+lf.path, lf.sort, t.ref, key, held[i])
+		k := owner + "#val" + lf.path
+		v.writeAt(st, k, lf.sort, t.ref, key, held[i])
+		writtenKeys = append(writtenKeys, k)
 	}
+	v.havocOverlapping(st, writtenKeys, t.ref)
 }
 
 // deleteKey executes delete(m, k), which does nothing when the key is absent

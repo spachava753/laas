@@ -214,12 +214,15 @@ func nearestPos(instrs []ssa.Instruction, instr ssa.Instruction) token.Pos {
 func syntacticConversions(info *types.Info, root ast.Node) map[ast.Expr][]types.Type {
 	found := map[ast.Expr][]types.Type{}
 	add := func(e ast.Expr, to types.Type) {
-		if e == nil || to == nil || !types.IsInterface(to) {
+		if e == nil || to == nil || !isRealInterface(to) {
 			return
 		}
 		e = ast.Unparen(e)
 		tv := info.Types[e]
-		if tv.Type == nil || tv.IsNil() || types.IsInterface(tv.Type) {
+		// go/ssa treats an opaque TypeParam (any, comparable) as an interface
+		// (emitting ChangeInterface, not MakeInterface), while a TypeParam with
+		// a single concrete core type (such as ~int) gets a MakeInterface.
+		if tv.Type == nil || tv.IsNil() || isRealInterface(tv.Type) || isOpaqueTypeParam(tv.Type) {
 			return
 		}
 		if _, tuple := tv.Type.(*types.Tuple); tuple {
@@ -259,7 +262,7 @@ func syntacticConversions(info *types.Info, root ast.Node) map[ast.Expr][]types.
 			case *ast.CompositeLit:
 				literalConversions(info, n, add)
 			case *ast.IndexExpr:
-				if m, ok := info.TypeOf(n.X).Underlying().(*types.Map); ok {
+				if m, ok := repType(info.TypeOf(n.X)).(*types.Map); ok {
 					add(n.Index, m.Key())
 				}
 			case *ast.SendStmt:
@@ -322,7 +325,7 @@ func callConversions(info *types.Info, call *ast.CallExpr, add func(e ast.Expr, 
 		}
 		switch name {
 		case "append":
-			if s, ok := info.TypeOf(call).Underlying().(*types.Slice); ok && !call.Ellipsis.IsValid() {
+			if s, ok := repType(info.TypeOf(call)).(*types.Slice); ok && !call.Ellipsis.IsValid() {
 				for _, arg := range call.Args[1:] {
 					add(arg, s.Elem())
 				}
@@ -330,7 +333,7 @@ func callConversions(info *types.Info, call *ast.CallExpr, add func(e ast.Expr, 
 		case "panic":
 			add(call.Args[0], types.Universe.Lookup("any").Type())
 		case "delete":
-			if m, ok := info.TypeOf(call.Args[0]).Underlying().(*types.Map); ok {
+			if m, ok := repType(info.TypeOf(call.Args[0])).(*types.Map); ok {
 				add(call.Args[1], m.Key())
 			}
 		}
@@ -359,10 +362,10 @@ func literalConversions(info *types.Info, lit *ast.CompositeLit, add func(e ast.
 	if t == nil {
 		return
 	}
-	if p, ok := t.Underlying().(*types.Pointer); ok {
+	if p, ok := repType(t).(*types.Pointer); ok {
 		t = p.Elem()
 	}
-	switch u := t.Underlying().(type) {
+	switch u := repType(t).(type) {
 	case *types.Struct:
 		for i, elt := range lit.Elts {
 			if kv, ok := elt.(*ast.KeyValueExpr); ok {

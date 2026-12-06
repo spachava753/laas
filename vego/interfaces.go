@@ -77,6 +77,8 @@ func (v *fnVerifier) interfaceValue(e ast.Expr, want types.Type, st *state, guar
 		st.assume(logic.Iff(logic.Eq(held, logic.RefLit(0)), logic.IsNil(err)))
 		v.recordConversion(st, ifaceConversion{ref: held, err: err})
 		return value{held}
+	case hasTypeParam(from):
+		v.unsupported(e.Pos(), rGenericTypeParam, fmt.Sprintf("converting a %s to %s is not supported: values whose type mentions a type parameter cannot be converted to an interface yet", from, want))
 	case types.IsInterface(from):
 		v.unsupported(e.Pos(), withDetail(rConvIfaceType, from.String()), fmt.Sprintf("converting a %s to %s is not supported", from, want))
 	case reachesArrayPointer(from, nil):

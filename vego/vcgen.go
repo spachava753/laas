@@ -109,6 +109,11 @@ type fnVerifier struct {
 	// writeBase is the struct type the write that checkWriteOr checks is
 	// made through, or nil; see cannotCover.
 	writeBase types.Type
+	// accessedRegions holds every region reachable inside a generic function
+	// being verified so overlapping writes havoc them soundly (D1), and
+	// freshAllocRefs holds refs created by sized allocations in this function.
+	accessedRegions map[string]regionMeta
+	freshAllocRefs  map[*logic.Term]bool
 	// cycleCache caches cycleThrough per (self, call, callee, wantResolved)
 	// across unmerged paths of this function.
 	cycleCache map[cycleCacheKey]*cycle
@@ -761,8 +766,13 @@ func (v *fnVerifier) verify() {
 		v.unsupported(fn.decl.Pos(), rNoBody, "the function has no body")
 	}
 	sig := fn.obj.Type().(*types.Signature)
-	if sig.TypeParams() != nil || sig.RecvTypeParams() != nil {
-		v.unsupported(fn.decl.Pos(), rGenericDeclared, "generic functions are not supported yet")
+	if sig.RecvTypeParams() != nil {
+		v.unsupported(fn.decl.Pos(), rGenericDeclared, "methods of generic types are not supported yet")
+	}
+	if sig.TypeParams() != nil {
+		if why := checkGenericTypeParams(sig); why != "" {
+			v.unsupported(fn.decl.Pos(), rGenericConstraint, why)
+		}
 	}
 	if fn.closure != nil {
 		v.censusCheck("checkClosure", v.checkClosure)
@@ -795,6 +805,9 @@ func (v *fnVerifier) verify() {
 	v.censusCheck("checkHidden", func() { v.checkHidden(fn.decl.Body) })
 	v.censusCheck("checkNotWritten", func() { v.checkNotWritten(fn.decl.Body) })
 	v.reportOwnOrigins()
+	if v.inGeneric() {
+		v.preRegisterGenericRegions(fn)
+	}
 	st := v.enter()
 	for _, variable := range slices.Concat(fn.params, fn.results) {
 		if v.boxed[variable] && st.vals[variable] != nil {
@@ -1382,7 +1395,7 @@ func (v *fnVerifier) switchStmt(s *ast.SwitchStmt, st *state, c ctrl, k func(*st
 			for _, e := range clause.(*ast.CaseClause).List {
 				tagType, caseType := v.info.TypeOf(s.Tag), v.info.TypeOf(e)
 				switch {
-				case v.isNil(e) || types.IsInterface(tagType) == types.IsInterface(caseType):
+				case v.isNil(e) || isRealInterface(tagType) == isRealInterface(caseType):
 				case isError(caseType) && !isError(tagType):
 					// Go would convert the tag for this case alone.
 					v.unsupported(e.Pos(), rSwitchIface, fmt.Sprintf("a switch on a value of type %s with a case that is an error is not supported; "+
@@ -1405,7 +1418,7 @@ func (v *fnVerifier) switchStmt(s *ast.SwitchStmt, st *state, c ctrl, k func(*st
 		var ifaceCase types.Type
 		for _, clause := range s.Body.List {
 			for _, e := range clause.(*ast.CaseClause).List {
-				if t := v.info.TypeOf(e); ifaceCase == nil && !v.isNil(e) && types.IsInterface(t) && !types.IsInterface(v.info.TypeOf(s.Tag)) {
+				if t := v.info.TypeOf(e); ifaceCase == nil && !v.isNil(e) && isRealInterface(t) && !isRealInterface(v.info.TypeOf(s.Tag)) {
 					ifaceCase = t
 				}
 			}

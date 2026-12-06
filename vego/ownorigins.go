@@ -782,7 +782,7 @@ func refersMemory(t types.Type) bool {
 	if holdsMemory(t) || isIface(t) || isError(t) {
 		return true
 	}
-	switch u := t.Underlying().(type) {
+	switch u := repType(t).(type) {
 	case *types.Signature:
 		return true
 	case *types.Struct:
@@ -1001,20 +1001,28 @@ func (v *fnVerifier) ownKindOfAny(fl *ownFlow, e ast.Expr, f *ownFact) ownKind {
 		}
 		return base
 	case *ast.IndexExpr:
+		if v.info.Types[x.Index].IsType() {
+			return ownKind{}
+		}
 		v.ownKindOf(fl, x.Index, f)
 		if t := v.info.TypeOf(x.X); sliceLike(t) || isMap(t) {
 			base := v.ownKindOf(fl, x.X, f)
 			return ownKind{scopedBufio: base.scopedBufio, bufioSites: base.bufioSites}
 		}
 		return v.ownKindOf(fl, x.X, f)
+	case *ast.IndexListExpr:
+		return ownKind{}
 	case *ast.SliceExpr:
 		if isArray(v.info.TypeOf(x.X)) {
 			return v.ownAddress(fl, x.X, f)
 		}
 		return v.ownKindOf(fl, x.X, f)
 	case *ast.StarExpr:
-		v.ownKindOf(fl, x.X, f)
-		return ownKind{}
+		base := v.ownKindOf(fl, x.X, f)
+		if isOpaqueTypeParam(v.info.TypeOf(x)) {
+			return base
+		}
+		return ownKind{scoped: base.scoped, decl: base.decl, scopedBufio: base.scopedBufio, bufioSites: base.bufioSites}
 	case *ast.UnaryExpr:
 		if x.Op == token.AND {
 			if lit, ok := ast.Unparen(x.X).(*ast.CompositeLit); ok {

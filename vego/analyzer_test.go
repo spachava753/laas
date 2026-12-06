@@ -145,6 +145,7 @@ var mainCorpus = []string{
 	"rankcycle", "rankcyclelib", "rankcycleclient", "rankcyclehopbadlib", "rankcyclemidlib", "rankcyclebadclient", "rankcyclebadlib", "rankcyclebadclient2", "rankcycleunannotlib", "rankcycleunannotclient", "rankcyclebad",
 	"rankbuflib", "rankbufio", "rankbufiobad", "rankbufiocycles",
 	"fmtcycleslib", "fmtcycles", "fmtcyclesbad",
+	"genericfn", "genericfnbad",
 }
 
 func TestAnalyzer(t *testing.T) {

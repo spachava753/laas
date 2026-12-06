@@ -303,7 +303,7 @@ func keptFields(t types.Type, pkg *types.Package) ([]string, string) {
 // for each two bytes in an array that doubles, and a map an entry for each
 // six. It is at least 8, for the string.
 func decodeFactor(t types.Type, sizes types.Sizes, seen map[types.Type]bool) int64 {
-	if seen[t] || jsonLeaf(t) != "" {
+	if hasTypeParam(t) || seen[t] || jsonLeaf(t) != "" {
 		return 8
 	}
 	seen[t] = true

@@ -27,6 +27,15 @@ func (v *fnVerifier) binary(op token.Token, x, y *logic.Term, t types.Type, pos 
 		// Floats, and arrays of them, compare by value, and a NaN is
 		// not equal to itself.
 		return v.opaque(op, x)
+	case x.Sort == logic.Param || x.Sort == logic.ParamSeq:
+		// An opaque comparable type parameter may be instantiated with a
+		// float (where NaN != NaN), so Go == / != is modeled as an opaque
+		// bool. Call-site checkTypeArgs enforces strictlyComparable so
+		// equality cannot panic (Q1).
+		if op == token.EQL || op == token.NEQ {
+			return v.opaque(op, x)
+		}
+		v.unsupported(pos, withDetail(rOpOther, op.String()), fmt.Sprintf("operator %s is not supported here", op))
 	case x.Sort == logic.Ref && op == token.EQL:
 		return logic.Eq(x, y)
 	case x.Sort == logic.Ref && op == token.NEQ:
@@ -303,7 +312,7 @@ func (v *fnVerifier) contractFor(call *ast.CallExpr, callee *types.Func, st *sta
 		v.unsupported(call.Pos(), rGenericMethod, "calls of methods of generic types are not supported yet")
 	case sig.TypeParams() != nil:
 		v.unsupported(call.Pos(), rGenericCalled, "calls to generic functions are not supported yet")
-	case sig.Recv() != nil && types.IsInterface(sig.Recv().Type()):
+	case sig.Recv() != nil && isRealInterface(sig.Recv().Type()):
 		v.unsupported(call.Pos(), rIfaceForm, "calls through an interface are not supported yet")
 	}
 	if made := v.pkgVerifier.instanceOf[callee]; made != nil {

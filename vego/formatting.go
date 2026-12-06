@@ -603,6 +603,9 @@ func classifyFormatArg(t types.Type, ov operandVerbs, wrapErrs bool) formatPlan 
 			return formatPlan{kind: opPtrAddr}
 		}
 	}
+	if hasTypeParam(t) {
+		return formatPlan{why: fmt.Sprintf("%s mentions a type parameter, which may be instantiated with a type whose methods fmt would call", t)}
+	}
 	if isError(t) {
 		hasW := !ov.known || slices.ContainsFunc(ov.uses, func(u verbUse) bool { return u.verb == 'w' })
 		return formatPlan{kind: opError, hasW: hasW}

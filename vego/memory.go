@@ -154,6 +154,10 @@ type layer struct {
 	// flat is set for the region that holds one number for each map: how
 	// many keys it has. Every other region holds a sequence per reference.
 	flat bool
+	// keepFreshOnly is set for a cross-region type-parameter overlap havoc
+	// layer: only allocations in [v.entryBrk, bound) keep their previous
+	// value; every entry allocation (< v.entryBrk) is forgotten (D1).
+	keepFreshOnly bool
 	// growth is set for a layer of the footprint region: every allocation
 	// below bound keeps its cells, unless skipped holds, and every cell lies
 	// below after, once that is known; see grow.
@@ -454,6 +458,12 @@ func (v *fnVerifier) unchanged(sink *state, now *logic.Term, known *layer, ref, 
 		panic("vego: internal error: the footprint region is read through table")
 	}
 	existed := logic.Lt(ref, known.bound)
+	if known.keepFreshOnly {
+		if v.entryBrk == nil {
+			return logic.True()
+		}
+		existed = logic.And(logic.Le(v.entryBrk, ref), logic.Lt(ref, known.bound))
+	}
 	var instances []*logic.Term
 	if known.flat {
 		conditions := []*logic.Term{existed}
@@ -556,7 +566,16 @@ func (v *fnVerifier) cell(sink *state, mem memory, key string, lf leaf, ref *log
 
 // row reads the sequence a region has for a reference.
 func (v *fnVerifier) row(sink *state, mem memory, key string, sort logic.Sort, ref *logic.Term) *logic.Term {
-	return logic.Select(v.table(sink, mem, key, logic.SeqOf(logic.SeqOf(sort)), ref), ref)
+	tbl := v.table(sink, mem, key, logic.SeqOf(logic.SeqOf(sort)), ref)
+	row := logic.Select(tbl, ref)
+	if sort == logic.Param && sink != nil {
+		if rm, ok := lookupRegion(key); ok && isOpaqueTypeParam(rm.cellType) {
+			sz := v.noteSizeTerm(sink, rm.cellType)
+			k := v.bound("k")
+			sink.assume(logic.Implies(logic.Eq(sz, logic.IntLit(0)), logic.Forall(k, logic.Eq(logic.Select(row, k), paramZero(rm.cellType)))))
+		}
+	}
+	return row
 }
 
 // fetch reads the leaves with the given cells of a value stored at a
@@ -613,21 +632,26 @@ func (v *fnVerifier) put(st *state, cells []cell, ref, at *logic.Term, val value
 // are counted from the start of a struct value of that type may give one.
 func (v *fnVerifier) putIn(st *state, base types.Type, cells []cell, ref, at *logic.Term, val value) {
 	checkGrowth(val)
+	var writtenKeys []string
 	for i, c := range cells {
 		if c.isRun() {
 			v.writeRun(st, c, ref, at, val[i])
+			writtenKeys = append(writtenKeys, c.key)
 			continue
 		}
 		if c.either != nil {
 			v.writeEither(st, c, ref, at, val[i])
+			writtenKeys = append(writtenKeys, c.key, c.either.key)
 			continue
 		}
 		if base != nil && isPlaceKey(c.key) {
 			v.nextBase = &storeBase{t: base, off: c.off}
 		}
 		v.writeAt(st, c.key, c.sort, ref, c.start(at), val[i])
+		writtenKeys = append(writtenKeys, c.key)
 		v.nextBase = nil
 	}
+	v.havocOverlapping(st, writtenKeys, ref)
 }
 
 // writeEither writes the cell of a box through a pointer whose #arr is not
@@ -698,7 +722,7 @@ func (v *fnVerifier) skipApart(chain *logic.Term, base types.Type, c cell) *logi
 	dropped := false
 	at := chain
 	for at.Op == logic.OpWrite {
-		if b, ok := v.storeBases[at]; ok && (v.typesApart(b.t, base) || typeKey(b.t) == readKey && b.off != c.off && v.pass.TypesSizes.Sizeof(base) > 0) {
+		if b, ok := v.storeBases[at]; ok && (v.typesApart(b.t, base) || typeKey(b.t) == readKey && b.off != c.off && !mayBeZeroSized(base)) {
 			dropped = true
 		} else {
 			kept = append(kept, at)
@@ -928,10 +952,44 @@ func (v *fnVerifier) alloc(st *state, sized bool) *logic.Term {
 	if sized {
 		st.assume(logic.Le(st.brk, ref))
 		st.brk = logic.Add(ref, logic.IntLit(1))
+		if v.entryBrk != nil {
+			if v.freshAllocRefs == nil {
+				v.freshAllocRefs = map[*logic.Term]bool{}
+			}
+			v.freshAllocRefs[ref] = true
+		}
 		return ref
 	}
 	later := v.fresh("brk", logic.Ref)
 	st.assume(logic.And(logic.Lt(logic.IntLit(0), ref), logic.Lt(ref, later), logic.Le(st.brk, later)))
+	st.brk = later
+	return ref
+}
+
+// allocForType creates an allocation for a value of type elem (with zeroCap
+// set for a zero-capacity slice). For a type whose size may be zero or
+// positive depending on a type argument (D2), it asserts 0 < ref < later,
+// st.brk <= later, and $sizeof(elem) > 0 -> st.brk <= ref so the semantics
+// match concrete allocations in both polarities.
+func (v *fnVerifier) allocForType(st *state, elem types.Type, zeroCap bool) *logic.Term {
+	if zeroCap {
+		return v.alloc(st, false)
+	}
+	if sz, ok := v.knownSize(elem); ok {
+		return v.alloc(st, sz > 0)
+	}
+	if !mayBeZeroSized(elem) {
+		return v.alloc(st, true)
+	}
+	ref := v.fresh("new", logic.Ref)
+	later := v.fresh("brk", logic.Ref)
+	sz := v.noteSizeTerm(st, elem)
+	st.assume(logic.And(
+		logic.Lt(logic.IntLit(0), ref),
+		logic.Lt(ref, later),
+		logic.Le(st.brk, later),
+		logic.Implies(logic.Lt(logic.IntLit(0), sz), logic.Le(st.brk, ref)),
+	))
 	st.brk = later
 	return ref
 }
@@ -946,7 +1004,7 @@ func (v *fnVerifier) allocSlice(st *state, elem types.Type, elements []value, le
 	// elements, so its allocation writes no row in memory (which could
 	// otherwise alias an existing allocation's reference).
 	zeroCap := capacity.Op == logic.OpIntLit && capacity.Big == nil && capacity.Val == 0
-	ref := v.alloc(st, v.pass.TypesSizes.Sizeof(elem) > 0 && !zeroCap)
+	ref := v.allocForType(st, elem, zeroCap)
 	if !zeroCap {
 		cells, leaves := v.cellsOf(elem), mustLayout(elem)
 		zeroed := map[string]bool{}
@@ -1387,6 +1445,24 @@ func (v *fnVerifier) checkWriteOr(st *state, guard []*logic.Term, w written, pos
 	}
 	v.checkNotForbidden(st, guard, w, pos, what)
 	created := logic.Or(logic.Le(v.entryBrk, w.ref), logic.Eq(w.ref, logic.RefLit(0)))
+	if v.inGeneric() {
+		// Writing zero bytes writes no memory (D2): when every part of the
+		// write is of a type whose symbolic size can be zero, $sizeof = 0
+		// discharges the write-frame obligation alongside entryBrk <= ref.
+		allZeroable := true
+		var zeroChecks []*logic.Term
+		for _, part := range w.parts {
+			rm, ok := lookupRegion(part.key)
+			if !ok || rm.isMap || rm.isState || !mayBeZeroSized(rm.cellType) {
+				allZeroable = false
+				break
+			}
+			zeroChecks = append(zeroChecks, logic.Eq(v.noteSizeTerm(st, rm.cellType), logic.IntLit(0)))
+		}
+		if allZeroable && len(zeroChecks) > 0 {
+			created = logic.Or(created, logic.And(zeroChecks...))
+		}
+	}
 	covers := make([][]stretch, len(v.frame))
 	var candidates []int
 	for i, t := range v.frame {
@@ -1742,7 +1818,9 @@ func (v *fnVerifier) havoc(st *state, t target, guard []*logic.Term) {
 		v.havocEntry(st, t, skipped, len(guard) > 0)
 	case t.mapType != nil:
 		owner := mapOwner(t.mapType)
+		var writtenKeys []string
 		t.regions(func(key string, sort logic.Sort) {
+			writtenKeys = append(writtenKeys, key)
 			if key == owner+countLeaf.path {
 				before := logic.Select(st.mem.region(key, logic.SeqOf(sort)), t.ref)
 				written := v.fresh("written", sort)
@@ -1757,6 +1835,7 @@ func (v *fnVerifier) havoc(st *state, t target, guard []*logic.Term) {
 			kept(written, before)
 			st.storeRow(key, sort, t.ref, written)
 		})
+		v.havocOverlapping(st, writtenKeys, t.ref)
 		// Nothing can be put into the nil map, so if that is what the
 		// target is, it is as empty afterwards as it was.
 		index := v.bound("k")
@@ -1801,7 +1880,9 @@ func (v *fnVerifier) havoc(st *state, t target, guard []*logic.Term) {
 		}
 		v.put(st, cells, t.ref, t.span.Base(), unknown)
 	default:
+		var writtenKeys []string
 		t.regions(func(key string, sort logic.Sort) {
+			writtenKeys = append(writtenKeys, key)
 			// What the target holds in this region, counted as the region
 			// counts its positions.
 			lo, hi, ok := t.span.In(v.regionOfKey(key))
@@ -1834,6 +1915,7 @@ func (v *fnVerifier) havoc(st *state, t target, guard []*logic.Term) {
 			st.assume(logic.Forall(index, logic.Implies(outside, v.same(logic.Select(unknown, index), logic.Select(before, index)))))
 			st.storeRow(key, sort, t.ref, unknown)
 		})
+		v.havocOverlapping(st, writtenKeys, t.ref)
 	}
 }
 
@@ -1848,7 +1930,7 @@ func (pv *pkgVerifier) extent(val value, t types.Type) spans.Span {
 			if len(val) > 2 {
 				arr = val[2]
 			}
-			return spans.Box(val[1], arr, pv.pass.TypesSizes.Sizeof(object))
+			return spans.Box(val[1], arr, pv.slotSpan(object))
 		}
 		return spans.Bytes(val[1], logic.Add(val[1], logic.IntLit(pv.span(object))))
 	}
@@ -1856,7 +1938,7 @@ func (pv *pkgVerifier) extent(val value, t types.Type) spans.Span {
 	if isStructType(elem) {
 		return spans.Bytes(val[1], logic.Add(val[1], logic.Mul(val[3], logic.IntLit(pv.span(elem)))))
 	}
-	return spans.Elements(val[1], logic.Add(val[1], logic.Mul(val[3], logic.IntLit(pv.span(elem)))), pv.pass.TypesSizes.Sizeof(elem))
+	return spans.Elements(val[1], logic.Add(val[1], logic.Mul(val[3], logic.IntLit(pv.span(elem)))), pv.slotSpan(elem))
 }
 
 // separate states that two slices of one type share no element, counting
@@ -1895,7 +1977,7 @@ func describe(param *types.Var) string {
 
 // isStructType reports whether t is a struct type.
 func isStructType(t types.Type) bool {
-	_, isStruct := t.Underlying().(*types.Struct)
+	_, isStruct := repType(t).(*types.Struct)
 	return isStruct
 }
 
@@ -1904,7 +1986,7 @@ func isStructType(t types.Type) bool {
 // structAt returns the struct value of type t that lies at the byte at of
 // the allocation ref.
 func (pv *pkgVerifier) structAt(t types.Type, ref, at *logic.Term) structValue {
-	return structValue{t: t, ref: ref, at: spans.Bytes(at, logic.Add(at, logic.IntLit(pv.pass.TypesSizes.Sizeof(t))))}
+	return structValue{t: t, ref: ref, at: spans.Bytes(at, logic.Add(at, logic.IntLit(pv.slotSpan(t))))}
 }
 
 // ptrTo returns a pointer to a copy of a struct value.
@@ -1951,7 +2033,7 @@ func (pv *pkgVerifier) structsWithin(t types.Type) []structAt {
 		return cached
 	}
 	if arr, isArr := t.Underlying().(*types.Array); isArr && structArray(t) {
-		size := pv.pass.TypesSizes.Sizeof(arr.Elem())
+		size := pv.slotSpan(arr.Elem())
 		var found []structAt
 		for k := range arr.Len() {
 			for _, inner := range pv.structsWithin(arr.Elem()) {
@@ -1962,17 +2044,21 @@ func (pv *pkgVerifier) structsWithin(t types.Type) []structAt {
 		pv.within[t] = found
 		return found
 	}
-	u, isStruct := t.Underlying().(*types.Struct)
+	u, isStruct := repType(t).(*types.Struct)
 	if !isStruct {
 		pv.within[t] = nil
 		return nil
 	}
 	var found []structAt
-	if size := pv.pass.TypesSizes.Sizeof(t); size > 0 {
-		found = append(found, structAt{key: pv.cachedTypeKey(u), size: size})
+	// Exclude zero-sized and mayBeZeroSized structs (D1): a Box[T] has size 0
+	// at T = struct{} so two adjacent Box[T] fields can sit at the same offset.
+	if !mayBeZeroSized(t) {
+		if size := pv.slotSpan(t); size > 0 {
+			found = append(found, structAt{key: pv.cachedTypeKey(u), size: size})
+		}
 	}
 	fields := slices.Collect(u.Fields())
-	offsets := pv.pass.TypesSizes.Offsetsof(fields)
+	offsets := pv.structOffsets(u)
 	for i, field := range fields {
 		for _, inner := range pv.structsWithin(field.Type()) {
 			inner.off += offsets[i]
@@ -2128,8 +2214,11 @@ func (pv *pkgVerifier) holdsRepeated(t types.Type) bool {
 // points to, never lies in it. It is a fact about where the cells of a
 // region can be, not about the row, which keeps its definition.
 func (v *fnVerifier) leafOnly(sink *state, s structValue, key string, ref, position *logic.Term) {
-	size := v.pass.TypesSizes.Sizeof(s.t)
-	if size == 0 || isBoxType(s.t) {
+	if mayBeZeroSized(s.t) || isBoxType(s.t) || mentionsTypeParam(s.t, map[types.Type]bool{}) {
+		return
+	}
+	size := v.slotSpan(s.t)
+	if size == 0 {
 		return
 	}
 	// The position counts as the region counts: the elements of an array
@@ -2208,6 +2297,9 @@ func (v *fnVerifier) typesApartFact(sink *state, x, y structValue) {
 // a single value that may be a field of any struct with an addressable
 // field of its type, so a box is apart from nothing.
 func (v *fnVerifier) typesApart(a, b types.Type) bool {
+	if mentionsTypeParam(a, map[types.Type]bool{}) || mentionsTypeParam(b, map[types.Type]bool{}) {
+		return false
+	}
 	if _, box := isBox(a.Underlying()); box {
 		return false
 	}
@@ -2317,7 +2409,7 @@ func (v *fnVerifier) overEntry(region *logic.Term, key string) bool {
 			return true
 		}
 		known := v.layers[region.Name]
-		if known == nil {
+		if known == nil || known.keepFreshOnly {
 			return false
 		}
 		region = known.prev

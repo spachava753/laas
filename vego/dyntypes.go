@@ -282,6 +282,9 @@ func (pv *pkgVerifier) identityEq(t types.Type) bool {
 }
 
 func identityEqIn(sizes types.Sizes, t types.Type, seen map[types.Type]bool) bool {
+	if hasTypeParam(t) {
+		return false
+	}
 	if seen[t] {
 		return true
 	}
@@ -754,6 +757,9 @@ func (v *fnVerifier) assertion(e *ast.TypeAssertExpr, st *state, guard []*logic.
 		operand = "an interface value"
 	}
 	shown := func(t types.Type) string { return types.TypeString(t, types.RelativeTo(v.pass.Pkg)) }
+	if hasTypeParam(target) {
+		v.unsupported(e.Pos(), rGenericTypeParam, fmt.Sprintf("asserting %s to %s is not supported: type assertions to types mentioning a type parameter are not supported yet", operand, shown(target)))
+	}
 	if isError(target) && isError(from) {
 		x := v.expr(e.X, st, guard)
 		holds := logic.Not(logic.IsNil(x))
@@ -1043,6 +1049,8 @@ func (v *fnVerifier) typeSwitch(s *ast.TypeSwitchStmt, st *state, c ctrl, k func
 			switch {
 			case v.isNil(e):
 				alternatives = append(alternatives, isNil)
+			case hasTypeParam(t):
+				v.unsupported(e.Pos(), rGenericTypeParam, fmt.Sprintf("a case of %s in a type switch is not supported: type switch cases mentioning a type parameter are not supported yet", shown(t)))
 			case isError(t) && onError:
 				alternatives = append(alternatives, logic.Not(isNil))
 			case types.IsInterface(t):

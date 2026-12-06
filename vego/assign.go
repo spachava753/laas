@@ -874,7 +874,7 @@ func (v *fnVerifier) appendTo(call *ast.CallExpr, st *state, k func(*state, valu
 			// declaration, or before it, the made slice's bound is not
 			// true of the run, so it gets no second try (F3).
 			if decl := v.sizesOf(); decl != nil {
-				added := logic.Mul(count, logic.IntLit(v.pass.TypesSizes.Sizeof(elem)))
+				added := logic.Mul(count, v.noteSizeTerm(next, elem))
 				v.checkDeclared(next, nil, logic.Le(added, logic.BigLit(decl.memory)), call.Pos(),
 					"what append adds from make may reserve more than the declared memory allows: %s, the memory declared; a size that a number gives "+
 						"is not bounded by what the machines hold, so bound it", decl.written)
@@ -903,7 +903,7 @@ func (v *fnVerifier) appendTo(call *ast.CallExpr, st *state, k func(*state, valu
 		// The new array holds the old elements and the added ones. What
 		// lies in its capacity beyond them is not said: it is certainly not
 		// what followed the old elements in their array.
-		moved := v.alloc(next, v.pass.TypesSizes.Sizeof(elem) > 0)
+		moved := v.allocForType(next, elem, false)
 		for _, key := range keys {
 			prev := logic.Select(next.mem.region(key, logic.SeqOf(logic.SeqOf(sorts[key]))), ref)
 			row := v.fresh("moved", logic.SeqOf(sorts[key]))
@@ -939,7 +939,7 @@ func (v *fnVerifier) isCopy(e ast.Expr) bool {
 func (v *fnVerifier) copyInto(call *ast.CallExpr, st *state) value {
 	dstType, srcType := v.info.TypeOf(call.Args[0]), v.info.TypeOf(call.Args[1])
 	elem := elemType(dstType)
-	if _, plain := plainElem(elem); !plain {
+	if _, plain := plainElem(elem); !plain && !isOpaqueTypeParam(elem) {
 		v.unsupported(call.Pos(), rCopyElements, fmt.Sprintf("copy of a slice of %s is not supported yet; copy is supported for slices of numbers and booleans, "+
 			"and from a string into a []byte; write the copy as a loop that assigns each element", elem))
 	}
@@ -980,6 +980,7 @@ func (v *fnVerifier) copyInto(call *ast.CallExpr, st *state) value {
 	inside := logic.And(logic.Le(logic.IntLit(0), inner), logic.Lt(inner, n))
 	st.assume(logic.Forall(inner, logic.Implies(inside, v.same(logic.Select(logic.Select(now, dst[0]), logic.Add(at, inner)), logic.Select(copied, inner)))))
 	st.mem[c.key] = now
+	v.havocOverlapping(st, []string{c.key}, dst[0])
 	u.wrote(st, "the write of copy into the array of "+what)
 	return value{n}
 }
@@ -1145,12 +1146,24 @@ func (v *fnVerifier) bodyEnv(st *state, pos token.Pos) *specEnv {
 // -2147483648, and no panic (TestBuffers386). So the rounded size must also
 // be at most size * MaxInt.
 func (v *fnVerifier) appendFits(grown *logic.Term, elem types.Type) *logic.Term {
-	size := v.pass.TypesSizes.Sizeof(elem)
-	room := logic.Add(logic.Mul(grown, logic.IntLit(2*size)), logic.IntLit(1<<16))
-	fits := []*logic.Term{logic.Le(room, logic.BigLit(v.maxAlloc())), v.typeFact(grown, types.Typ[types.Int])}
-	if size > 0 {
-		_, maxInt, _ := v.intRange(types.Typ[types.Int])
-		fits = append(fits, logic.Le(room, logic.BigLit(new(big.Int).Mul(maxInt, big.NewInt(size)))))
+	if size, ok := v.knownSize(elem); ok {
+		room := logic.Add(logic.Mul(grown, logic.IntLit(2*size)), logic.IntLit(1<<16))
+		fits := []*logic.Term{logic.Le(room, logic.BigLit(v.maxAlloc())), v.typeFact(grown, types.Typ[types.Int])}
+		if size > 0 {
+			_, maxInt, _ := v.intRange(types.Typ[types.Int])
+			fits = append(fits, logic.Le(room, logic.BigLit(new(big.Int).Mul(maxInt, big.NewInt(size)))))
+		}
+		return logic.And(fits...)
+	}
+	sz := v.sizeTerm(elem)
+	room := logic.Add(logic.Mul(logic.Mul(grown, logic.IntLit(2)), sz), logic.IntLit(1<<16))
+	_, maxInt, _ := v.intRange(types.Typ[types.Int])
+	fits := []*logic.Term{
+		logic.Le(logic.IntLit(0), sz),
+		logic.Le(sz, logic.BigLit(v.maxAlloc())),
+		logic.Le(room, logic.BigLit(v.maxAlloc())),
+		v.typeFact(grown, types.Typ[types.Int]),
+		logic.Implies(logic.Lt(logic.IntLit(0), sz), logic.Le(room, logic.Mul(logic.BigLit(maxInt), sz))),
 	}
 	return logic.And(fits...)
 }
