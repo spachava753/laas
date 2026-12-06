@@ -980,6 +980,10 @@ func (v *fnVerifier) conversion(e *ast.CallExpr, st *state, guard []*logic.Term)
 			text, _ := v.view(sink, mem, header, from)
 			return value{text}
 		})
+	case isRuneSlice(from) && isString(to):
+		return v.runeSliceToString(e, from, to, st, guard)
+	case isString(from) && isRuneSlice(to):
+		return v.stringToRuneSlice(e, from, to, st, guard)
 	case isSlice(from) && func() bool { _, ok := arrayPointer(to); return ok }():
 		// (*[N]T)(s) points to the first N elements of s, and panics when
 		// s has fewer; it is nil for a nil s, which only N = 0 allows. It

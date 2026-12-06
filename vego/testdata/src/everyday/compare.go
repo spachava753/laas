@@ -127,6 +127,22 @@ func StructZeroPtrNonNilNotUnequal(a, b WithZeroPtr) (r bool) {
 	return a != b // want `vego: postcondition may not hold: r = True`
 }
 
+type BigWithZero struct {
+	X int
+	E struct{}
+}
+
+// StructZeroPtrTwoHeapStructs does NOT falsely prove &b1.E != &b2.E on two distinct heap structs (M5).
+//
+// @Ensures r = True
+func StructZeroPtrTwoHeapStructs() (r bool) {
+	b1 := &BigWithZero{X: 1}
+	b2 := &BigWithZero{X: 1}
+	a := WithZeroPtr{X: 1, Z: &b1.E}
+	b := WithZeroPtr{X: 1, Z: &b2.E}
+	return a != b // want `vego: postcondition may not hold: r = True`
+}
+
 type Tagged struct {
 	Tag int
 	Val any

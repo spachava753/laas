@@ -919,6 +919,17 @@ func (v *fnVerifier) callValue(call *ast.CallExpr, st *state, guard []*logic.Ter
 // valueOperands evaluates the function value of a call and its arguments,
 // and refuses an argument that carries code nobody has seen.
 func (v *fnVerifier) valueOperands(call *ast.CallExpr, fn *funcInfo, st *state, guard []*logic.Term) (value, map[*types.Var]value) {
+	sig := fn.obj.Type().(*types.Signature)
+	if _, _, multi := multiArgCall(v.info, call); multi {
+		fun := v.eval(call.Fun, st, guard)
+		vals, _ := v.evalMultiArgs(call, fn.params, sig.Variadic(), st, guard)
+		args := map[*types.Var]value{}
+		for i, param := range fn.params {
+			args[param] = vals[i]
+		}
+		v.checkHandedToValue(call, fn, "the function value "+types.ExprString(call.Fun))
+		return fun, args
+	}
 	bound := v.bindParams(call, fn)
 	fun := v.eval(call.Fun, st, guard)
 	args := map[*types.Var]value{}
@@ -954,25 +965,41 @@ func (v *fnVerifier) deferValue(s *ast.DeferStmt, st *state) {
 // contract and an error of known origin carry no such code.
 func (v *fnVerifier) checkHandedToValue(call *ast.CallExpr, fn *funcInfo, callee string) {
 	type handed struct {
-		arg ast.Expr
-		t   types.Type
+		arg       ast.Expr
+		t         types.Type
+		resultIdx int
 	}
 	var given []handed
-	for _, passed := range v.bindParams(call, fn) {
-		if !passed.packed {
-			given = append(given, handed{passed.expr, passed.param.Type()})
-			continue
+	if inner, tuple, multi := multiArgCall(v.info, call); multi {
+		variadic := fn.obj.Type().(*types.Signature).Variadic()
+		fixed := len(fn.params)
+		if variadic {
+			fixed--
 		}
-		// Each argument of a pack is an element of a new slice.
-		for _, arg := range passed.pack {
-			given = append(given, handed{arg, elemType(passed.param.Type())})
+		for i := range tuple.Len() {
+			if i < fixed {
+				given = append(given, handed{inner, fn.params[i].Type(), i})
+			} else if variadic {
+				given = append(given, handed{inner, elemType(fn.params[fixed].Type()), i})
+			}
+		}
+	} else {
+		for _, passed := range v.bindParams(call, fn) {
+			if !passed.packed {
+				given = append(given, handed{passed.expr, passed.param.Type(), -1})
+				continue
+			}
+			// Each argument of a pack is an element of a new slice.
+			for _, arg := range passed.pack {
+				given = append(given, handed{arg, elemType(passed.param.Type()), -1})
+			}
 		}
 	}
 	for _, h := range given {
 		arg, t := h.arg, h.t
 		v.noteEntriesIn(t, arg.Pos())
 		if isError(t) {
-			if v.knownError(v.bodyOrigins(), arg, -1) {
+			if v.knownError(v.bodyOrigins(), arg, h.resultIdx) {
 				continue
 			}
 			v.unsupported(arg.Pos(), withDetail(rErrUnknown, "handed to a value"), fmt.Sprintf("%s is passed to %s and is an error whose origin is not known%s; "+

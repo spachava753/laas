@@ -1477,24 +1477,30 @@ func (v *fnVerifier) withinParam(fn *funcInfo, index int) *types.Var {
 // is set for a receiver whose address Go takes, for a pointer method on an
 // addressable operand (F35 of the review of step 3b).
 func (v *fnVerifier) ownOperands(call *ast.CallExpr, c *ownCallee) []struct {
-	param  *types.Var
-	expr   ast.Expr
-	addr   bool
-	packed bool
+	param     *types.Var
+	expr      ast.Expr
+	typ       types.Type
+	addr      bool
+	packed    bool
+	resultIdx int
 } {
 	var out []struct {
-		param  *types.Var
-		expr   ast.Expr
-		addr   bool
-		packed bool
+		param     *types.Var
+		expr      ast.Expr
+		typ       types.Type
+		addr      bool
+		packed    bool
+		resultIdx int
 	}
-	add := func(param *types.Var, e ast.Expr, packed bool) {
+	add := func(param *types.Var, e ast.Expr, typ types.Type, packed bool, resultIdx int) {
 		out = append(out, struct {
-			param  *types.Var
-			expr   ast.Expr
-			addr   bool
-			packed bool
-		}{param, e, false, packed})
+			param     *types.Var
+			expr      ast.Expr
+			typ       types.Type
+			addr      bool
+			packed    bool
+			resultIdx int
+		}{param, e, typ, false, packed, resultIdx})
 	}
 	method, value := throughValue(v.info, call)
 	sig, _ := v.info.TypeOf(call.Fun).(*types.Signature)
@@ -1504,20 +1510,13 @@ func (v *fnVerifier) ownOperands(call *ast.CallExpr, c *ownCallee) []struct {
 			if c.fn != nil && len(c.fn.params) > 0 {
 				recv = c.fn.params[0]
 			}
-			add(recv, sel.X, false)
+			add(recv, sel.X, v.info.TypeOf(sel.X), false, -1)
 			out[len(out)-1].addr = v.addressTaken(selection, sel.X)
 		}
 	}
 	if sig == nil {
 		for _, arg := range call.Args {
-			add(nil, arg, false)
-		}
-		return out
-	}
-	bound, ok := bindArgs(v.info, call, paramsOf(sig), sig.Variadic())
-	if !ok {
-		for _, arg := range call.Args {
-			add(nil, arg, false)
+			add(nil, arg, v.info.TypeOf(arg), false, -1)
 		}
 		return out
 	}
@@ -1539,15 +1538,39 @@ func (v *fnVerifier) ownOperands(call *ast.CallExpr, c *ownCallee) []struct {
 		}
 		return nil
 	}
+	if inner, tuple, multi := multiArgCall(v.info, call); multi {
+		params := paramsOf(sig)
+		fixed := len(params)
+		if sig.Variadic() {
+			fixed--
+		}
+		for i := range tuple.Len() {
+			if i < fixed {
+				add(byName(params[i]), inner, tuple.At(i).Type(), false, i)
+			} else if sig.Variadic() {
+				add(byName(params[fixed]), inner, tuple.At(i).Type(), true, i)
+			} else {
+				add(nil, inner, tuple.At(i).Type(), false, i)
+			}
+		}
+		return out
+	}
+	bound, ok := bindArgs(v.info, call, paramsOf(sig), sig.Variadic())
+	if !ok {
+		for _, arg := range call.Args {
+			add(nil, arg, v.info.TypeOf(arg), false, -1)
+		}
+		return out
+	}
 	for _, b := range bound {
 		param := byName(b.param)
 		if b.packed {
 			for _, e := range b.pack {
-				add(param, e, true)
+				add(param, e, v.info.TypeOf(e), true, -1)
 			}
 			continue
 		}
-		add(param, b.expr, false)
+		add(param, b.expr, v.info.TypeOf(b.expr), false, -1)
 	}
 	return out
 }
@@ -1642,7 +1665,24 @@ func (v *fnVerifier) ownResults(fl *ownFlow, e ast.Expr, count int, f *ownFact) 
 			f.vars[param] = f.vars[param].union(kind)
 		}
 		if sig != nil {
-			if bound, ok := bindArgs(v.info, call, paramsOf(sig), sig.Variadic()); ok {
+			if inner, tuple, multi := multiArgCall(v.info, call); multi {
+				innerKinds := v.ownResults(fl, inner, tuple.Len(), f)
+				params := paramsOf(sig)
+				fixed := len(params)
+				if sig.Variadic() {
+					fixed--
+				}
+				for i := range tuple.Len() {
+					k := v.ownResolve(innerKinds[i], f)
+					if i < fixed {
+						bindParam(params[i], inner, k)
+					} else if sig.Variadic() {
+						v.ownMarkBufioUnsafe(fl, k)
+						v.ownEscapeBufio(fl, inner.Pos(), k, "packed into a variadic slice for function literal", types.ExprString(inner))
+						bindParam(params[fixed], inner, k)
+					}
+				}
+			} else if bound, ok := bindArgs(v.info, call, paramsOf(sig), sig.Variadic()); ok {
 				for _, b := range bound {
 					if b.packed {
 						for _, e := range b.pack {
@@ -1689,7 +1729,16 @@ func (v *fnVerifier) ownResults(fl *ownFlow, e ast.Expr, count int, f *ownFact) 
 	c := v.ownCalleeOf(call)
 	operands := v.ownOperands(call, c)
 	kinds := make([]ownKind, len(operands))
+	var multiKinds []ownKind
 	for i, op := range operands {
+		if op.resultIdx >= 0 {
+			if multiKinds == nil {
+				_, tuple, _ := multiArgCall(v.info, call)
+				multiKinds = v.ownResults(fl, op.expr, tuple.Len(), f)
+			}
+			kinds[i] = v.ownResolve(multiKinds[op.resultIdx], f)
+			continue
+		}
 		if lit, isLit := ast.Unparen(op.expr).(*ast.FuncLit); isLit && c.trusted {
 			// A literal handed to a trusted function runs while it runs.
 			v.ownRunLiteral(fl, lit, f)
@@ -1715,7 +1764,7 @@ func (v *fnVerifier) ownResults(fl *ownFlow, e ast.Expr, count int, f *ownFact) 
 					}
 				}
 			}
-			recorded[i] = ownOperand{expr: op.expr, kind: k, addr: op.addr, fresh: fresh, escaped: escaped}
+			recorded[i] = ownOperand{expr: op.expr, typ: op.typ, kind: k, addr: op.addr, fresh: fresh, escaped: escaped}
 		}
 		fl.operands[call] = recorded
 	}
@@ -1761,7 +1810,7 @@ func (v *fnVerifier) ownResults(fl *ownFlow, e ast.Expr, count int, f *ownFact) 
 		// their top level only where its entry says (F15).
 		if c.trusted && len(kind.inside) > 0 {
 			for r := range len(c.fn.results) {
-				if v.ownDeeper(c.fn.results[r].Type(), v.info.TypeOf(op.expr)) {
+				if v.ownDeeper(c.fn.results[r].Type(), op.typ) {
 					fl.refuse(op.expr.Pos(), rOwnsKept, "what is handed to %s as %s is memory that %s owns, and what %s returns may hold parts of it that "+
 						"its entry does not place; copy the memory first, as with bytes.Clone or slices.Clone", c.name, v.paramName(op.param),
 						v.rootName(v.rootOf(kind)), c.name)
@@ -1794,7 +1843,7 @@ func (v *fnVerifier) ownResults(fl *ownFlow, e ast.Expr, count int, f *ownFact) 
 				// value. A verified callee's summary says that its result
 				// flows from the argument, which its own code may have put
 				// into the error, so that kind keeps no mark.
-				if t := v.info.TypeOf(op.expr); !c.verified && isError(callResultType(v.info, call, i)) && t != nil && !isError(t) && v.concreteErrorType(op.expr, -1) == nil && len(from.inside) > 0 {
+				if t := op.typ; !c.verified && isError(callResultType(v.info, call, i)) && t != nil && !isError(t) && v.concreteErrorType(op.expr, op.resultIdx) == nil && len(from.inside) > 0 {
 					from.throughCall = maps.Clone(from.inside)
 				}
 				// Shipped writer methods/functions (io.WriteString, fmt.Fprint*,
@@ -2253,6 +2302,7 @@ func (v *fnVerifier) ownAddress(fl *ownFlow, e ast.Expr, f *ownFact) ownKind {
 // ownOperand is an operand of a call with its kind.
 type ownOperand struct {
 	expr ast.Expr
+	typ  types.Type
 	kind ownKind
 	// addr is set when Go hands the operand's address.
 	addr bool

@@ -1249,7 +1249,11 @@ func (pv *pkgVerifier) walkBody(node *callNode, body *ast.BlockStmt) {
 						if cb == nil {
 							continue
 						}
-						handed, isLit := pv.handedFunc(b.expr)
+						var handed *types.Func
+						var isLit bool
+						if !b.multi {
+							handed, isLit = pv.handedFunc(b.expr)
+						}
 						if isLit || handed != nil && g.byObj[handed.Origin()] != nil {
 							continue
 						}
@@ -1501,27 +1505,25 @@ func (pv *pkgVerifier) handedCode(call *ast.CallExpr, sig *types.Signature, entr
 			}
 		}
 	}
-	var operands []ast.Expr
-	paramOf := map[ast.Expr]*types.Var{}
-	// handedType is the type of what an operand hands the call: its own,
-	// or, for the receiver of a method promoted from an embedded field,
-	// the type of the method's receiver, since the call is given that
-	// field and nothing else of the value it is selected on.
-	handedType := map[ast.Expr]types.Type{}
+	type callOperand struct {
+		expr     ast.Expr
+		param    *types.Var
+		typ      types.Type
+		passedAs types.Type
+		encoded  bool
+		multi    bool
+	}
+	var operands []callOperand
 	if sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr); ok && withReceiver {
 		if selection := pv.info.Selections[sel]; selection != nil && selection.Kind() == types.MethodVal {
-			operands = append(operands, sel.X)
-			paramOf[sel.X] = sig.Recv()
+			// For a method promoted from an embedded field, the call is
+			// given that field and nothing else of the value it is selected on.
+			t := pv.info.TypeOf(sel.X)
 			if len(selection.Index()) > 1 {
-				handedType[sel.X] = sig.Recv().Type()
+				t = sig.Recv().Type()
 			}
+			operands = append(operands, callOperand{expr: sel.X, param: sig.Recv(), typ: t})
 		}
-	}
-	typeOfOperand := func(arg ast.Expr) types.Type {
-		if t := handedType[arg]; t != nil {
-			return t
-		}
-		return pv.info.TypeOf(arg)
 	}
 	unintersected := false
 	if sum != nil {
@@ -1567,22 +1569,30 @@ func (pv *pkgVerifier) handedCode(call *ast.CallExpr, sig *types.Signature, entr
 			}
 		}
 	}
-	encodedArgs := map[ast.Expr]bool{}
 	// What an argument is passed as: a value converted to an interface
 	// type is one that code of the other package may assert to anything.
-	passedAs := map[ast.Expr]types.Type{}
-	for _, b := range bindArgsLoose(pv.info, call, sig) {
-		if encoded[b.param] {
-			encodedArgs[b.expr] = true
-		}
-		paramOf[b.expr] = b.param
+	boundArgs := bindArgsLoose(pv.info, call, sig)
+	for _, b := range boundArgs {
 		t := b.param.Type()
 		if sig.Variadic() && b.param == sig.Params().At(sig.Params().Len()-1) && call.Ellipsis == token.NoPos {
 			t = elemType(t)
 		}
-		passedAs[b.expr] = t
+		operands = append(operands, callOperand{
+			expr:     b.expr,
+			param:    b.param,
+			typ:      b.typ,
+			passedAs: t,
+			encoded:  !b.multi && encoded[b.param],
+			multi:    b.multi,
+		})
 	}
-	operands = append(operands, call.Args...)
+	// If sig has no parameters (or call.Args had extras not bound above),
+	// keep walking any raw call.Args only when bindArgsLoose returned none.
+	if len(boundArgs) == 0 {
+		for _, arg := range call.Args {
+			operands = append(operands, callOperand{expr: arg, typ: pv.info.TypeOf(arg)})
+		}
+	}
 	// A callee may enter code that cannot be followed, which may call a
 	// function of a package this one imports that runs code no call hands
 	// it (F14 of the review of step 1 of F43): through what it is handed,
@@ -1615,10 +1625,14 @@ func (pv *pkgVerifier) handedCode(call *ast.CallExpr, sig *types.Signature, entr
 	fmtOps := make([]fmtGraphOutcome, len(operands))
 	isFmtOp := make([]bool, len(operands))
 	handsCode := false
-	for i, arg := range operands {
-		eo := pv.errorOriginAtCall(arg, verifiedNode)
+	for i, op := range operands {
+		arg := op.expr
+		var eo errOriginResult
+		if !op.multi {
+			eo = pv.errorOriginAtCall(arg, verifiedNode)
+		}
 		errOrigs[i] = eo
-		if fOK {
+		if fOK && !op.multi {
 			if arg == fFormat {
 				continue
 			}
@@ -1643,7 +1657,7 @@ func (pv *pkgVerifier) handedCode(call *ast.CallExpr, sig *types.Signature, entr
 			}
 			continue
 		}
-		handsCode = handsCode || holdsCode(typeOfOperand(arg), map[types.Type]bool{})
+		handsCode = handsCode || holdsCode(op.typ, map[types.Type]bool{}) || (op.passedAs != nil && holdsCode(op.passedAs, map[types.Type]bool{}))
 	}
 	ambient := withReceiver && (entry == nil && (handsCode && (sum == nil || !sum.empty()) || sum != nil && sum.ambient) || entry != nil && handsCode && (len(entry.runs) > 0 || len(entry.keeps) > 0 || len(entry.calls) > 0 || len(entry.formats) > 0 || len(entry.encodes) > 0 || len(entry.decodes) > 0))
 	// The edges of what the call runs come first, so that a cycle names
@@ -1654,12 +1668,16 @@ func (pv *pkgVerifier) handedCode(call *ast.CallExpr, sig *types.Signature, entr
 			pv.ambientAt(call, text, unresolved)
 		}
 	}()
-	for opIdx, arg := range operands {
+	for opIdx, op := range operands {
+		arg := op.expr
 		inner := ast.Unparen(arg)
-		named, method := pv.valueFormOf(inner)
+		var named, method *types.Func
+		if !op.multi {
+			named, method = pv.valueFormOf(inner)
+		}
 		errOrig := errOrigs[opIdx]
 		switch {
-		case handed[inner]:
+		case !op.multi && handed[inner]:
 			// A handed literal is part of the body, and a handed function
 			// is named, which is an edge. Any other value is called during
 			// the call as a call through it is (F2 of the review of the
@@ -1678,10 +1696,10 @@ func (pv *pkgVerifier) handedCode(call *ast.CallExpr, sig *types.Signature, entr
 					out.addFunc(signatureOf(pv.info.TypeOf(inner)))
 				}
 			}
-		case paramOf[arg] != nil && byTypeParams[paramOf[arg]]:
+		case op.param != nil && byTypeParams[op.param]:
 			// The entry claims that it runs nothing of what the parameter
 			// holds.
-		case fOK && arg == fFormat:
+		case !op.multi && fOK && arg == fFormat:
 			// Format string parameter holds no code.
 		case errOrig.known && len(errOrig.concrete) == 0:
 			// An error of known origin holds a type of the standard
@@ -1689,7 +1707,7 @@ func (pv *pkgVerifier) handedCode(call *ast.CallExpr, sig *types.Signature, entr
 			if verifiedNode && len(errOrig.relyKeys) > 0 {
 				pv.rely(errOrig.relyKeys)
 			}
-		case encodedArgs[arg] && verifiedNode:
+		case op.encoded && verifiedNode:
 			// It hands nothing of the package that can run: the walk of
 			// encoding/json refuses in a verified function every type whose
 			// methods encoding/json would call. A body that is not verified
@@ -1715,16 +1733,16 @@ func (pv *pkgVerifier) handedCode(call *ast.CallExpr, sig *types.Signature, entr
 					"through exported fields and, for an interface value, of any type of the package", types.ExprString(arg)),
 					fo.targets, rankUnranked)
 			}
-		case g(pv).lits[asLit(inner)] != nil:
+		case !op.multi && g(pv).lits[asLit(inner)] != nil:
 			// A literal written here is the code the argument holds.
 			unresolved(call, fmt.Sprintf("hands the function literal to %s", text), "", []*callNode{g(pv).lits[asLit(inner)]}, callRank)
-		case claim != nil && paramOf[arg] != nil && claimFor(claim, paramOf[arg]) != nil:
+		case claim != nil && op.param != nil && claimFor(claim, op.param) != nil:
 			// The entry claims what the function finds on it.
 			claimedOut := newRunsSet()
-			if holdsCode(typeOfOperand(arg), map[types.Type]bool{}) {
+			if holdsCode(op.typ, map[types.Type]bool{}) {
 				seen := map[types.Type]bool{}
-				claimedOut.addClaimed(paramOf[arg].Type(), seen)
-				for _, t := range claimFor(claim, paramOf[arg]) {
+				claimedOut.addClaimed(op.param.Type(), seen)
+				for _, t := range claimFor(claim, op.param) {
 					claimedOut.addClaimed(t, seen)
 				}
 				if out != nil {
@@ -1739,7 +1757,7 @@ func (pv *pkgVerifier) handedCode(call *ast.CallExpr, sig *types.Signature, entr
 				}
 			}
 			unresolved(call, fmt.Sprintf("hands %s to %s", types.ExprString(arg), text), "",
-				pv.claimedTargets(paramOf[arg], claimFor(claim, paramOf[arg])), claimRk)
+				pv.claimedTargets(op.param, claimFor(claim, op.param)), claimRk)
 		case named != nil || method != nil:
 			// So is a function or a method named here.
 			target := named
@@ -1749,7 +1767,7 @@ func (pv *pkgVerifier) handedCode(call *ast.CallExpr, sig *types.Signature, entr
 			if to := g(pv).byObj[target.Origin()]; to != nil {
 				unresolved(call, fmt.Sprintf("hands %s to %s", types.ExprString(arg), text), "", []*callNode{to}, callRank)
 			}
-		case withReceiver && entry == nil && errIfaces != nil && len(call.Args) > 0 && arg == call.Args[0]:
+		case !op.multi && withReceiver && entry == nil && errIfaces != nil && len(call.Args) > 0 && arg == call.Args[0]:
 			// errors.Is, errors.As, errors.AsType, and errors.Unwrap call
 			// only Is/As and Unwrap on their first argument (errors/wrap.go,
 			// Go 1.26.6 and 1.27.3).
@@ -1766,7 +1784,7 @@ func (pv *pkgVerifier) handedCode(call *ast.CallExpr, sig *types.Signature, entr
 				}
 			}
 			unresolved(call, fmt.Sprintf("hands %s to %s", types.ExprString(arg), text), "", targets, rankUnranked)
-		case withReceiver && entry == nil && errIfaces != nil && verifiedNode && len(call.Args) > 1 && arg == call.Args[1]:
+		case !op.multi && withReceiver && entry == nil && errIfaces != nil && verifiedNode && len(call.Args) > 1 && arg == call.Args[1]:
 			// In a verified function, errorsIs and errorsAs require the first
 			// argument to have a known origin, whose Is/As methods do not call
 			// methods on target; errors.Is and errors.As themselves only
@@ -1775,7 +1793,7 @@ func (pv *pkgVerifier) handedCode(call *ast.CallExpr, sig *types.Signature, entr
 		case unintersected && !sum.top:
 			// The edges of what the callee runs are added above.
 		default:
-			t := typeOfOperand(arg)
+			t := op.typ
 			if sum == nil && out != nil && holdsCode(t, map[types.Type]bool{}) {
 				// Code that cannot be followed may run anything it is
 				// handed.
@@ -1803,7 +1821,7 @@ func (pv *pkgVerifier) handedCode(call *ast.CallExpr, sig *types.Signature, entr
 				why = fmt.Sprintf("%s holds an unsafe.Pointer, which may point to a value of any type of the package or any function it lets out, "+
 					"and code of another package may convert it back and call that, or an exported method of it", types.ExprString(arg))
 			}
-			if as := passedAs[arg]; as != nil && types.IsInterface(as) && !types.IsInterface(t) {
+			if as := op.passedAs; as != nil && types.IsInterface(as) && !types.IsInterface(t) {
 				if len(targets) == 0 {
 					why = fmt.Sprintf("%s is converted to %s there, and code of another package may call the exported methods of its type, "+
 						"and of what it holds, by a type assertion or reflection", types.ExprString(arg), as)
@@ -1830,7 +1848,7 @@ func (pv *pkgVerifier) handedCode(call *ast.CallExpr, sig *types.Signature, entr
 			// What can be done: an entry that says what the code finds on
 			// the parameter, where an entry can be written.
 			advice := "Hand that code a value whose type holds no interface value and no function value, or keep what it may reach from calling back"
-			if param := paramOf[arg]; param != nil && param.Name() != "" && who != "" {
+			if param := op.param; param != nil && param.Name() != "" && who != "" {
 				kind := "the methods of " + types.TypeString(param.Type(), types.RelativeTo(pv.pass.Pkg))
 				switch {
 				case inSource:
@@ -1965,28 +1983,50 @@ func (pv *pkgVerifier) valueFormOf(e ast.Expr) (named, method *types.Func) {
 }
 
 // bindArgsLoose pairs the arguments of a call with the parameters they are
-// given to, the arguments of a variadic parameter each with it.
+// given to, expanding a multi-value call g(f()) into one entry per result
+// of f, and pairing variadic arguments with the last parameter.
 func bindArgsLoose(info *types.Info, call *ast.CallExpr, sig *types.Signature) []struct {
 	param *types.Var
 	expr  ast.Expr
+	typ   types.Type
+	multi bool
 } {
 	var bound []struct {
 		param *types.Var
 		expr  ast.Expr
+		typ   types.Type
+		multi bool
 	}
 	params := sig.Params()
+	if params.Len() == 0 {
+		return bound
+	}
+	if inner, tuple, ok := multiArgCall(info, call); ok {
+		for i := range tuple.Len() {
+			at := i
+			if at >= params.Len() {
+				at = params.Len() - 1
+			}
+			bound = append(bound, struct {
+				param *types.Var
+				expr  ast.Expr
+				typ   types.Type
+				multi bool
+			}{params.At(at), inner, tuple.At(i).Type(), true})
+		}
+		return bound
+	}
 	for i, arg := range call.Args {
 		at := i
 		if at >= params.Len() {
 			at = params.Len() - 1
 		}
-		if at < 0 {
-			break
-		}
 		bound = append(bound, struct {
 			param *types.Var
 			expr  ast.Expr
-		}{params.At(at), arg})
+			typ   types.Type
+			multi bool
+		}{params.At(at), arg, info.TypeOf(arg), false})
 	}
 	return bound
 }

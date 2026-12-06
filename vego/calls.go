@@ -167,16 +167,25 @@ func (v *fnVerifier) call(call *ast.CallExpr, st *state, guard []*logic.Term) []
 	var results []value
 	switch {
 	case errorConstructor(callee):
+		if _, _, multi := multiArgCall(v.info, call); multi {
+			v.unsupported(call.Pos(), rCallMultiArgs, fmt.Sprintf("a call with several results as the arguments of %s is not supported yet; bind the results to variables first", callee.Name()))
+		}
 		v.checkRecursion(&funcInfo{obj: callee}, nil, st, guard, call)
 		results = []value{{v.newError(call, st, guard)}}
 		u.reach(operands)
 		made.pure = true
 	case isErrorsIs(callee):
+		if _, _, multi := multiArgCall(v.info, call); multi {
+			v.unsupported(call.Pos(), rCallMultiArgs, "a call with several results as the arguments of errors.Is is not supported yet; bind the results to variables first")
+		}
 		v.checkRecursion(&funcInfo{obj: callee}, nil, st, guard, call)
 		results = []value{{v.errorsIs(call, st, guard)}}
 		u.reach(operands)
 		made.pure = true
 	case isAsCall(callee):
+		if _, _, multi := multiArgCall(v.info, call); multi {
+			v.unsupported(call.Pos(), rCallMultiArgs, fmt.Sprintf("a call with several results as the arguments of %s is not supported yet; bind the results to variables first", callee.Name()))
+		}
 		v.checkRecursion(&funcInfo{obj: callee}, nil, st, guard, call)
 		kind, _ := isErrorsAs(callee)
 		results = v.errorsAs(call, kind, st, guard)
@@ -192,6 +201,11 @@ func (v *fnVerifier) call(call *ast.CallExpr, st *state, guard []*logic.Term) []
 		}
 		if mayExit(fn) {
 			v.checkExitAllowed(call.Pos(), v.calleeName(callee))
+		}
+		if _, _, multi := multiArgCall(v.info, call); multi {
+			if fn.prints != nil || fn.decoded != nil || fn.calls.len() > 0 || fn.formatted != nil || fn.encoded != nil {
+				v.unsupported(call.Pos(), rCallMultiArgs, fmt.Sprintf("a call with several results as the arguments of %s is not supported yet; bind the results to variables first", v.calleeName(callee)))
+			}
 		}
 		if writer, write := v.printedInto(call, fn); writer != nil {
 			// A buffer or a Writer formatted into: the Sprint function and
@@ -354,6 +368,9 @@ func (v *fnVerifier) contractFor(call *ast.CallExpr, callee *types.Func, st *sta
 	fn = view.fn
 	if fn.trust != nil {
 		v.noteUse(fn, call.Pos())
+		if _, _, multi := multiArgCall(v.info, call); multi && (fn.prints != nil || fn.decoded != nil || fn.calls.len() > 0 || fn.formatted != nil || fn.encoded != nil) {
+			v.unsupported(call.Pos(), rCallMultiArgs, fmt.Sprintf("a call with several results as the arguments of %s is not supported yet; bind the results to variables first", v.calleeName(callee)))
+		}
 		v.checkHandedOver(call, fn)
 		v.checkNotHandable(call, fn)
 		// What a parameter under formats is given is checked by the rule
@@ -403,7 +420,21 @@ func (v *fnVerifier) calleeName(callee *types.Func) string {
 // has no contract. Made into a value of that type it would need a contract
 // the type does not have; the entry is where to give one.
 func (v *fnVerifier) checkNotHandable(call *ast.CallExpr, fn *funcInfo) {
-	for _, passed := range v.bindCall(call, fn.obj.Type().(*types.Signature)) {
+	sig := fn.obj.Type().(*types.Signature)
+	if _, _, multi := multiArgCall(v.info, call); multi {
+		fixed := sig.Params().Len()
+		if sig.Variadic() {
+			fixed--
+		}
+		for i := range fixed {
+			param := sig.Params().At(i)
+			if (fn.runs.get(param) || fn.keeps.get(param) != nil) && fn.calls.get(param) == nil && isFunc(param.Type()) && v.valueContract(param.Type()) == nil {
+				v.unsupported(call.Pos(), rCallMultiArgs, fmt.Sprintf("a call with several results as the arguments of %s is not supported yet; bind the results to variables first", fn.obj.Name()))
+			}
+		}
+		return
+	}
+	for _, passed := range v.bindCall(call, sig) {
 		param, arg := passed.param, passed.expr
 		// A parameter whose type has a contract takes a value made of the
 		// type, which is checked where it is made. A variadic parameter is
@@ -449,6 +480,9 @@ func (v *fnVerifier) checkHandedOver(call *ast.CallExpr, fn *funcInfo) {
 		// t is the type the argument is passed as: the parameter's, or the
 		// element type of the new slice of a pack.
 		t types.Type
+		// resultIdx is >= 0 when arg is a multi-value call whose i-th result
+		// supplies param, and -1 otherwise.
+		resultIdx int
 	}
 	var handed []passed
 	if sig.Recv() != nil {
@@ -458,17 +492,32 @@ func (v *fnVerifier) checkHandedOver(call *ast.CallExpr, fn *funcInfo) {
 		if selection := v.info.Selections[selector]; !ok || selection == nil || selection.Kind() != types.MethodVal {
 			v.unsupported(call.Pos(), rCallForm, "this method call is not supported")
 		}
-		handed = append(handed, passed{sig.Recv(), selector.X, sig.Recv().Type()})
+		handed = append(handed, passed{sig.Recv(), selector.X, sig.Recv().Type(), -1})
 	}
-	for _, bound := range v.bindCall(call, sig) {
-		if !bound.packed {
-			handed = append(handed, passed{bound.param, bound.expr, bound.param.Type()})
-			continue
+	if inner, tuple, multi := multiArgCall(v.info, call); multi {
+		params := paramsOf(sig)
+		fixed := len(params)
+		if sig.Variadic() {
+			fixed--
 		}
-		// Each argument of a pack is an element of a new slice that
-		// holds nothing else.
-		for _, arg := range bound.pack {
-			handed = append(handed, passed{bound.param, arg, elemType(bound.param.Type())})
+		for i := range tuple.Len() {
+			if i < fixed {
+				handed = append(handed, passed{params[i], inner, params[i].Type(), i})
+			} else if sig.Variadic() {
+				handed = append(handed, passed{params[fixed], inner, elemType(params[fixed].Type()), i})
+			}
+		}
+	} else {
+		for _, bound := range v.bindCall(call, sig) {
+			if !bound.packed {
+				handed = append(handed, passed{bound.param, bound.expr, bound.param.Type(), -1})
+				continue
+			}
+			// Each argument of a pack is an element of a new slice that
+			// holds nothing else.
+			for _, arg := range bound.pack {
+				handed = append(handed, passed{bound.param, arg, elemType(bound.param.Type()), -1})
+			}
 		}
 	}
 	for _, h := range handed {
@@ -485,7 +534,7 @@ func (v *fnVerifier) checkHandedOver(call *ast.CallExpr, fn *funcInfo) {
 			continue
 		}
 		// Known origin of either kind makes every method harmless.
-		if isError(t) && v.knownError(v.bodyOrigins(), arg, -1) {
+		if isError(t) && v.knownError(v.bodyOrigins(), arg, h.resultIdx) {
 			continue
 		}
 		what := "an error whose origin is not known" + v.originWhy(arg)
@@ -631,6 +680,13 @@ func (v *fnVerifier) arguments(call *ast.CallExpr, callee *types.Func, st *state
 	if sig.Recv() != nil {
 		args[sig.Recv()] = v.receiver(call, sig.Recv(), st, guard)
 	}
+	params := paramsOf(sig)
+	if vals, ok := v.evalMultiArgs(call, params, sig.Variadic(), st, guard); ok {
+		for i, param := range params {
+			args[param] = vals[i]
+		}
+		return args
+	}
 	for _, passed := range v.bindCall(call, sig) {
 		args[passed.param] = v.evalPassed(passed, st, guard)
 	}
@@ -665,11 +721,18 @@ func (v *fnVerifier) apply(call *ast.CallExpr, fn *funcInfo, args map[*types.Var
 	}
 	// A call made up to check a function used as a value has no
 	// arguments of its own, and its parameters are named as they are.
-	bound, _ := bindArgs(v.info, call, paramsOf(sig), sig.Variadic())
-	for _, b := range bound {
-		passed[b.param] = b.text()
-		if !b.packed {
-			passedExpr[b.param] = b.expr
+	var bound []passedArg
+	if inner, _, multi := multiArgCall(v.info, call); multi {
+		for i, param := range paramsOf(sig) {
+			passed[param] = fmt.Sprintf("result %d of %s", i+1, types.ExprString(inner))
+		}
+	} else {
+		bound, _ = bindArgs(v.info, call, paramsOf(sig), sig.Variadic())
+		for _, b := range bound {
+			passed[b.param] = b.text()
+			if !b.packed {
+				passedExpr[b.param] = b.expr
+			}
 		}
 	}
 	// A recursive closure is handed each variable it captures as it is.
@@ -1178,6 +1241,10 @@ func (v *fnVerifier) apply(call *ast.CallExpr, fn *funcInfo, args map[*types.Var
 			post.outs[variable] = out
 		}
 		v.closureOuts = post.outs
+	}
+	if _, tuple, multi := multiArgCall(v.info, call); multi && sig.Variadic() {
+		fixed := sig.Params().Len() - 1
+		post.packed[sig.Params().At(fixed)] = tuple.Len() - fixed
 	}
 	for _, b := range bound {
 		if b.packed {

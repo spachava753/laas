@@ -2245,3 +2245,69 @@ func EmbPtrWriteChain(w chainEmbWrap) {
 	w.V++
 	w.V++
 }
+
+// RuneConvChain repeats string([]rune) and []rune(string) 30 times to guard
+// against term growth.
+//
+// @Requires |s| <= 10 And |rs| <= 10
+// @Ensures 0 <= n <= 1500
+func RuneConvChain(s string, rs []rune) (n int) {
+	n += len(string(rs)) + len([]rune(s))
+	n += len(string(rs)) + len([]rune(s))
+	n += len(string(rs)) + len([]rune(s))
+	n += len(string(rs)) + len([]rune(s))
+	n += len(string(rs)) + len([]rune(s))
+	n += len(string(rs)) + len([]rune(s))
+	n += len(string(rs)) + len([]rune(s))
+	n += len(string(rs)) + len([]rune(s))
+	n += len(string(rs)) + len([]rune(s))
+	n += len(string(rs)) + len([]rune(s))
+	n += len(string(rs)) + len([]rune(s))
+	n += len(string(rs)) + len([]rune(s))
+	n += len(string(rs)) + len([]rune(s))
+	n += len(string(rs)) + len([]rune(s))
+	n += len(string(rs)) + len([]rune(s))
+	n += len(string(rs)) + len([]rune(s))
+	n += len(string(rs)) + len([]rune(s))
+	n += len(string(rs)) + len([]rune(s))
+	n += len(string(rs)) + len([]rune(s))
+	n += len(string(rs)) + len([]rune(s))
+	n += len(string(rs)) + len([]rune(s))
+	n += len(string(rs)) + len([]rune(s))
+	n += len(string(rs)) + len([]rune(s))
+	n += len(string(rs)) + len([]rune(s))
+	n += len(string(rs)) + len([]rune(s))
+	n += len(string(rs)) + len([]rune(s))
+	n += len(string(rs)) + len([]rune(s))
+	n += len(string(rs)) + len([]rune(s))
+	n += len(string(rs)) + len([]rune(s))
+	n += len(string(rs)) + len([]rune(s))
+	return n
+}
+
+// chainSwap returns (b, a).
+//
+// @Ensures x = b And y = a
+func chainSwap(a, b int) (x, y int) { return b, a }
+
+// MultiArgChain nests g(f()) 30 times to guard against term growth.
+//
+// @Ensures x = a And y = b
+func MultiArgChain(a, b int) (x, y int) {
+	x, y = chainSwap(chainSwap(a, b))
+	x, y = chainSwap(chainSwap(x, y))
+	x, y = chainSwap(chainSwap(x, y))
+	x, y = chainSwap(chainSwap(x, y))
+	x, y = chainSwap(chainSwap(x, y))
+	x, y = chainSwap(chainSwap(x, y))
+	x, y = chainSwap(chainSwap(x, y))
+	x, y = chainSwap(chainSwap(x, y))
+	x, y = chainSwap(chainSwap(x, y))
+	x, y = chainSwap(chainSwap(x, y))
+	x, y = chainSwap(chainSwap(x, y))
+	x, y = chainSwap(chainSwap(x, y))
+	x, y = chainSwap(chainSwap(x, y))
+	x, y = chainSwap(chainSwap(x, y))
+	x, y = chainSwap(chainSwap(x, y))
+	return x, y
+}

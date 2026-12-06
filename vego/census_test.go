@@ -527,7 +527,7 @@ func TestCensus(t *testing.T) {
 		"census/stops.Loop":                 {causes: "channel:use", assumed: "assumed:module"},
 		"census/stops.twoResults":           {},
 		"census/stops.mustOf":               {},
-		"census/stops.MustPair":             {causes: "call:multi-value-args", assumed: "assumed:module"},
+		"census/stops.MustPair":             {assumed: "assumed:module"},
 		"census/stops.Map":                  {},
 		"census/stops.double":               {},
 		"census/stops.Doubles":              {assumed: "assumed:calls assumed:module"},

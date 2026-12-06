@@ -948,6 +948,19 @@ func (v *fnVerifier) callMethod(call *ast.CallExpr, callee *types.Func, st *stat
 // methodOperands evaluates the interface value of a method call and its
 // arguments, and refuses an argument that carries code nobody has seen.
 func (v *fnVerifier) methodOperands(call *ast.CallExpr, sel *ast.SelectorExpr, fn *funcInfo, st *state, guard []*logic.Term) (value, map[*types.Var]value) {
+	if _, _, multi := multiArgCall(v.info, call); multi {
+		held := v.eval(sel.X, st, guard)
+		args := map[*types.Var]value{}
+		if fn.receiver != nil {
+			args[fn.receiver] = held
+		}
+		vals, _ := v.evalMultiArgs(call, fn.params, fn.obj.Type().(*types.Signature).Variadic(), st, guard)
+		for i, param := range fn.params {
+			args[param] = vals[i]
+		}
+		v.checkHandedToValue(call, fn, "the method "+types.ExprString(call.Fun))
+		return held, args
+	}
 	bound := v.bindParams(call, fn)
 	held := v.eval(sel.X, st, guard)
 	args := map[*types.Var]value{}

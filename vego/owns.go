@@ -802,10 +802,14 @@ func (v *fnVerifier) checkOwnArguments(call *ast.CallExpr, name string) {
 	operands := fl.operands[call]
 	owners := map[types.Type]bool{}
 	typeOf := func(op ownOperand) types.Type {
-		if t := v.info.TypeOf(op.expr); op.addr && t != nil {
+		t := op.typ
+		if t == nil {
+			t = v.info.TypeOf(op.expr)
+		}
+		if op.addr && t != nil {
 			return types.NewPointer(t)
 		}
-		return v.info.TypeOf(op.expr)
+		return t
 	}
 	for _, op := range operands {
 		collectOwners(typeOf(op), owners, map[types.Type]bool{})

@@ -446,6 +446,14 @@ func EmbPtrAddrParamHopRefused(m *innerBox, dst *IntPtrOwner) {
 	dst.ptr = &w.V // want `ptr`
 }
 
+// EmbPtrAddrReturnOwned refuses returning &o.V (promoted through owned *innerBox), guarding ownAddress directly (M3).
+//
+// @Requires o != nil And o.innerBox != nil
+// @Ensures True
+func EmbPtrAddrReturnOwned(o *EmbeddedBoxOwner) (r *int) {
+	return &o.V // want `returns memory that o owns`
+}
+
 // --- Type switch inside a loop (loops.go:245) ---
 
 // TypeSwitchInLoop sums int elements from a slice of any inside a loop.

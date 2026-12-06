@@ -1821,6 +1821,7 @@ errorsvarsclient	errorsvarsclient.Code	2	75	0
 errorsvarsclient	errorsvarsclient.Named	2	165	0
 errorsvarsclient	errorsvarsclient.SameSlice	1	46	0
 everyday	(*everyday.selfMid).Put	4	3538	0
+everyday	(everyday.Adder).Add	6	2813	0
 everyday	(everyday.Point).Sum	4	1146	0
 everyday	everyday.CallResultPtrFieldMethod	11	17927	0
 everyday	everyday.CallResultPtrFieldMethodNil	10	15024	0
@@ -1831,6 +1832,7 @@ everyday	everyday.ConversionValMethod	6	698	0
 everyday	everyday.EmbPtrAddrOfOwnedRefused	8	24128	0
 everyday	everyday.EmbPtrAddrParamHopRefused	7	9001	0
 everyday	everyday.EmbPtrAddrPromotedOwnedRefused	8	21820	0
+everyday	everyday.EmbPtrAddrReturnOwned	3	2896	0
 everyday	everyday.EmbPtrAssign	4	1027	0
 everyday	everyday.EmbPtrAssignNil	4	539	0
 everyday	everyday.EmbPtrAssignUnlisted	3	768	0
@@ -1854,9 +1856,45 @@ everyday	everyday.ForeignGlobalValMethod	2	120	0
 everyday	everyday.Grid2DValMethod	1	168	0
 everyday	everyday.LiteralValMethod	6	728	0
 everyday	everyday.LocalGlobalValMethod	6	491	0
+everyday	everyday.MultiArgCycleCaught	1	46	0
+everyday	everyday.MultiArgDefer	10	8523	0
+everyday	everyday.MultiArgErrorfRefused	1	46	0
+everyday	everyday.MultiArgErrorsIsRefused	1	46	0
+everyday	everyday.MultiArgFuncValue	9	5501	0
+everyday	everyday.MultiArgIfaceConvRefused	1	168	0
+everyday	everyday.MultiArgIfaceMethod	9	9601	0
+everyday	everyday.MultiArgLiteral	4	2260	0
+everyday	everyday.MultiArgMemOriginPollutes	12	33794	0
+everyday	everyday.MultiArgMethod	8	4088	0
+everyday	everyday.MultiArgNested	6	4332	0
+everyday	everyday.MultiArgOwnsAliasRefused	3	2077	0
+everyday	everyday.MultiArgPlain	6	3113	0
+everyday	everyday.MultiArgPostcondFails	6	3217	0
+everyday	everyday.MultiArgPrecondFails	5	2270	0
+everyday	everyday.MultiArgVariadic	13	17884	0
+everyday	everyday.MultiArgVariadicEmpty	5	2165	0
 everyday	everyday.NestedStructEq	2	5656	0
 everyday	everyday.NestedStructNeqWrong	2	7297	0
+everyday	everyday.PairFn	3	1485	0
+everyday	everyday.RuneSliceToStringBounds	6	2978	0
+everyday	everyday.RuneSliceToStringEmpty	7	4610	0
+everyday	everyday.RuneSliceToStringEvalOrder	9	637413	1
+everyday	everyday.RuneSliceToStringGuarded	5	2691	0
+everyday	everyday.RuneSliceToStringNonEmpty	5	3837	0
+everyday	everyday.RuneSliceToStringUnbounded	6	3426	0
+everyday	everyday.RuneSliceToStringUnrelatedMutation	10	26607	0
+everyday	everyday.RuneSliceToStringWrongExact	5	2282	0
+everyday	everyday.RuneSliceToStringWrongLower	5	2110	0
 everyday	everyday.SelfStore.Put	4	2186	0
+everyday	everyday.StringToRuneSliceBounds	7	4171	0
+everyday	everyday.StringToRuneSliceEmpty	11	9263	0
+everyday	everyday.StringToRuneSliceFresh	8	11840	0
+everyday	everyday.StringToRuneSliceGuarded	5	5984	0
+everyday	everyday.StringToRuneSliceNonEmpty	6	3846	0
+everyday	everyday.StringToRuneSliceUnbounded	6	3051	0
+everyday	everyday.StringToRuneSliceWrongByte	7	4255	0
+everyday	everyday.StringToRuneSliceWrongExact	5	2315	0
+everyday	everyday.StringToRuneSliceWrongNil	5	1580	0
 everyday	everyday.StructBadHiddenRefused	1	168	0
 everyday	everyday.StructBlankSkipped	2	271	0
 everyday	everyday.StructEq	2	457	0
@@ -1875,25 +1913,48 @@ everyday	everyday.StructZeroPtrNilEq	2	713	0
 everyday	everyday.StructZeroPtrNilNeq	2	809	0
 everyday	everyday.StructZeroPtrNonNilNotUnequal	2	1498	0
 everyday	everyday.StructZeroPtrNonNilOpaque	2	1506	0
+everyday	everyday.StructZeroPtrTwoHeapStructs	4	880	0
 everyday	everyday.SwitchBoxedPointer	4	958	0
 everyday	everyday.SwitchPointer	7	989	0
 everyday	everyday.SwitchSliceNil	5	943	0
 everyday	everyday.SwitchStruct	7	1368	0
 everyday	everyday.SwitchStructWithIfaceCase	3	1074	0
 everyday	everyday.SwitchStructWrong	4	887	0
+everyday	everyday.TwoAdder.Add	3	1485	0
 everyday	everyday.TypeSwitchInLoop	26	111073	0
 everyday	everyday.TypeSwitchInLoopWrong	25	110423	0
+everyday	everyday.UnitFn	3	255	0
 everyday	everyday.UnrolledIfaceArrayPanics	3	3897	0
 everyday	everyday.UnrolledIfaceArrayShortCircuit	4	3056	0
 everyday	everyday.UnrolledStructArrayEq	2	813	0
 everyday	everyday.VarMapCommaOk	3	3271	0
 everyday	everyday.VarMapCommaOkAbsent	3	3291	0
 everyday	everyday.VarMapCommaOkWrong	2	2172	0
+everyday	everyday.addTwo	4	1166	0
+everyday	everyday.callFirst	4	529	0
+everyday	everyday.exposeOwned	7	4649	0
+everyday	everyday.makeErrPair	9	4696	0
+everyday	everyday.makeFmtArgs	5	2008	0
 everyday	everyday.makeHolder	5	811	0
+everyday	everyday.makePair	3	263	0
 everyday	everyday.makePoint	3	420	0
 everyday	everyday.makeSelfWrap	3	283	0
+everyday	everyday.makeTargetAndVals	5	640	0
+everyday	everyday.makeTriple	4	412	0
 everyday	everyday.makeWrap	3	283	0
 everyday	everyday.mutateInnerPtr	4	648	0
+everyday	everyday.mutateRuneSlice	5	1518	0
+everyday	everyday.recordInto	6	2780	0
+everyday	everyday.returnFnAndInt	3	93	0
+everyday	everyday.returnIntAndGlobal	4	261	0
+everyday	everyday.returnTargetIntGlobal	6	747	0
+everyday	everyday.storeSecondInto	5	2181	0
+everyday	everyday.sumPrefix	4	2206	0
+everyday	everyday.sumWithFirst	10	11861	0
+everyday	everyday.swapPair	3	263	0
+everyday	everyday.takeAnyInt	1	559	0
+everyday	everyday.takeOwnerAndSlice	1	747	0
+everyday	everyday.takeStrInt	2	660	0
 everyday	everyday.the initialiser of localReadOnlyPoint	0	0	0
 everyday	everyday.the initialiser of sharedInner	0	0	0
 everyday	everyday.useStoreWithHolder	7	5687	0
@@ -3403,7 +3464,7 @@ globals	globals.resetEntries	5	3475	0
 globals	globals.setHits	5	2848	0
 globals	globals.the initialiser of ErrTooBig	0	0	0
 globals	globals.the initialiser of _	0	0	0
-globals	globals.the initialiser of accented	0	0	0
+globals	globals.the initialiser of accented	3	1577	0
 globals	globals.the initialiser of addressed	0	0	0
 globals	globals.the initialiser of alias	0	0	0
 globals	globals.the initialiser of appended	9	509	0
@@ -3448,7 +3509,7 @@ globals	globals.the initialiser of pointed	0	0	0
 globals	globals.the initialiser of ratio	0	0	0
 globals	globals.the initialiser of received	0	0	0
 globals	globals.the initialiser of removed	2	156	0
-globals	globals.the initialiser of runes	0	0	0
+globals	globals.the initialiser of runes	3	1727	0
 globals	globals.the initialiser of second	0	0	0
 globals	globals.the initialiser of sink	0	0	0
 globals	globals.the initialiser of sinkBuf	0	0	0
@@ -7832,6 +7893,7 @@ semantics	semantics.Literal	9	4765	0
 semantics	semantics.MakeChain	152	171050	0
 semantics	semantics.MaxAll	3	14261	0
 semantics	semantics.MaxChain	3	14261	0
+semantics	semantics.MultiArgChain	3	42828	0
 semantics	semantics.NamedResults	5	662	0
 semantics	semantics.NestedBreak	28	16601	0
 semantics	semantics.OrChain	2	427	0
@@ -7842,6 +7904,7 @@ semantics	semantics.PutChain	62	270682	0
 semantics	semantics.RangeChain	177	7626428	49
 semantics	semantics.ReadPointerChain	92	157803	0
 semantics	semantics.RuneChain	119	6364212	0
+semantics	semantics.RuneConvChain	303	5273746	0
 semantics	semantics.Setter	3	3419	0
 semantics	semantics.Shadow	5	651	0
 semantics	semantics.ShiftChain	33	214258	0
@@ -7860,6 +7923,7 @@ semantics	semantics.WritePointerChain	152	4848450	0
 semantics	semantics.Writer.Put	4	5817	0
 semantics	semantics.XorChain	2	1173	0
 semantics	semantics.XorSelfChain	2	439	0
+semantics	semantics.chainSwap	3	263	0
 semantics	semantics.openedGate	1	1457	0
 semantics	semantics.peekInts	2	607	0
 semantics	semantics.pick	2	677	0

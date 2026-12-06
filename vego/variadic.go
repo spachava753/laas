@@ -31,6 +31,95 @@ type passedArg struct {
 	pack   []ast.Expr
 }
 
+// multiArgCall reports whether call passes the several results of a single
+// call expression as its arguments, as in g(f()).
+func multiArgCall(info *types.Info, call *ast.CallExpr) (*ast.CallExpr, *types.Tuple, bool) {
+	if len(call.Args) != 1 || call.Ellipsis.IsValid() {
+		return nil, nil, false
+	}
+	tuple, ok := info.TypeOf(call.Args[0]).(*types.Tuple)
+	if !ok {
+		return nil, nil, false
+	}
+	inner, ok := ast.Unparen(call.Args[0]).(*ast.CallExpr)
+	if !ok {
+		return nil, nil, false
+	}
+	return inner, tuple, true
+}
+
+// evalMultiArgs evaluates the arguments of a call of the form g(f()), where
+// f returns several values that fill g's parameters (including packing any
+// trailing results for a variadic parameter). Implicit conversions to an
+// interface or function type are refused so every conversion site stays
+// checked; returns (nil, false) when call is not a multi-value call.
+func (v *fnVerifier) evalMultiArgs(call *ast.CallExpr, params []*types.Var, variadic bool, st *state, guard []*logic.Term) ([]value, bool) {
+	inner, tuple, ok := multiArgCall(v.info, call)
+	if !ok {
+		return nil, false
+	}
+	fixed := len(params)
+	if variadic {
+		fixed--
+	}
+	if tuple.Len() < fixed || (!variadic && tuple.Len() != fixed) {
+		v.unsupported(call.Pos(), rCallMultiArgs, "a call with several results as the arguments of another call is not supported here")
+	}
+	checkSlot := func(from, want types.Type) {
+		if _, ok := layoutOf(want); !ok {
+			v.unsupported(inner.Pos(), typeClass(want), fmt.Sprintf("arguments of type %s are not supported", want))
+		}
+		if why := retypedHeld(from, want); why != "" {
+			v.unsupported(inner.Pos(), withDetail(rPointerTo, want.String()), fmt.Sprintf("passing a result of %s from %s to %s is not supported: %s",
+				types.ExprString(inner), from, want, why))
+		}
+		if (types.IsInterface(want) || isFunc(want)) && !types.Identical(from, want) {
+			v.unsupported(inner.Pos(), rCallMultiArgs, fmt.Sprintf("passing a result of %s that converts from %s to %s is not supported yet; bind the results to variables first",
+				types.ExprString(inner), from, want))
+		}
+	}
+	for i := range fixed {
+		checkSlot(tuple.At(i).Type(), params[i].Type())
+	}
+	var packElem types.Type
+	if variadic && tuple.Len() > fixed {
+		packElem = elemType(params[fixed].Type())
+		if _, ok := elemLayout(packElem); !ok {
+			v.unsupported(inner.Pos(), elemClass(packElem), fmt.Sprintf("arguments of type %s are not supported", packElem))
+		}
+		for i := fixed; i < tuple.Len(); i++ {
+			checkSlot(tuple.At(i).Type(), packElem)
+		}
+	}
+	innerVals := v.call(inner, st, guard)
+	if len(innerVals) != tuple.Len() {
+		v.unsupported(call.Pos(), rCallMultiArgs, "a call with several results as the arguments of another call is not supported here")
+	}
+	out := make([]value, len(params))
+	for i := range fixed {
+		if innerVals[i] == nil {
+			v.unsupported(inner.Pos(), typeClass(params[i].Type()), fmt.Sprintf("arguments of type %s are not supported", params[i].Type()))
+		}
+		out[i] = innerVals[i]
+	}
+	if variadic {
+		if tuple.Len() == fixed {
+			out[fixed] = zeroValue(params[fixed].Type())
+		} else {
+			elements := make([]value, tuple.Len()-fixed)
+			for j := range elements {
+				if innerVals[fixed+j] == nil {
+					v.unsupported(inner.Pos(), elemClass(packElem), fmt.Sprintf("arguments of type %s are not supported", packElem))
+				}
+				elements[j] = v.settled(st, guard, innerVals[fixed+j], packElem)
+			}
+			n := logic.IntLit(int64(len(elements)))
+			out[fixed] = v.allocSlice(st, packElem, elements, n, n)
+		}
+	}
+	return out, true
+}
+
 // bindArgs pairs the arguments of a call with the parameters of its callee,
 // given in order without the receiver. It reports false for a call whose
 // arguments are the results of a single call, as in g(f()), whose values

@@ -775,6 +775,19 @@ func (v *fnVerifier) callPollutes(call *ast.CallExpr, fact memFact) string {
 // unknownArgument returns why an argument of a call that holds memory, or
 // its receiver, may be unknown, or "".
 func (v *fnVerifier) unknownArgument(call *ast.CallExpr, fact memFact) string {
+	if inner, tuple, multi := multiArgCall(v.info, call); multi {
+		for i := range tuple.Len() {
+			if why := v.memResult(inner, i, fact); why != "" {
+				return fmt.Sprintf("%s is handed %s, and %s", types.ExprString(call.Fun), types.ExprString(inner), why)
+			}
+		}
+		if sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr); ok && v.info.Selections[sel] != nil {
+			if why := v.memOrigin(sel.X, fact); why != "" {
+				return fmt.Sprintf("%s is handed %s, and %s", types.ExprString(call.Fun), types.ExprString(sel.X), why)
+			}
+		}
+		return ""
+	}
 	operands := slices.Clone(call.Args)
 	if sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr); ok && v.info.Selections[sel] != nil {
 		operands = append(operands, sel.X)

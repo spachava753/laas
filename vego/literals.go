@@ -305,6 +305,9 @@ func (v *fnVerifier) placeOf(pos token.Pos) string {
 // litArgs evaluates the arguments of a call of a literal used in place, one
 // value for each parameter in order.
 func (v *fnVerifier) litArgs(call *ast.CallExpr, sig *types.Signature, st *state, guard []*logic.Term) []value {
+	if vals, ok := v.evalMultiArgs(call, paramsOf(sig), sig.Variadic(), st, guard); ok {
+		return vals
+	}
 	bound := v.bindCall(call, sig)
 	args := make([]value, len(bound))
 	for i, passed := range bound {
