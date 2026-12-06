@@ -3376,7 +3376,7 @@ func (w *rankWalker) recordDefer(call *ast.CallExpr, env *rankEnv) {
 			return
 		}
 	}
-	if callee := typeutil.StaticCallee(w.pv.info, call); callee != nil {
+	if callee := w.pv.staticCalleeAt(call); callee != nil {
 		var argRanks []rankSet
 		var argTypes []types.Type
 		if callee.Type().(*types.Signature).Recv() != nil {
@@ -4429,7 +4429,7 @@ func (w *rankWalker) evalCall(call *ast.CallExpr, env *rankEnv) []rankSet {
 	}
 
 	// Static call to a named function or concrete method.
-	if callee := typeutil.StaticCallee(w.pv.info, call); callee != nil {
+	if callee := w.pv.staticCalleeAt(call); callee != nil {
 		return w.evalStaticCall(call, callee, env)
 	}
 
@@ -4778,7 +4778,7 @@ func (w *rankWalker) applyStaticCall(call *ast.CallExpr, callee *types.Func, arg
 // Calls clauses, including generic trusted functions like slices.SortFunc,
 // without calling trustedContract (which triggers Z3 checks on uncalled entries).
 func (pv *pkgVerifier) rankHandedArgs(call *ast.CallExpr) []ast.Expr {
-	callee := typeutil.StaticCallee(pv.info, call)
+	callee := pv.staticCalleeAt(call)
 	if callee == nil {
 		return nil
 	}

@@ -45,6 +45,10 @@ func (pv *pkgVerifier) readSourceCalls(fn *funcInfo) {
 		pv.report(pos, class, format, args...)
 		fn.broken = true
 	}
+	if isGeneric(fn.obj) || fn.genericTypes != nil {
+		report(fn.callsClauses[0].pos, rAnnotationUnsupported, "Calls annotations on generic functions are not supported yet")
+		return
+	}
 	byName := map[string][]*clause{}
 	var order []string
 	for _, c := range fn.callsClauses {

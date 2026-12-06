@@ -994,8 +994,9 @@ func (s *scope) relation(op string, a, b *Term) *Term {
 	case a.Sort == Bool && equality:
 		result = Iff(a, b)
 	case a.Sort == Ref && equality && Incomparable(a, b) != "":
-		if a.Op == OpPair && b.Op == OpPair {
-			// Two pointers, one of them to a value of size zero.
+		if a.Op == OpPair && b.Op == OpPair || a.Op == OpFuncVal && b.Op == OpFuncVal {
+			// Two pointers (one of them to a value of size zero) or two
+			// function values, which a formula can only compare with nil.
 			failIncomparable("%s", Incomparable(a, b))
 		}
 		failSort("%s", Incomparable(a, b))

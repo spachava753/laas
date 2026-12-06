@@ -241,3 +241,58 @@ func Pong[U any](y U, n int) (r int) {
 func CallIdPositivePtr(p *Positive) (r *Positive) {
 	return genericfn.Id(p)
 }
+
+// StepFn is a contracted function type for testing rank stratification and
+// incomparable function-value postcondition dropping (S2-4, N2-1).
+//
+// @Ensures True
+type StepFn func()
+
+// LegitDecoratorCallingLibId calls a cross-package verified generic function on
+// a non-code type (int) alongside calling f; rank stratification must treat
+// genericfn.Id[int] as bounded (S2-4).
+//
+// @Requires f != nil
+// @Ensures True
+func LegitDecoratorCallingLibId(f StepFn) {
+	_ = genericfn.Id[int](42)
+	f()
+}
+
+// CallerOfLegitDecorator calls LegitDecoratorCallingLibId with a local literal (S2-4).
+//
+// @Ensures True
+func CallerOfLegitDecorator() {
+	var noop StepFn = func() {}
+	LegitDecoratorCallingLibId(noop)
+}
+
+// CallIdStepFn drops the incomparable r = x postcondition on function type StepFn (N2-1).
+//
+// @Ensures True
+func CallIdStepFn(f StepFn) (r StepFn) {
+	return genericfn.Id(f)
+}
+
+// CallCheckZero calls cross-package error-returning genericfn.CheckZero (S2-3).
+//
+// @Ensures err = nil And r = 7
+func CallCheckZero() (r int, err error) {
+	return genericfn.CheckZero(7, true)
+}
+
+// CallCheckNonEmpty calls cross-package error-returning genericfn.CheckNonEmpty (S2-3).
+//
+// @Requires |xs| > 0
+// @Ensures err = nil
+func CallCheckNonEmpty(xs []int) (err error) {
+	return genericfn.CheckNonEmpty(xs)
+}
+
+// CallMapLookupErr calls cross-package error-returning genericfn.MapLookupErr (S2-3).
+//
+// @Requires has(m, "a")
+// @Ensures err = nil And r = m["a"]
+func CallMapLookupErr(m map[string]int) (r int, err error) {
+	return genericfn.MapLookupErr(m, "a")
+}

@@ -1,6 +1,12 @@
 package genericfn
 
-import "slices"
+import (
+	"errors"
+	"slices"
+)
+
+// ErrEmpty is a sentinel error returned by generic error-returning helpers.
+var ErrEmpty = errors.New("empty")
 
 // Box is a generic struct holding a value of type T.
 type Box[T any] struct {
@@ -196,4 +202,61 @@ func SwitchComparable[T comparable](x, a, b T) (r int) {
 	default:
 		return 3
 	}
+}
+
+// First returns the first element of a non-empty generic slice.
+//
+// @Requires |xs| > 0
+// @Ensures r = xs[0]
+func First[T any](xs []T) (r T) {
+	return xs[0]
+}
+
+// CheckZero tests error-returning generic verification on a value parameter T (S2-3).
+//
+// @Ensures ~ok -> is(err, ErrEmpty)
+// @Ensures ok -> err = nil And r = x
+func CheckZero[T any](x T, ok bool) (r T, err error) {
+	if !ok {
+		var z T
+		return z, ErrEmpty
+	}
+	return x, nil
+}
+
+// PairPtrWithErr tests error-returning generic verification on a pointer parameter *T (S2-3).
+//
+// @Requires p != nil
+// @Ensures ~ok -> is(err, ErrEmpty)
+// @Ensures ok -> err = nil And r = *p
+func PairPtrWithErr[T any](p *T, ok bool) (r T, err error) {
+	if !ok {
+		var z T
+		return z, ErrEmpty
+	}
+	return *p, nil
+}
+
+// CheckNonEmpty tests the always-fails check on []T with symbolic $sizeof (S2-3).
+//
+// @Ensures |xs| = 0 -> is(err, ErrEmpty)
+// @Ensures |xs| > 0 -> err = nil
+func CheckNonEmpty[T any](xs []T) (err error) {
+	if len(xs) == 0 {
+		return ErrEmpty
+	}
+	return nil
+}
+
+// MapLookupErr tests error-returning generic verification on map[K]V (S2-3).
+//
+// @Ensures ~has(m, k) -> is(err, ErrEmpty)
+// @Ensures has(m, k) -> err = nil And r = m[k]
+func MapLookupErr[K comparable, V any](m map[K]V, k K) (r V, err error) {
+	v, ok := m[k]
+	if !ok {
+		var z V
+		return z, ErrEmpty
+	}
+	return v, nil
 }

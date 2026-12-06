@@ -725,7 +725,7 @@ func (v *fnVerifier) forcesSuccess() (solver.Result, func() solver.Result) {
 	// for every outcome, first with the parts of the entry state that the
 	// sample leaves open left to Z3, which is the easier question, and then
 	// for every value of those too, as the proofs that accept a sample ask.
-	found := v.someInput(post, func(input *witness) ([]*logic.Term, [][]*logic.Term) {
+	found := v.someInput(post, pre, func(input *witness) ([]*logic.Term, [][]*logic.Term) {
 		body := forced(input)
 		return []*logic.Term{body}, [][]*logic.Term{v.produced(body), v.unsampled(body)}
 	}, func(input *witness) bool {
@@ -777,6 +777,19 @@ const (
 	sampleErrorName = "some error "
 	maxSampleErrors = 6
 )
+
+// sampleParam is the canonical sample value of an opaque type parameter
+// (every Go type has at least one value, its zero value). It is not in
+// sampler.vars and assumes no distinctness between two values, so it is sound
+// even for cardinality-1 types such as struct{}.
+var sampleParam = logic.Const(sampleName+"param", logic.Param)
+
+// isParamConst reports whether a constant stands for a fixed property of a
+// type parameter (its symbolic byte size or zero value), which is fixed for
+// an instantiation just as a package-level constant is.
+func isParamConst(t *logic.Term) bool {
+	return t.Op == logic.OpConst && (strings.HasPrefix(t.Name, "$sizeof ") || strings.HasPrefix(t.Name, "zero "))
+}
 
 // isSampleError reports whether a term is one of the sample errors.
 func isSampleError(t *logic.Term) bool {
@@ -833,7 +846,7 @@ func (v *fnVerifier) unsampled(t *logic.Term) []*logic.Term {
 			return
 		}
 		seen[t] = true
-		if t.Op == logic.OpConst && t != logic.NilErr() && !isSampleError(t) && !isFixedTerm(t) && !isDynTable(t) && !strings.HasPrefix(t.Name, sampleName) && !names[t.Name] {
+		if t.Op == logic.OpConst && t != logic.NilErr() && !isSampleError(t) && !isFixedTerm(t) && !isDynTable(t) && !isParamConst(t) && !strings.HasPrefix(t.Name, sampleName) && !names[t.Name] {
 			names[t.Name] = true
 			found = append(found, t)
 		}
@@ -850,7 +863,7 @@ func (v *fnVerifier) unsampled(t *logic.Term) []*logic.Term {
 // the nil error, a sentinel, or another package-level variable that keeps
 // its value, which are the same for every input.
 func (v *fnVerifier) isInput(t *logic.Term) bool {
-	return t == logic.NilErr() || isFixedTerm(t) || isDynTable(t) || v.inputs[t.Name] || strings.HasPrefix(t.Name, entryRegion) || strings.HasPrefix(t.Name, sampleName)
+	return t == logic.NilErr() || isFixedTerm(t) || isDynTable(t) || isParamConst(t) || v.inputs[t.Name] || strings.HasPrefix(t.Name, entryRegion) || strings.HasPrefix(t.Name, sampleName)
 }
 
 // canReach reports whether there is evidence that execution can arrive at
@@ -891,7 +904,7 @@ func (v *fnVerifier) canReach(path []*logic.Term) bool {
 			sampled = append(sampled, fact)
 		}
 	}
-	return v.someInput(path, func(input *witness) ([]*logic.Term, [][]*logic.Term) {
+	return v.someInput(path, nil, func(input *witness) ([]*logic.Term, [][]*logic.Term) {
 		return append(input.apply(required), input.apply(sampled)...), [][]*logic.Term{nil}
 	}, func(input *witness) bool {
 		known := input.fixedOnly().apply(known)
@@ -1162,6 +1175,8 @@ func (b *sampler) scalarOf(t types.Type) *logic.Term {
 		return b.boolean()
 	case single && sort == logic.Err:
 		return b.failure()
+	case single && sort == logic.Param:
+		return sampleParam
 	}
 	return nil
 }
@@ -1269,7 +1284,9 @@ func (b *sampler) add(t types.Type, to binding, depth int) {
 			return
 		}
 		if elemSort, ok := plainElem(elem); ok && elemSort != logic.Float {
-			scalar([]*logic.Term{logic.Fill(logic.IntLit(arrayLen(t)), b.scalarOf(elem))})
+			if elemVal := b.scalarOf(elem); elemVal != nil {
+				scalar([]*logic.Term{logic.Fill(logic.IntLit(arrayLen(t)), elemVal)})
+			}
 		}
 	case isMap(t):
 		b.addMap(t, to, depth)
@@ -1283,11 +1300,13 @@ func (b *sampler) add(t types.Type, to binding, depth int) {
 		// it.
 		scalar([]*logic.Term{logic.RefLit(0), logic.RefLit(1)})
 	case single && sort != logic.Float:
-		scalar([]*logic.Term{b.scalarOf(t)})
+		if val := b.scalarOf(t); val != nil {
+			scalar([]*logic.Term{val})
+		}
 	case single:
 		// A float has no concrete values in the logic.
 	default:
-		u, isStruct := t.Underlying().(*types.Struct)
+		u, isStruct := repType(t).(*types.Struct)
 		if !isStruct {
 			return
 		}
@@ -1480,6 +1499,8 @@ func (b *sampler) addSlice(t types.Type, to binding) {
 			element = b.failure()
 		case lf.sort == logic.Ref:
 			element = logic.RefLit(0)
+		case lf.sort == logic.Param:
+			element = sampleParam
 		case lf.sort.IsSeq():
 			element = b.text()
 		default:
@@ -1577,7 +1598,7 @@ func (b *sampler) addMap(t types.Type, to binding, depth int) {
 //
 // The shapes are tried in a fixed order, all of them when there are few
 // enough, and otherwise drawn evenly from all of them by a fixed sequence.
-func (v *fnVerifier) someInput(terms []*logic.Term, search func(input *witness) (facts []*logic.Term, foralls [][]*logic.Term), accept func(input *witness) bool) bool {
+func (v *fnVerifier) someInput(terms, extraSizes []*logic.Term, search func(input *witness) (facts []*logic.Term, foralls [][]*logic.Term), accept func(input *witness) bool) bool {
 	v.searching++
 	defer func() { v.searching-- }()
 	b := &sampler{v: v, mentioned: map[string]bool{}}
@@ -1677,6 +1698,35 @@ func (v *fnVerifier) someInput(terms []*logic.Term, search func(input *witness) 
 			set:  func(s *witness, i int, term *logic.Term) { s.storeAt(cells[i], ref, term) },
 			name: func(i int) string { return entryRegion + cells[i].key },
 		}, 1)
+	}
+	// Sample any symbolic $sizeof constants appearing in terms or extraSizes so
+	// accept can prove slice/allocation bounds for a concrete element size.
+	sizeNames := map[string]bool{}
+	sizeSeen := map[*logic.Term]bool{}
+	var collectSizes func(t *logic.Term)
+	collectSizes = func(t *logic.Term) {
+		if t == nil || sizeSeen[t] {
+			return
+		}
+		sizeSeen[t] = true
+		if t.Op == logic.OpConst && strings.HasPrefix(t.Name, "$sizeof ") {
+			sizeNames[t.Name] = true
+		}
+		for _, arg := range t.Args {
+			collectSizes(arg)
+		}
+	}
+	for _, t := range terms {
+		collectSizes(t)
+	}
+	for _, t := range extraSizes {
+		collectSizes(t)
+	}
+	for _, name := range slices.Sorted(maps.Keys(sizeNames)) {
+		sz := logic.Const(fmt.Sprintf("%s%d", sampleName, len(b.vars)), logic.Int)
+		b.vars = append(b.vars, sz)
+		b.facts = append(b.facts, logic.Le(logic.IntLit(0), sz), logic.Le(sz, logic.BigLit(v.maxAlloc())))
+		b.slots = append(b.slots, slot{func(s *witness) { s.consts[name] = sz }})
 	}
 	total := 1
 	for _, alternatives := range b.slots {

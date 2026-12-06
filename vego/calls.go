@@ -1267,11 +1267,17 @@ func (v *fnVerifier) apply(call *ast.CallExpr, fn *funcInfo, args map[*types.Var
 		if fn.trust == nil && fn.valueOf == nil && fn.methodOf == nil {
 			for _, param := range fn.params {
 				if args[param] != nil {
+					if fn.genericTypes != nil && hasTypeParam(fn.genericTypes[param]) {
+						continue
+					}
 					v.assumeInvariants(st, guard, st.mem, args[param], param.Type(), "the call to "+name+" at "+v.placeOf(call.Pos()))
 				}
 			}
 			for i, result := range results {
 				if result != nil {
+					if fn.genericTypes != nil && i < len(fn.results) && hasTypeParam(fn.genericTypes[fn.results[i]]) {
+						continue
+					}
 					v.assumeInvariants(st, guard, st.mem, result, sig.Results().At(i).Type(), "the call to "+name+" at "+v.placeOf(call.Pos()))
 				}
 			}

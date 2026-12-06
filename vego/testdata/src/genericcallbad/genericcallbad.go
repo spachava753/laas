@@ -1,12 +1,31 @@
 package genericcallbad
 
 import (
+	"errors"
 	"genericfn"
 	"net/http"
 	"os"
 	"strings"
 	"sync"
 )
+
+// ErrBad is a sentinel error for negative error-returning generic tests.
+var ErrBad = errors.New("bad")
+
+// PosBox wraps a *Positive pointer without having an invariant of its own.
+type PosBox struct {
+	P *Positive
+}
+
+// StepFn is a contracted function type for rank stratification tests (S2-4).
+//
+// @Ensures True
+type StepFn func()
+
+// StepHolder wraps a StepFn inside a struct for cross-package generic rank tests.
+type StepHolder struct {
+	F StepFn
+}
 
 // Owner owns a slice field.
 //
@@ -307,4 +326,99 @@ func CallReqEqFloat(a, b float64) {
 // @Ensures True
 func CallReqEqStruct(a, b KStruct) {
 	ReqEq(a, b) // want `struct`
+}
+
+// CallReqEqStepFn must NOT drop an incomparable Requires clause on a function value (N2-1)!
+//
+// @Ensures True
+func CallReqEqStepFn(f, g StepFn) {
+	ReqEq(f, g) // want `function value`
+}
+
+// WashViaFirst must NOT assume Positive's invariant on the result of First[*Positive] (S2-1).
+//
+// @Requires p != nil
+// @Modifies p
+// @Ensures p.n' > 0
+func (p *Positive) WashViaFirst() {
+	p.n = -1
+	xs := []*Positive{p}
+	q := genericfn.First[*Positive](xs)
+	if q.n <= 0 {
+		panic("invariant broken via First") // want `panic`
+	}
+	p.n = 1
+}
+
+// WashViaMapGet must NOT assume Positive's invariant on the result of MapGetOr[int, *Positive] (S2-1).
+//
+// @Requires p != nil
+// @Modifies p
+// @Ensures p.n' > 0
+func (p *Positive) WashViaMapGet() {
+	p.n = -1
+	m := map[int]*Positive{0: p}
+	q := genericfn.MapGetOr[int, *Positive](m, 0, nil)
+	if q == nil || q.n <= 0 {
+		panic("invariant broken via MapGetOr") // want `panic`
+	}
+	p.n = 1
+}
+
+// WashViaBoxDeref must NOT assume Positive's invariant through Deref[PosBox] (S2-1).
+//
+// @Requires p != nil
+// @Modifies p
+// @Ensures p.n' > 0
+func (p *Positive) WashViaBoxDeref() {
+	p.n = -1
+	b := PosBox{P: p}
+	q := Deref(&b)
+	if q.P == nil || q.P.n <= 0 {
+		panic("invariant broken via Deref") // want `panic`
+	}
+	p.n = 1
+}
+
+// ApplyWithCalls refuses Calls annotations on generic functions cleanly without panicking (S2-2).
+//
+// @Calls f(a) When True // want `Calls annotations on generic functions are not supported yet`
+// @Ensures True
+func ApplyWithCalls[T any](x T, f func(T)) {
+	f(x)
+}
+
+// ForEachIdxWithCalls refuses Calls annotations on generic functions even when f does not mention T (S2-2).
+//
+// @Calls f(i) When 0 <= i And i < |xs| // want `Calls annotations on generic functions are not supported yet`
+// @Ensures True
+func ForEachIdxWithCalls[T any](xs []T, f func(int)) {
+	for i := range xs {
+		f(i)
+	}
+}
+
+// AlwaysFailsGeneric must still be rejected by the always-fails check (S2-3).
+//
+// @Ensures is(err, ErrBad)
+func AlwaysFailsGeneric[T any](xs []T) (err error) { // want `always returns an error`
+	return ErrBad
+}
+
+// LoopCrossId passes itself through cross-package genericfn.Id[StepFn] and calls
+// the result; rank stratification must detect the unbounded cycle (S2-4).
+//
+// @Ensures True
+func LoopCrossId() {
+	var f StepFn = LoopCrossId // want `cannot be proved to terminate`
+	g := genericfn.Id[StepFn](f)
+	g()
+}
+
+// LoopCrossPtr passes itself inside StepHolder through genericfn.Ptr and calls it (S2-4).
+//
+// @Ensures True
+func LoopCrossPtr() {
+	h := genericfn.Ptr(StepHolder{F: LoopCrossPtr}) // want `cannot be proved to terminate`
+	h.F()
 }
