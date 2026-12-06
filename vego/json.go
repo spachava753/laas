@@ -1181,6 +1181,7 @@ func (v *fnVerifier) routeMethod(call *ast.CallExpr, e ast.Expr, name, maker str
 	if why != "" {
 		v.unsupported(e.Pos(), rJSONEncode, why)
 	}
+	concrete = v.checkMethodCallee(e, concrete)
 	fn := v.contractOf(concrete)
 	if fn == nil {
 		v.unsupported(e.Pos(), rJSONEncode, fmt.Sprintf("%s calls %s.%s, which has no contract", maker, types.ExprString(e), name))

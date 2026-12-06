@@ -2,6 +2,7 @@ package genericmethod
 
 import (
 	"cmp"
+	"fmt"
 	"genericfn"
 	"slices"
 	"sync/atomic"
@@ -305,4 +306,70 @@ func UseSlicesEqualFunc(a, b []Point) (r bool) {
 	return slices.EqualFunc(a, b, func(x, y Point) bool {
 		return x.X == y.X && x.Y == y.Y
 	})
+}
+
+// CmpBox compares two T values with == (tests handing a valid generic method
+// value to slices.EqualFunc identically on Go 1.26.6 and Go 1.27.3, S3-1).
+type CmpBox[T comparable] struct{}
+
+// Eq compares a and b.
+//
+// @Ensures True
+func (CmpBox[T]) Eq(a, b T) (ok bool) {
+	return a == b
+}
+
+// UseGenericMethodValHandOver hands CmpBox[int].Eq to slices.EqualFunc.
+//
+// @Ensures r -> |xs| = |ys|
+func UseGenericMethodValHandOver(xs, ys []int) (r bool) {
+	var c CmpBox[int]
+	return slices.EqualFunc(xs, ys, c.Eq)
+}
+
+// GoodStr formats a strictly comparable generic value via fmt.Sprint (S3-3).
+type GoodStr[T comparable] struct{ a, b T }
+
+// String returns "same" or "diff".
+//
+// @Ensures |s| <= 4
+func (e GoodStr[T]) String() (s string) {
+	if e.a == e.b {
+		return "same"
+	}
+	return "diff"
+}
+
+// UseFmtGenericStr formats GoodStr[int] with fmt.Sprint.
+//
+// @Ensures True
+func UseFmtGenericStr(a, b int) (s string) {
+	return fmt.Sprint(GoodStr[int]{a: a, b: b})
+}
+
+// GoodErr is a valid generic error type (S3-2).
+type GoodErr[T comparable] struct{ a, b T }
+
+// Error returns "same" or "diff".
+//
+// @Ensures |s| <= 4
+func (e *GoodErr[T]) Error() (s string) {
+	if e == nil {
+		return "nil"
+	}
+	if e.a == e.b {
+		return "same"
+	}
+	return "diff"
+}
+
+// UseGenericErr converts *GoodErr[int] to error.
+//
+// @Ensures ok -> err = nil
+// @Ensures ~ok -> err != nil
+func UseGenericErr(ok bool, a, b int) (err error) {
+	if ok {
+		return nil
+	}
+	return &GoodErr[int]{a: a, b: b}
 }

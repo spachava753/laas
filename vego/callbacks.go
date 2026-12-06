@@ -828,9 +828,13 @@ func (v *fnVerifier) handOver(fn *funcInfo, param *types.Var, arg ast.Expr, st *
 		v.check(st, guard, logic.Ne(fun[0], logic.RefLit(0)), arg.Pos(), "the function value %s may be nil", types.ExprString(arg))
 		return &handOver{arg: arg, contract: T, value: true}
 	}
+	callee = v.pkgVerifier.normalizeMethod(callee)
 	sig := callee.Type().(*types.Signature)
 	if sig.TypeParams() != nil || sig.RecvTypeParams() != nil {
 		v.unsupported(arg.Pos(), rGenericHanded, "generic functions cannot be handed over yet")
+	}
+	if made := v.pkgVerifier.instanceOf[callee]; made != nil {
+		v.checkGenericCallee(arg, callee, made)
 	}
 	c := v.contractOf(callee)
 	if c == nil {

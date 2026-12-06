@@ -577,7 +577,7 @@ func (v *fnVerifier) checkedMethods(e ast.Expr, from types.Type, val value, st *
 	_, fromPointer := from.Underlying().(*types.Pointer)
 	methods := types.NewMethodSet(from)
 	for selection := range methods.Methods() {
-		method := selection.Obj().(*types.Func)
+		method := v.checkMethodCallee(e, selection.Obj().(*types.Func))
 		name := methodOf(method.Type().(*types.Signature).Recv().Type(), method, v.pass.Pkg)
 		if len(selection.Index()) > 1 {
 			refuse(fmt.Sprintf("its method %s is promoted from an embedded field", method.Name()),
@@ -1180,7 +1180,11 @@ func (pv *pkgVerifier) typedOriginWhy(t types.Type) string {
 	if selection == nil {
 		return fmt.Sprintf("%s has no method Error", shown)
 	}
-	if pv.contractOf(selection.Obj().(*types.Func)) == nil {
+	errMethod := pv.normalizeMethod(selection.Obj().(*types.Func))
+	if why := pv.genericInstantiationProblem(errMethod); why != "" {
+		return why
+	}
+	if pv.contractOf(errMethod) == nil {
 		return fmt.Sprintf("its method Error has no contract")
 	}
 	base := t

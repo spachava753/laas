@@ -2,6 +2,8 @@ package genericmethodbad
 
 import (
 	"cmp"
+	"encoding/json"
+	"fmt"
 	"genericfn"
 	"slices"
 	"sync"
@@ -342,4 +344,146 @@ func SlicesIsSortedFloat(xs []float64) (r bool) {
 // @Ensures True
 func SlicesIsSortedString(xs []string) (r bool) {
 	return slices.IsSorted(xs) // want `no order`
+}
+
+// --- S3-1: handOver must normalize and check generic method values ---
+
+// CmpBox compares two T values with == (UsesEq on receiver T).
+type CmpBox[T comparable] struct{}
+
+// Eq compares a and b.
+//
+// @Ensures True
+func (CmpBox[T]) Eq(a, b T) (ok bool) {
+	return a == b
+}
+
+// Apply2 calls f(a, b) via a Calls contract.
+//
+// @Calls f(u, v) When True
+// @Ensures True
+func Apply2(a, b any, f func(any, any) bool) (ok bool) {
+	return f(a, b)
+}
+
+// SmuggleMethodValToSourceCalls must refuse handing CmpBox[any].Eq (S3-1).
+//
+// @Ensures True
+func SmuggleMethodValToSourceCalls(a, b any) (ok bool) {
+	var c CmpBox[any]
+	return Apply2(a, b, c.Eq) // want `== may compare with a panic`
+}
+
+// CmpPosZero constructs a zero T in Eq (tests holdsInvariantByValue via handOver).
+type CmpPosZero[T any] struct{}
+
+// Eq ignores its args and constructs a zero T.
+//
+// @Ensures True
+func (CmpPosZero[T]) Eq(a, b T) (ok bool) {
+	var z T
+	_ = z
+	return true
+}
+
+// SmuggleMethodValPosToSlices must refuse handing CmpPosZero[Positive].Eq to slices.EqualFunc (S3-1).
+//
+// @Ensures True
+func SmuggleMethodValPosToSlices(xs, ys []Positive) (ok bool) {
+	var c CmpPosZero[Positive]
+	return slices.EqualFunc(xs, ys, c.Eq) // want `type invariant by value`
+}
+
+// --- S3-2: typedError must check generic error methods ---
+
+// EvilErr compares two T fields with == in Error().
+type EvilErr[T comparable] struct{ a, b T }
+
+// Error compares e.a and e.b.
+//
+// @Ensures True
+func (e *EvilErr[T]) Error() (s string) {
+	if e == nil {
+		return "nil"
+	}
+	if e.a == e.b {
+		return "same"
+	}
+	return "diff"
+}
+
+// MakeEvilErr must refuse converting *EvilErr[error] to error (S3-2).
+//
+// @Ensures ok -> err = nil
+// @Ensures ~ok -> err != nil
+func MakeEvilErr(ok bool, a, b error) (err error) {
+	if ok {
+		return nil
+	}
+	return &EvilErr[error]{a: a, b: b} // want `== may compare with a panic`
+}
+
+// --- S3-3: checkFormattable must check generic String/Error methods ---
+
+// EvilStr compares two T fields with == in String().
+type EvilStr[T comparable] struct{ a, b T }
+
+// String compares e.a and e.b.
+//
+// @Ensures |s| <= 4
+func (e EvilStr[T]) String() (s string) {
+	if e.a == e.b {
+		return "same"
+	}
+	return "diff"
+}
+
+// BoomFmt must refuse formatting EvilStr[any] via fmt.Sprint (S3-3).
+//
+// @Ensures True
+func BoomFmt(a, b any) (s string) {
+	return fmt.Sprint(EvilStr[any]{a: a, b: b}) // want `== may compare with a panic`
+}
+
+// ZeroStr constructs a zero T in String().
+type ZeroStr[T any] struct{ v T }
+
+// String constructs a zero T.
+//
+// @Ensures |s| <= 4
+func (z ZeroStr[T]) String() (s string) {
+	var zero T
+	_ = zero
+	return "ok"
+}
+
+// BoomFmtPos must refuse formatting ZeroStr[Positive] via fmt.Sprint (S3-3).
+//
+// @Ensures True
+func BoomFmtPos(p Positive) (s string) {
+	return fmt.Sprint(ZeroStr[Positive]{v: p}) // want `type invariant by value`
+}
+
+// --- Audit fix: json.go routeMethod must check generic Write methods ---
+
+// EvilWriter compares two T fields with == in Write.
+type EvilWriter[T comparable] struct{ a, b T }
+
+// Write compares w.a and w.b.
+//
+// @Requires w != nil
+// @Ensures n = |p| And err = nil
+func (w *EvilWriter[T]) Write(p []byte) (n int, err error) {
+	if w.a == w.b {
+		return len(p), nil
+	}
+	return len(p), nil
+}
+
+// BoomJsonEncoder must refuse json.NewEncoder(&EvilWriter[any]{}).Encode(1).
+//
+// @Ensures True
+func BoomJsonEncoder(a, b any) (err error) {
+	w := &EvilWriter[any]{a: a, b: b}
+	return json.NewEncoder(w).Encode(1) // want `== may compare with a panic`
 }

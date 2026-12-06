@@ -1673,9 +1673,7 @@ func (v *fnVerifier) madeFrom(e ast.Expr, T *funcInfo, callee *types.Func, recei
 // gives the receiver of a method in the state of the check.
 func (v *fnVerifier) madeAs(e, fun ast.Expr, T *funcInfo, callee *types.Func, from types.Type, scopedBufio bool, as, holder string, site inlineSite,
 	receive func(sv *fnVerifier, entry *state, carry *transport) value, st *state, guard []*logic.Term) {
-	if origin, targs := methodTypeArgs(callee); origin != nil {
-		callee = v.pkgVerifier.instantiateMethod(callee, origin, targs)
-	}
+	callee = v.pkgVerifier.normalizeMethod(callee)
 	sig := callee.Type().(*types.Signature)
 	if sig.TypeParams() != nil || sig.RecvTypeParams() != nil {
 		v.unsupported(e.Pos(), rGenericHanded, fmt.Sprintf("generic functions cannot be used as %s yet", as))

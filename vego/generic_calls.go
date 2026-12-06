@@ -320,6 +320,16 @@ func (pv *pkgVerifier) propagateGenericMetaCalls(fn *funcInfo, meta *GenericMeta
 			if targets := converted[expr]; len(targets) > 0 {
 				if from := pv.info.TypeOf(expr); from != nil && !types.IsInterface(from) {
 					for _, want := range targets {
+						if isError(want) {
+							for sel := range types.NewMethodSet(from).Methods() {
+								if impl, ok := sel.Obj().(*types.Func); ok {
+									if origin, targs := methodTypeArgs(impl); origin != nil {
+										propagateFrom(origin, targs)
+									}
+								}
+							}
+							continue
+						}
 						iface, ok := want.Underlying().(*types.Interface)
 						if !ok {
 							continue

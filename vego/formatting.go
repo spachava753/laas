@@ -787,8 +787,9 @@ func (v *fnVerifier) checkFormattable(arg ast.Expr, who string, errorf bool, ov 
 	if run == nil {
 		return plan
 	}
-	name := run.method.Name()
-	fn := v.contractOf(run.method)
+	method := v.checkMethodCallee(arg, run.method)
+	name := method.Name()
+	fn := v.contractOf(method)
 	if fn == nil {
 		v.unsupported(arg.Pos(), rFormatCode, fmt.Sprintf("%s formats %s, and fmt would call %s, which has no contract; annotate %s with // @ annotations "+
 			"so that it is verified, %s",
@@ -843,7 +844,8 @@ type fmtRun struct {
 // through a pointer only when the pointer is not nil.
 func (v *fnVerifier) checkFormatRuns(call *ast.CallExpr, runs []fmtRun, st *state, guard []*logic.Term) {
 	for _, run := range runs {
-		view := v.viewOf(v.contractOf(run.call.method))
+		method := v.checkMethodCallee(run.arg, run.call.method)
+		view := v.viewOf(v.contractOf(method))
 		if view.cut {
 			v.cut(st, guard)
 			continue

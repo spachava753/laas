@@ -410,6 +410,7 @@ func (v *fnVerifier) checkOptional(e ast.Expr, held value, from, want types.Type
 			v.unsupported(e.Pos(), rConvOptional, fmt.Sprintf("converting %s %s to %s is not supported: %s; %s %s; rename the method, or give %s a method %s of its own that meets the entry",
 				article(shown(from)), shown(from), shown(want), reason, shown(from), why, shown(from), c.method.Name()))
 		}
+		concrete = v.pkgVerifier.normalizeMethod(concrete)
 		if v.contractOf(concrete) == nil {
 			recv := concrete.Type().(*types.Signature).Recv().Type()
 			v.unsupported(e.Pos(), rConvOptional, fmt.Sprintf("converting %s %s to %s is not supported: %s; %s has no contract; annotate it with // @ annotations that meet the entry of %s, or rename it",
@@ -476,7 +477,11 @@ func (pv *pkgVerifier) precheckOptional() {
 			}
 			for _, c := range pv.optionalChecks(from, want) {
 				concrete, why := concreteMethod(from, c.method.Pkg(), c.method.Name(), pv.pass.Pkg)
-				if why != "" || pv.inAnalysedModule(concrete.Pkg(), concrete.Pos()) || pv.contractOf(concrete) == nil {
+				if why != "" {
+					continue
+				}
+				concrete = pv.normalizeMethod(concrete)
+				if pv.inAnalysedModule(concrete.Pkg(), concrete.Pos()) || pv.contractOf(concrete) == nil {
 					continue
 				}
 				pair := optionalPair{concrete, c.method}

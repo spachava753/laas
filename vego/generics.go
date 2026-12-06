@@ -112,6 +112,43 @@ func (pv *pkgVerifier) instantiateMethod(callee, origin *types.Func, targs []typ
 	return pv.instantiate(origin, targs, instSig)
 }
 
+// normalizeMethod normalizes an instantiated method of a generic type into its
+// cached instantiation (stripping RecvTypeParams for Go 1.26.6/1.27.3 parity),
+// returning callee unchanged otherwise.
+func (pv *pkgVerifier) normalizeMethod(callee *types.Func) *types.Func {
+	if origin, targs := methodTypeArgs(callee); origin != nil {
+		return pv.instantiateMethod(callee, origin, targs)
+	}
+	return callee
+}
+
+// checkMethodCallee normalizes an instantiated generic method and enforces
+// generic type-argument checks at AST node at.
+func (v *fnVerifier) checkMethodCallee(at ast.Node, callee *types.Func) *types.Func {
+	callee = v.pkgVerifier.normalizeMethod(callee)
+	if made := v.pkgVerifier.instanceOf[callee]; made != nil {
+		v.checkGenericCallee(at, callee, made)
+	}
+	return callee
+}
+
+// genericInstantiationProblem returns the type-argument refusal for an
+// instantiated generic function or method, or "" when allowed (or non-generic).
+func (pv *pkgVerifier) genericInstantiationProblem(callee *types.Func) string {
+	callee = pv.normalizeMethod(callee)
+	made := pv.instanceOf[callee]
+	if made == nil {
+		return ""
+	}
+	if pv.isVerifiedGeneric(made.origin) {
+		return pv.verifiedTypeArgProblem(made)
+	}
+	if entry := pv.entryFor(made.origin.FullName()); entry != nil {
+		return pv.typeArgProblem(made, entry)
+	}
+	return ""
+}
+
 // calleeAt returns the function a call calls, as typeutil.Callee does, but
 // for a call of a generic function or a method of a generic type the function
 // object of its instantiation. It returns nil where Callee gives no function.

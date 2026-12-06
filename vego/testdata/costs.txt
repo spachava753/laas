@@ -2947,16 +2947,20 @@ genericfnbad	sort.Ints	1	4266	0
 genericmethod	(*genericmethod.Cache[K, V]).Get	4	5023	0
 genericmethod	(*genericmethod.Cache[K, V]).Len	3	2631	0
 genericmethod	(*genericmethod.Cache[K, V]).Set	10	23274	0
+genericmethod	(*genericmethod.GoodErr[T]).Error	6	2879	0
 genericmethod	(*genericmethod.LocalBox[T]).GetPtr	3	877	0
 genericmethod	(*genericmethod.LocalBox[T]).SelfGet	3	720	0
 genericmethod	(*genericmethod.LocalBox[T]).SetPtr	4	1469	0
 genericmethod	(*genericmethod.NonNeg[T]).Inc	7	5924	0
 genericmethod	(*sync/atomic.Pointer[genericmethod.Node]).Load	1	1142	0
 genericmethod	(*sync/atomic.Pointer[int]).Load	1	1248	0
+genericmethod	(genericmethod.CmpBox[T]).Eq	1	288	0
+genericmethod	(genericmethod.GoodStr[T]).String	3	1155	0
 genericmethod	(genericmethod.LocalBox[T]).GetVal	2	258	0
 genericmethod	(genericmethod.NonNeg[T]).GetCount	2	357	0
 genericmethod	(genericmethod.valDecor[T]).Run	4	940	0
 genericmethod	cmp.Or	3	9037	0
+genericmethod	fmt.Sprint	1	3498	0
 genericmethod	genericmethod.Cache	1	259	0
 genericmethod	genericmethod.CallLocalBox	10	10020	0
 genericmethod	genericmethod.CallLocalBoxVal	2	166	0
@@ -2973,16 +2977,22 @@ genericmethod	genericmethod.UseCache	7	5659	0
 genericmethod	genericmethod.UseCmpOr	4	10348	0
 genericmethod	genericmethod.UseCmpOrIncomparable	5	24442	0
 genericmethod	genericmethod.UseDecorAsRunner	4	311	0
+genericmethod	genericmethod.UseFmtGenericStr	4	10537	0
+genericmethod	genericmethod.UseGenericErr	12	6518	0
 genericmethod	genericmethod.UseGenericMethodVal	5	648	0
+genericmethod	genericmethod.UseGenericMethodValHandOver	5	15980	0
 genericmethod	genericmethod.UseNonNegAsIface	21	76616	0
 genericmethod	genericmethod.UseSamePairInt	2	263	0
 genericmethod	genericmethod.UseSlicesEqualFunc	5	37243	0
 genericmethod	genericmethod.UseSlicesIsSorted	4	12948	0
 genericmethod	genericmethod.ValGetter.GetPtr	3	804	0
 genericmethod	genericmethod.WrapBoxGet	3	720	0
-genericmethod	slices.EqualFunc	1	10872	0
+genericmethod	slices.EqualFunc	2	16037	0
 genericmethod	slices.IsSorted	1	3203	0
+genericmethodbad	(*encoding/json.Encoder).Encode	1	4183	0
 genericmethodbad	(*genericmethodbad.EqBox[T]).Equal	3	875	0
+genericmethodbad	(*genericmethodbad.EvilErr[T]).Error	3	816	0
+genericmethodbad	(*genericmethodbad.EvilWriter[T]).Write	12	12295	0
 genericmethodbad	(*genericmethodbad.MapBox[K, V]).Has	2	842	0
 genericmethodbad	(*genericmethodbad.NonNeg[T]).Break	6	4522	0
 genericmethodbad	(*genericmethodbad.OuterEq[T]).Check	3	2354	0
@@ -2990,12 +3000,21 @@ genericmethodbad	(*genericmethodbad.Positive).WashViaBoxGet	10	9827	0
 genericmethodbad	(*genericmethodbad.ptrDecor[T]).Run	6	3208	0
 genericmethodbad	(*sync/atomic.Pointer[any]).Load	1	1567	0
 genericmethodbad	(*sync/atomic.Pointer[int]).Load	1	1248	0
+genericmethodbad	(genericmethodbad.CmpBox[T]).Eq	1	288	0
+genericmethodbad	(genericmethodbad.CmpPosZero[T]).Eq	1	288	0
+genericmethodbad	(genericmethodbad.EvilStr[T]).String	3	1155	0
+genericmethodbad	(genericmethodbad.ZeroStr[T]).String	2	542	0
 genericmethodbad	(genericmethodbad.recValDecor[T]).Run	4	940	0
 genericmethodbad	cmp.Or	1	3603	0
+genericmethodbad	fmt.Sprint	1	3498	0
+genericmethodbad	genericmethodbad.Apply2	1	744	0
 genericmethodbad	genericmethodbad.AtomicPointerLoadAny	1	241	0
 genericmethodbad	genericmethodbad.AtomicPointerLoadNil	3	413	0
 genericmethodbad	genericmethodbad.AtomicPointerStore	1	384	0
 genericmethodbad	genericmethodbad.BoolFn	3	255	0
+genericmethodbad	genericmethodbad.BoomFmt	1	744	0
+genericmethodbad	genericmethodbad.BoomFmtPos	1	167	0
+genericmethodbad	genericmethodbad.BoomJsonEncoder	1	744	0
 genericmethodbad	genericmethodbad.CallBoxArray	1	241	0
 genericmethodbad	genericmethodbad.CallBoxMutex	0	0	0
 genericmethodbad	genericmethodbad.CallBoxPositive	1	241	0
@@ -3008,6 +3027,7 @@ genericmethodbad	genericmethodbad.ContradictInv	1	324	0
 genericmethodbad	genericmethodbad.ConvertEqBoxAnyToIface	1	241	0
 genericmethodbad	genericmethodbad.ConvertPtrDecor	1	241	0
 genericmethodbad	genericmethodbad.LoopValDecor	1	46	0
+genericmethodbad	genericmethodbad.MakeEvilErr	5	165	0
 genericmethodbad	genericmethodbad.MethodValEqBoxAny	1	241	0
 genericmethodbad	genericmethodbad.MutatePtrDecor	3	202	0
 genericmethodbad	genericmethodbad.NonNeg	1	284	0
@@ -3017,11 +3037,15 @@ genericmethodbad	genericmethodbad.SamePairF	1	242	0
 genericmethodbad	genericmethodbad.SamePairP	1	242	0
 genericmethodbad	genericmethodbad.SlicesIsSortedFloat	1	521	0
 genericmethodbad	genericmethodbad.SlicesIsSortedString	1	521	0
+genericmethodbad	genericmethodbad.SmuggleMethodValPosToSlices	1	1391	0
+genericmethodbad	genericmethodbad.SmuggleMethodValToSourceCalls	1	744	0
 genericmethodbad	genericmethodbad.SneakViaMethodVal	1	241	0
 genericmethodbad	genericmethodbad.Step1	3	471	0
 genericmethodbad	genericmethodbad.UseSamePairFloat	0	0	0
 genericmethodbad	genericmethodbad.UseSamePairPoint	0	0	0
 genericmethodbad	genericmethodbad.WrapMethodVal	3	345	0
+genericmethodbad	io.Writer.Write	3	7630	0
+genericmethodbad	slices.EqualFunc	1	6760	0
 genericmethodbad	slices.IsSorted	0	0	0
 generics	(*generics.Counter).Inc	6	4347	0
 generics	(*sync/atomic.Pointer[generics.Point]).Load	1	1311	0

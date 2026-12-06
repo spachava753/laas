@@ -169,6 +169,7 @@ func (v *fnVerifier) printedInto(call *ast.CallExpr, fn *funcInfo) (ast.Expr, *f
 		if !ok {
 			return nil, nil
 		}
+		method = v.checkMethodCallee(b.expr, method)
 		if write := v.contractOf(method); write != nil {
 			return b.expr, write
 		}
