@@ -82,6 +82,38 @@ func F[A, B any, K comparable, V any](
 		}
 	})
 
+	t.Run("named underlying unification", func(t *testing.T) {
+		pkg := typecheckTestSrc(t, `package p
+type BoxPtr[T any] struct { P *T; n int }
+type ConcreteBoxPtr struct { P *int; n int }
+type GenA[T any] struct { p *T; x int }
+type GenB[U any] struct { p *U; x int }
+type Other struct { P *int; m int }
+func F[T, U any](
+	bp BoxPtr[T],
+	cbp ConcreteBoxPtr,
+	ga GenA[T],
+	gb GenB[U],
+	o Other,
+) {}
+`)
+		sig := pkg.Scope().Lookup("F").(*types.Func).Type().(*types.Signature)
+		bp := sig.Params().At(0).Type()
+		cbp := sig.Params().At(1).Type()
+		ga := sig.Params().At(2).Type()
+		gb := sig.Params().At(3).Type()
+		other := sig.Params().At(4).Type()
+		if !typesCanUnify(bp, cbp) {
+			t.Errorf("BoxPtr[T] and ConcreteBoxPtr must unify (S1-1)")
+		}
+		if !typesCanUnify(ga, gb) {
+			t.Errorf("GenA[T] and GenB[U] must unify (S1-1)")
+		}
+		if typesCanUnify(bp, other) {
+			t.Errorf("BoxPtr[T] and Other (different field name m) must not unify")
+		}
+	})
+
 	t.Run("constraints", func(t *testing.T) {
 		pkg := typecheckTestSrc(t, `package p
 type Stringer interface { String() string }

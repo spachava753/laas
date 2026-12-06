@@ -1734,6 +1734,16 @@ func (e *specEnv) Relation(name string, paths []logic.Path) (*logic.Term, error)
 		found = append(found[:1], ys...)
 	}
 	first := found[0].val
+	if name == "apart" {
+		if obj0, isPtr0 := pointee(found[0].typ); isPtr0 && hasTypeParam(obj0) && mayBeZeroSized(obj0) {
+			return nil, fmt.Errorf("apart(%s, %s): %s points to a value whose size may be zero, so apart is not supported",
+				spell(paths[0].Root, paths[0].Steps), spell(paths[1].Root, paths[1].Steps), spell(paths[0].Root, paths[0].Steps))
+		}
+		if obj1, isPtr1 := pointee(found[1].typ); isPtr1 && hasTypeParam(obj1) && mayBeZeroSized(obj1) {
+			return nil, fmt.Errorf("apart(%s, %s): %s points to a value whose size may be zero, so apart is not supported",
+				spell(paths[0].Root, paths[0].Steps), spell(paths[1].Root, paths[1].Steps), spell(paths[1].Root, paths[1].Steps))
+		}
+	}
 	if name == "apart" && (isSinglePointer(found[0].typ) || isSinglePointer(found[1].typ)) {
 		return e.v.singleApart(found[0], found[1], spell(paths[0].Root, paths[0].Steps), spell(paths[1].Root, paths[1].Steps))
 	}
@@ -1747,6 +1757,11 @@ func (e *specEnv) Relation(name string, paths []logic.Path) (*logic.Term, error)
 		// meet: the assumption made of slice parameters, by the same term.
 		a, b := elemType(found[0].typ), elemType(found[1].typ)
 		if typeKey(a) != typeKey(b) {
+			if hasTypeParam(a) || hasTypeParam(b) {
+				return nil, fmt.Errorf("apart(%s, %s): apart between slices of %s and %s is not supported when a type parameter is involved",
+					spell(paths[0].Root, paths[0].Steps), spell(paths[1].Root, paths[1].Steps),
+					types.TypeString(a, types.RelativeTo(e.v.pass.Pkg)), types.TypeString(b, types.RelativeTo(e.v.pass.Pkg)))
+			}
 			return nil, fmt.Errorf("apart(%s, %s): a slice of %s and a slice of %s never share memory, so there is nothing to state",
 				spell(paths[0].Root, paths[0].Steps), spell(paths[1].Root, paths[1].Steps),
 				types.TypeString(a, types.RelativeTo(e.v.pass.Pkg)), types.TypeString(b, types.RelativeTo(e.v.pass.Pkg)))
@@ -2747,7 +2762,10 @@ func isSinglePointer(t types.Type) bool {
 func (v *fnVerifier) singleIn(p, y reached, ps, ys string) (*logic.Term, error) {
 	held, _ := isBox(mustPointee(p.typ))
 	if hasTypeParam(held) && mayBeZeroSized(held) {
-		return nil, fmt.Errorf("within(%s, %s): %s points to a value whose size may be zero, so within is not supported", ps, ys, ps)
+		return nil, fmt.Errorf("%s points to a value whose size may be zero, which is not supported here", ps)
+	}
+	if objY, isPtrY := pointee(y.typ); isPtrY && hasTypeParam(objY) && mayBeZeroSized(objY) {
+		return nil, fmt.Errorf("%s points to a value whose size may be zero, which is not supported here", ys)
 	}
 	pv := p.val
 	notNil := logic.Not(logic.Eq(pv[0], logic.RefLit(0)))
@@ -2756,6 +2774,9 @@ func (v *fnVerifier) singleIn(p, y reached, ps, ys string) (*logic.Term, error) 
 	case isSinglePointer(y.typ):
 		other, _ := isBox(mustPointee(y.typ))
 		if typeKey(untagged(repType(held))) != typeKey(untagged(repType(other))) {
+			if hasTypeParam(held) || hasTypeParam(other) {
+				return nil, fmt.Errorf("relating %s and %s is not supported when a type parameter is involved", ps, ys)
+			}
 			return nil, fmt.Errorf("%s and %s point to values of two types, which are never one value, so there is nothing to state", ps, ys)
 		}
 		return logic.And(notNil, same, logic.Eq(pv[1], y.val[1]), logic.Eq(pv[2], y.val[2])), nil
@@ -2771,6 +2792,9 @@ func (v *fnVerifier) singleIn(p, y reached, ps, ys string) (*logic.Term, error) 
 		if typeKey(untagged(repType(held))) == typeKey(untagged(repType(elem))) {
 			// An element of the slice.
 			return logic.And(inElem, pv[2]), nil
+		}
+		if hasTypeParam(held) || hasTypeParam(elem) {
+			return nil, fmt.Errorf("relating %s and %s is not supported when a type parameter is involved", ps, ys)
 		}
 		// A field of an element, which lies at a place, or an element of a
 		// byte array an element holds, at its byte position: in the slice's
@@ -2801,12 +2825,15 @@ func (v *fnVerifier) singleIn(p, y reached, ps, ys string) (*logic.Term, error) 
 			types.TypeString(held, types.RelativeTo(v.pass.Pkg)))
 	}
 	object, _ := pointee(y.typ)
+	if hasTypeParam(held) || hasTypeParam(object) {
+		return nil, fmt.Errorf("relating %s and %s is not supported when a type parameter is involved", ps, ys)
+	}
 	var places, elements []*logic.Term
 	for _, c := range v.cellsOf(object) {
 		switch {
-		case c.isRun() && typeKey(untagged(held.Underlying())) == strings.TrimPrefix(c.key, "elem "):
+		case c.isRun() && typeKey(untagged(repType(held))) == strings.TrimPrefix(c.key, "elem "):
 			elements = append(elements, logic.And(logic.Le(c.start(y.val[1]), pv[1]), logic.Lt(pv[1], c.end(y.val[1]))))
-		case !c.isRun() && c.key == "place "+typeKey(untagged(held.Underlying())):
+		case !c.isRun() && c.key == "place "+typeKey(untagged(repType(held))):
 			places = append(places, logic.Eq(pv[1], c.start(y.val[1])))
 		}
 	}
@@ -2827,7 +2854,7 @@ func (v *fnVerifier) singleWithin(sink *state, p, y reached, ps, ys string) (*lo
 	}
 	in, err := v.singleIn(p, y, ps, ys)
 	switch {
-	case err != nil && !owner:
+	case err != nil && (!owner || hasTypeParam(p.typ) || hasTypeParam(y.typ)):
 		return nil, fmt.Errorf("within(%s, %s): %v", ps, ys, err)
 	case err != nil:
 		in = logic.False()

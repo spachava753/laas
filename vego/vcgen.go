@@ -109,11 +109,9 @@ type fnVerifier struct {
 	// writeBase is the struct type the write that checkWriteOr checks is
 	// made through, or nil; see cannotCover.
 	writeBase types.Type
-	// accessedRegions holds every region reachable inside a generic function
-	// being verified so overlapping writes havoc them soundly (D1), and
-	// freshAllocRefs holds refs created by sized allocations in this function.
-	accessedRegions map[string]regionMeta
-	freshAllocRefs  map[*logic.Term]bool
+	// freshAllocRefs holds refs created by sized allocations in this function
+	// so havocOverlapping skips writes to provably fresh generic allocations.
+	freshAllocRefs map[*logic.Term]bool
 	// cycleCache caches cycleThrough per (self, call, callee, wantResolved)
 	// across unmerged paths of this function.
 	cycleCache map[cycleCacheKey]*cycle
@@ -805,9 +803,6 @@ func (v *fnVerifier) verify() {
 	v.censusCheck("checkHidden", func() { v.checkHidden(fn.decl.Body) })
 	v.censusCheck("checkNotWritten", func() { v.checkNotWritten(fn.decl.Body) })
 	v.reportOwnOrigins()
-	if v.inGeneric() {
-		v.preRegisterGenericRegions(fn)
-	}
 	st := v.enter()
 	for _, variable := range slices.Concat(fn.params, fn.results) {
 		if v.boxed[variable] && st.vals[variable] != nil {

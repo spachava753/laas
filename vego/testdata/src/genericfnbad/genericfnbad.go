@@ -3,6 +3,7 @@ package genericfnbad
 import (
 	"encoding/json"
 	"fmt"
+	"sort"
 )
 
 // Box is a generic struct holding a value of type T.
@@ -229,3 +230,234 @@ func WithinPtr[T any](p, q *T) {
 func CopyAlias[A, B any](dst, src []A, b []B) {
 	copy(dst, src)
 } // want `postcondition may not hold: b'\[0\] = b\[0\]`
+
+// --- S1-1: Named/unnamed underlying struct pointer conversion aliasing ---
+
+type BoxPtr[T any] struct {
+	P *T
+	n int
+}
+
+type ConcreteBoxPtr struct {
+	P *int
+	n int
+}
+
+type GenA[T any] struct {
+	p *T
+	x int
+}
+
+type GenB[U any] struct {
+	p *U
+	x int
+}
+
+// ClobberViaNamedConv writes BoxPtr[T].n and tries to prove ConcreteBoxPtr.n is
+// unchanged; at T = int, (*ConcreteBoxPtr)(p) aliases p (S1-1).
+//
+// @Requires p != nil And q != nil
+// @Modifies p
+// @Ensures q.n' = q.n
+func ClobberViaNamedConv[T any](p *BoxPtr[T], q *ConcreteBoxPtr) {
+	p.n = 99
+} // want `postcondition may not hold: q\.n' = q\.n`
+
+// ClobberTwoGen writes GenA[T].x and tries to prove GenB[U].x is unchanged;
+// at T = U = int, (*GenB[int])(a) aliases a (S1-1).
+//
+// @Requires a != nil And b != nil
+// @Modifies a
+// @Ensures b.x' = b.x
+func ClobberTwoGen[T, U any](a *GenA[T], b *GenB[U]) {
+	a.x = 77
+} // want `postcondition may not hold: b\.x' = b\.x`
+
+// ClobberSliceNamedConv writes s[0].n and tries to prove ConcreteBoxPtr.n is
+// unchanged (S1-1).
+//
+// @Requires |s| > 0 And q != nil
+// @Modifies s
+// @Ensures q.n' = q.n
+func ClobberSliceNamedConv[T any](s []BoxPtr[T], q *ConcreteBoxPtr) {
+	s[0].n = 88
+} // want `postcondition may not hold: q\.n' = q\.n`
+
+// --- S1-2: Boxed globals, contract-only globals, and *[N]T (arrayPointer) ---
+
+type GStruct struct {
+	X int
+}
+
+var (
+	GlobalInt = 42
+	GlobalVal = 42
+	GlobalS   = GStruct{X: 42}
+	GlobalMap = map[string]int{"a": 1}
+)
+
+func takeGlobalAddrs() (*int, *int, *GStruct) {
+	GlobalMap["b"] = 2
+	return &GlobalInt, &GlobalVal, &GlobalS
+}
+
+// ClobberGlobalContractOnly writes *p and tries to prove GlobalInt (referenced
+// only in Ensures) is unchanged (S1-2).
+//
+// @Requires p != nil
+// @Modifies p
+// @Ensures GlobalInt' = GlobalInt
+func ClobberGlobalContractOnly[T any](p *T) {
+	var zero T
+	*p = zero
+} // want `postcondition may not hold: GlobalInt' = GlobalInt`
+
+// ClobberGlobalReadInBody reads GlobalVal in body, writes *p, and tries to
+// prove GlobalVal is unchanged (S1-2).
+//
+// @Requires p != nil
+// @Modifies p
+// @Ensures r = GlobalVal'
+func ClobberGlobalReadInBody[T any](p *T) (r int) {
+	r = GlobalVal
+	var zero T
+	*p = zero
+	return r // want `postcondition may not hold: r = GlobalVal'`
+}
+
+// ClobberGlobalLoop writes *p inside a loop and tries to keep GlobalVal = saved
+// as a loop invariant (S1-2).
+//
+// @Requires p != nil
+// @Modifies p
+// @Ensures True
+func ClobberGlobalLoop[T any](p *T) (r int) {
+	saved := GlobalVal
+	var zero T
+	// @Invariant 0 <= i <= 1 And GlobalVal = saved
+	// @Variant 1 - i
+	for i := 0; i < 1; i++ { // want `loop invariant may not be preserved: GlobalVal = saved`
+		*p = zero
+	}
+	return saved
+}
+
+// ClobberGlobalMap writes m[k] and tries to prove GlobalMap (contract-only) is
+// unchanged (S1-2).
+//
+// @Requires m != nil
+// @Modifies m
+// @Ensures GlobalMap'["a"] = GlobalMap["a"]
+func ClobberGlobalMap[K comparable, V any](m map[K]V, k K, v V) {
+	m[k] = v
+} // want `postcondition may not hold: GlobalMap'\["a"\] = GlobalMap\["a"\]`
+
+// ClobberGlobalStruct writes *p and tries to prove GlobalS.X (contract-only) is
+// unchanged (S1-2).
+//
+// @Requires p != nil
+// @Modifies p
+// @Ensures GlobalS.X' = GlobalS.X
+func ClobberGlobalStruct[T any](p *T) {
+	var zero T
+	*p = zero
+} // want `postcondition may not hold: GlobalS\.X' = GlobalS\.X`
+
+// ClobberArrPtr writes *q and tries to prove p (*[4]int) is unchanged (S1-2).
+//
+// @Requires p != nil And q != nil
+// @Modifies q
+// @Ensures p'[0] = p[0]
+func ClobberArrPtr[T any](p *[4]int, q *T) {
+	var zero T
+	*q = zero
+} // want `postcondition may not hold: p'\[0\] = p\[0\]`
+
+// --- S1-3: apart / singleIn generic-type guards & clean diagnostics ---
+
+type BoxInt[T any] struct {
+	A int
+	V T
+}
+
+// FalseApartStruct must refuse apart(*int, *BoxInt[T]) instead of falsely
+// proving it (S1-3).
+//
+// @Requires p != nil And q != nil
+// @Ensures r -> apart(p, q) // want `when a type parameter is involved`
+func FalseApartStruct[T any](p *int, q *BoxInt[T]) (r bool) {
+	if p == &q.A {
+		return false
+	}
+	return true
+}
+
+// ApartIntAndParamPtr must refuse without leaking synthetic box struct{v T} (S1-3).
+//
+// @Requires apart(p, q) // want `size may be zero`
+// @Ensures True
+func ApartIntAndParamPtr[T any](p *int, q *T) {}
+
+// ApartIntAndBox must refuse without falsely saying no field has type int (S1-3).
+//
+// @Requires apart(p, q) // want `size may be zero`
+// @Ensures True
+func ApartIntAndBox[T any](p *int, q *Box[T]) {}
+
+// ApartIntAndSlice must refuse without falsely saying no element holds int (S1-3).
+//
+// @Requires apart(p, s) // want `when a type parameter is involved`
+// @Ensures True
+func ApartIntAndSlice[T any](p *int, s []T) {}
+
+// ApartTwoParamSlices must refuse without falsely saying slices never share memory (S1-3).
+//
+// @Requires apart(a, b) // want `when a type parameter is involved`
+// @Ensures True
+func ApartTwoParamSlices[A, B any](a []A, b []B) {}
+
+// --- S1-4: Ordinary defect beside sort.Ints / sort.Strings must refute cleanly ---
+
+// SortIntsAlias sorts s ([]int) and tries to prove t ([]T) is unchanged;
+// must refute cleanly without hitting Z3's resource limit (S1-4).
+//
+// @Requires |t| > 0
+// @Modifies s
+// @Ensures t'[0] = t[0]
+func SortIntsAlias[T any](s []int, t []T) {
+	sort.Ints(s)
+} // want `postcondition may not hold: t'\[0\] = t\[0\]$`
+
+// --- S1-5: D2 negative polarity & allocForType mutant M6 guards ---
+
+// MaybeNewPolarity tests D2 negative polarity: at T = struct{}, fresh(p) holds
+// when p != nil, so fresh(r) -> ok = True must fail (S1-5).
+//
+// @Ensures fresh(r) -> ok = True
+func MaybeNewPolarity[T any](p *T) (r *T, ok bool) {
+	if p != nil {
+		return p, false // want `postcondition may not hold: fresh\(r\) -> ok = True`
+	}
+	return new(T), true
+}
+
+// MaybeSlicePolarity tests D2 negative polarity for slices: at T = struct{},
+// fresh(s) holds, so fresh(r) -> ok = True must fail (S1-5).
+//
+// @Requires |s| > 0 And elemsize(s) <= 1024
+// @Ensures fresh(r) -> ok = True
+func MaybeSlicePolarity[T any](s []T) (r []T, ok bool) {
+	if len(s) > 0 {
+		return s, false // want `postcondition may not hold: fresh\(r\) -> ok = True`
+	}
+	return make([]T, 1), true
+}
+
+// MakeSliceApart kills the allocForType M6 mutant: make([]T, 1) must NOT prove
+// apart(r, s) because at T = struct{} both share runtime.zerobase (S1-5).
+//
+// @Requires |s| > 0 And elemsize(s) <= 1024
+// @Ensures apart(r, s)
+func MakeSliceApart[T any](s []T) (r []T) {
+	return make([]T, 1) // want `postcondition may not hold: apart\(r, s\)`
+}

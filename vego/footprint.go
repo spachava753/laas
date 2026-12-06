@@ -86,6 +86,10 @@ type epoch struct {
 	// literal made: each end's memory, which joined chooses between.
 	ends   []memory
 	joined *joinedRegion
+	// written, when non-empty, marks a generic overlapping-write epoch (S1-2):
+	// any region materialized through this epoch gets keepFreshOnly havoc iff
+	// it may overlap one of these written regions under some instantiation.
+	written []regionMeta
 }
 
 // inEpoch returns the region a key has in the epoch memory is in, or nil
@@ -134,6 +138,24 @@ func (v *fnVerifier) materialize(name string, sort logic.Sort) {
 			return
 		}
 		v.forwards[joined.forward].produced = append(v.forwards[joined.forward].produced, name)
+		return
+	}
+	if len(e.written) > 0 {
+		flat := !sort.Elem().IsSeq()
+		rm, ok := lookupRegion(key)
+		overlaps := !ok
+		if ok {
+			for _, wm := range e.written {
+				if regionsMayOverlap(wm, rm) {
+					overlaps = true
+					break
+				}
+			}
+		}
+		v.layers[name] = &layer{prev: e.before.region(key, sort), bound: e.bound, key: key, flat: flat, keepFreshOnly: overlaps}
+		if v.frameNames != nil {
+			v.frameNames.materialized = append(v.frameNames.materialized, name)
+		}
 		return
 	}
 	flat := !sort.Elem().IsSeq()

@@ -2784,20 +2784,20 @@ funcvaluesoldloop	funcvaluesoldloop.Mapper	3	1546	0
 funcvaluesunread	funcvaluesunread.Op	3	1024	0
 genericfn	genericfn.AddInt	4	1140	0
 genericfn	genericfn.AppendOne	6	3429	0
-genericfn	genericfn.CloneSlice	12	16462	0
+genericfn	genericfn.CloneSlice	12	16286	0
 genericfn	genericfn.CommonPrefixLen	19	31563	0
 genericfn	genericfn.FreshStructWrite	5	1586	0
 genericfn	genericfn.Id	2	258	0
 genericfn	genericfn.MapDelete	4	5258	0
 genericfn	genericfn.MapGetOr	5	4456	0
-genericfn	genericfn.MapKeys	25	61238	2
+genericfn	genericfn.MapKeys	26	84938	2
 genericfn	genericfn.MapSet	6	7902	0
 genericfn	genericfn.MergeMaps	8	45565	0
 genericfn	genericfn.NewZero	3	235	0
 genericfn	genericfn.NonZeroPtrEq	2	399	0
 genericfn	genericfn.Ptr	4	1266	0
-genericfn	genericfn.ShallowClone	12	16462	0
-genericfn	genericfn.SortedKeys	28	93194	2
+genericfn	genericfn.ShallowClone	12	16286	0
+genericfn	genericfn.SortedKeys	29	119712	2
 genericfn	genericfn.Swap	13	9936	0
 genericfn	genericfn.SwitchComparable	7	856	0
 genericfn	slices.Sort	1	5294	0
@@ -2806,20 +2806,38 @@ genericfnbad	encoding/json.Marshal	1	3404	0
 genericfnbad	fmt.Sprintf	1	4468	0
 genericfnbad	genericfnbad.AliasParamConcrete	5	4796	0
 genericfnbad	genericfnbad.AliasSlices	5	5864	0
+genericfnbad	genericfnbad.ApartIntAndBox	0	0	0
+genericfnbad	genericfnbad.ApartIntAndParamPtr	0	0	0
+genericfnbad	genericfnbad.ApartIntAndSlice	0	0	0
+genericfnbad	genericfnbad.ApartTwoParamSlices	0	0	0
 genericfnbad	genericfnbad.ArrParam	0	0	0
 genericfnbad	genericfnbad.AssertT	1	497	0
 genericfnbad	genericfnbad.BadArrParam	0	0	0
+genericfnbad	genericfnbad.ClobberArrPtr	4	4307	0
 genericfnbad	genericfnbad.ClobberCache	4	2388	0
-genericfnbad	genericfnbad.CopyAlias	3	13182	0
+genericfnbad	genericfnbad.ClobberGlobalContractOnly	4	2701	0
+genericfnbad	genericfnbad.ClobberGlobalLoop	14	18335	0
+genericfnbad	genericfnbad.ClobberGlobalMap	4	6098	0
+genericfnbad	genericfnbad.ClobberGlobalReadInBody	4	3657	0
+genericfnbad	genericfnbad.ClobberGlobalStruct	4	2701	0
+genericfnbad	genericfnbad.ClobberSliceNamedConv	5	3678	0
+genericfnbad	genericfnbad.ClobberTwoGen	4	2318	0
+genericfnbad	genericfnbad.ClobberViaNamedConv	4	2318	0
+genericfnbad	genericfnbad.CopyAlias	3	19510	1
+genericfnbad	genericfnbad.FalseApartStruct	2	841	0
 genericfnbad	genericfnbad.FmtT	1	220	0
 genericfnbad	genericfnbad.JsonT	1	111	0
+genericfnbad	genericfnbad.MakeSliceApart	8	2831	0
 genericfnbad	genericfnbad.MaybeNew	5	1121	0
+genericfnbad	genericfnbad.MaybeNewPolarity	3	719	0
+genericfnbad	genericfnbad.MaybeSlicePolarity	9	2699	0
 genericfnbad	genericfnbad.MethodConstraintBad	0	0	0
 genericfnbad	genericfnbad.ModDeref	0	0	0
 genericfnbad	genericfnbad.ModElem	0	0	0
 genericfnbad	genericfnbad.ModField	0	0	0
 genericfnbad	genericfnbad.ModMapEntry	0	0	0
 genericfnbad	genericfnbad.Refl	2	465	0
+genericfnbad	genericfnbad.SortIntsAlias	5	18062	0
 genericfnbad	genericfnbad.SwitchRefl	3	511	0
 genericfnbad	genericfnbad.ToAny	1	220	0
 genericfnbad	genericfnbad.TwoNew	1	46	0
@@ -2827,6 +2845,11 @@ genericfnbad	genericfnbad.TwoNewFormula	1	46	0
 genericfnbad	genericfnbad.UnboundedMake	8	1043	0
 genericfnbad	genericfnbad.UnionBad	0	0	0
 genericfnbad	genericfnbad.WithinPtr	0	0	0
+genericfnbad	genericfnbad.the initialiser of GlobalInt	0	0	0
+genericfnbad	genericfnbad.the initialiser of GlobalMap	2	156	0
+genericfnbad	genericfnbad.the initialiser of GlobalS	0	0	0
+genericfnbad	genericfnbad.the initialiser of GlobalVal	0	0	0
+genericfnbad	sort.Ints	1	4266	0
 generics	(*generics.Counter).Inc	6	4347	0
 generics	(generics.L).String	1	111	0
 generics	(generics.Level).String	1	111	0

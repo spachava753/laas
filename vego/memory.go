@@ -158,6 +158,13 @@ type layer struct {
 	// layer: only allocations in [v.entryBrk, bound) keep their previous
 	// value; every entry allocation (< v.entryBrk) is forgotten (D1).
 	keepFreshOnly bool
+	// allocRef, when non-nil, marks a conditional zero-initialised slice
+	// allocation for a mayBeZeroSized element (S1-4): when allocSz > 0,
+	// allocRef holds allocZero everywhere; when allocSz == 0, every ref keeps
+	// its previous row so aliasing an existing zero-sized slice cannot clobber it.
+	allocRef  *logic.Term
+	allocSz   *logic.Term
+	allocZero *logic.Term
 	// growth is set for a layer of the footprint region: every allocation
 	// below bound keeps its cells, unless skipped holds, and every cell lies
 	// below after, once that is known; see grow.
@@ -402,7 +409,7 @@ func (v *fnVerifier) tableAt(sink *state, mem memory, key string, sort logic.Sor
 				if hasFootprintTarget(known.targets) || hasSourcePart(known.targets) {
 					v.distinctStructs(sink, known, key, ref, position)
 				}
-				if (hasFootprintTarget(known.targets) || hasSourcePart(known.targets)) && !sink.noted[note] {
+				if (hasFootprintTarget(known.targets) || hasSourcePart(known.targets) || known.keepFreshOnly || known.allocRef != nil) && !sink.noted[note] {
 					sink.noted[note] = true
 					sink.assume(v.unchanged(sink, at, known, ref, nil))
 				}
@@ -456,6 +463,21 @@ func (v *fnVerifier) tableAt(sink *state, mem memory, key string, sort logic.Sor
 func (v *fnVerifier) unchanged(sink *state, now *logic.Term, known *layer, ref, position *logic.Term) *logic.Term {
 	if known.growth {
 		panic("vego: internal error: the footprint region is read through table")
+	}
+	if known.allocRef != nil {
+		index := position
+		if index == nil {
+			index = v.bound("k")
+		}
+		sized := logic.Lt(logic.IntLit(0), known.allocSz)
+		hit := logic.And(sized, logic.Eq(ref, known.allocRef))
+		zeroed := logic.Implies(hit, v.same(logic.Select(logic.Select(now, ref), index), known.allocZero))
+		kept := logic.Implies(logic.Not(hit), v.same(logic.Select(logic.Select(now, ref), index), logic.Select(logic.Select(known.prev, ref), index)))
+		body := logic.And(zeroed, kept)
+		if index == position {
+			return body
+		}
+		return logic.Forall(index, body)
 	}
 	existed := logic.Lt(ref, known.bound)
 	if known.keepFreshOnly {
@@ -566,16 +588,7 @@ func (v *fnVerifier) cell(sink *state, mem memory, key string, lf leaf, ref *log
 
 // row reads the sequence a region has for a reference.
 func (v *fnVerifier) row(sink *state, mem memory, key string, sort logic.Sort, ref *logic.Term) *logic.Term {
-	tbl := v.table(sink, mem, key, logic.SeqOf(logic.SeqOf(sort)), ref)
-	row := logic.Select(tbl, ref)
-	if sort == logic.Param && sink != nil {
-		if rm, ok := lookupRegion(key); ok && isOpaqueTypeParam(rm.cellType) {
-			sz := v.noteSizeTerm(sink, rm.cellType)
-			k := v.bound("k")
-			sink.assume(logic.Implies(logic.Eq(sz, logic.IntLit(0)), logic.Forall(k, logic.Eq(logic.Select(row, k), paramZero(rm.cellType)))))
-		}
-	}
-	return row
+	return logic.Select(v.table(sink, mem, key, logic.SeqOf(logic.SeqOf(sort)), ref), ref)
 }
 
 // fetch reads the leaves with the given cells of a value stored at a
@@ -1008,6 +1021,12 @@ func (v *fnVerifier) allocSlice(st *state, elem types.Type, elements []value, le
 	if !zeroCap {
 		cells, leaves := v.cellsOf(elem), mustLayout(elem)
 		zeroed := map[string]bool{}
+		var symSz *logic.Term
+		if mayBeZeroSized(elem) {
+			if sz := v.noteSizeTerm(st, elem); sz.Op == logic.OpConst {
+				symSz = sz
+			}
+		}
 		for i, c := range cells {
 			if !zeroed[c.key] {
 				zeroed[c.key] = true
@@ -1018,7 +1037,21 @@ func (v *fnVerifier) allocSlice(st *state, elem types.Type, elements []value, le
 				if c.isRun() {
 					zero = zeroLeaf(leaf{sort: c.sort})
 				}
-				st.storeRow(c.key, c.sort, ref, logic.Fill(logic.IntLit(0), zero))
+				if symSz != nil {
+					table := logic.SeqOf(logic.SeqOf(c.sort))
+					now := v.fresh("alloc "+c.key, table)
+					v.layers[now.Name] = &layer{
+						prev:      st.mem.region(c.key, table),
+						bound:     st.brk,
+						key:       c.key,
+						allocRef:  ref,
+						allocSz:   symSz,
+						allocZero: zero,
+					}
+					st.mem[c.key] = now
+				} else {
+					st.storeRow(c.key, c.sort, ref, logic.Fill(logic.IntLit(0), zero))
+				}
 			}
 		}
 		for i, element := range elements {

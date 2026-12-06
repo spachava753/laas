@@ -97,11 +97,13 @@ func mapKey(key *logic.Term) *logic.Term {
 
 // mapHas reads whether a map has a key.
 func (v *fnVerifier) mapHas(sink *state, mem memory, t types.Type, ref, key *logic.Term) *logic.Term {
+	v.registerMapRegions(t)
 	return logic.Select(v.row(sink, mem, mapOwner(t)+hasLeaf.path, hasLeaf.sort, ref), mapKey(key))
 }
 
 // mapLen reads the number of keys of a map.
 func (v *fnVerifier) mapLen(sink *state, mem memory, t types.Type, ref *logic.Term) *logic.Term {
+	v.registerMapRegions(t)
 	count := v.cell(sink, mem, mapOwner(t)+countLeaf.path, countLeaf, ref)
 	v.noteMap(sink, mem, t, ref, nil)
 	return count
@@ -110,6 +112,7 @@ func (v *fnVerifier) mapLen(sink *state, mem memory, t types.Type, ref *logic.Te
 // mapValue reads the value a map has for a key, which is the zero value if
 // the key is absent.
 func (v *fnVerifier) mapValue(sink *state, mem memory, t types.Type, ref, key *logic.Term) value {
+	v.registerMapRegions(t)
 	_, elem := mapParts(t)
 	leaves, _ := layoutOf(elem)
 	val := make(value, len(leaves))
@@ -157,12 +160,10 @@ func (v *fnVerifier) noteMap(sink *state, mem memory, t types.Type, ref, key *lo
 	if sink == nil || !sink.collecting && (hasBound(ref) || (key != nil && hasBound(key))) {
 		return
 	}
+	v.registerMapRegions(t)
 	count := v.cell(nil, mem, mapOwner(t)+countLeaf.path, countLeaf, ref)
 	isNil := logic.Eq(ref, logic.RefLit(0))
 	keyType, elemType := mapParts(t)
-	v.registerMapRegions(t)
-	v.noteAccessedRegion(mapOwner(t) + countLeaf.path)
-	v.noteAccessedRegion(mapOwner(t) + hasLeaf.path)
 	var entryTerm *logic.Term
 	if ks, kok := v.knownSize(keyType); kok {
 		if es, eok := v.knownSize(elemType); eok {
@@ -265,6 +266,7 @@ func (v *fnVerifier) mapStore(st *state, t types.Type, ref, key *logic.Term, val
 
 // storeKey does the work of mapStore.
 func (v *fnVerifier) storeKey(st *state, t types.Type, ref, key *logic.Term, val value, present bool, pos token.Pos, what string) {
+	v.registerMapRegions(t)
 	if present {
 		v.check(st, nil, logic.Lt(logic.IntLit(0), ref), pos, "map may be nil")
 	}
@@ -312,6 +314,7 @@ func (v *fnVerifier) storeKey(st *state, t types.Type, ref, key *logic.Term, val
 // gets no key, as for every map. Where skipped holds, the call did not
 // run, and the entry is as it was.
 func (v *fnVerifier) havocEntry(st *state, t target, skipped *logic.Term, guarded bool) {
+	v.registerMapRegions(t.mapType)
 	owner := mapOwner(t.mapType)
 	_, elem := mapParts(t.mapType)
 	leaves, _ := layoutOf(elem)

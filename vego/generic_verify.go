@@ -2,10 +2,8 @@ package vego
 
 import (
 	"fmt"
-	"go/ast"
 	"go/types"
 	"slices"
-	"strings"
 	"sync"
 
 	"github.com/spachava753/laas/vego/internal/logic"
@@ -409,7 +407,7 @@ func (pv *pkgVerifier) slotSpan(t types.Type) int64 {
 		offs := pv.structOffsets(u)
 		last := u.NumFields() - 1
 		end := offs[last] + pv.slotSpan(u.Field(last).Type())
-		if end == 0 && !zeroSized(t) {
+		if end == 0 && !hasTypeParam(t) && !zeroSized(t) {
 			return pv.wordSize()
 		}
 		return end
@@ -561,13 +559,15 @@ func containsTPByValueSeen(t types.Type, tp *types.TypeParam, seen map[types.Typ
 // parameters making a and b identical (ignoring struct tags). Conservative
 // (returns true when unsure).
 func typesCanUnify(a, b types.Type) bool {
-	return unifyTypes(a, b, map[*types.TypeParam]types.Type{}, 0)
+	return unifyTypes(a, b, map[*types.TypeParam]types.Type{}, map[[2]types.Type]bool{}, 0)
 }
 
 // unifyTypes performs structural unification between a and b under substitution
-// subst, respecting core-type constraints and rejecting impossible by-value
-// self-containment cycles (D1). It returns true conservatively past depth 12.
-func unifyTypes(a, b types.Type, subst map[*types.TypeParam]types.Type, depth int) bool {
+// subst over their underlying Go representations (ignoring struct tags,
+// matching Go's pointer-conversion rule S1-1), respecting core-type constraints
+// and rejecting impossible by-value self-containment cycles (D1). Coinductive
+// seen handles recursive struct types; returns true conservatively past depth 12.
+func unifyTypes(a, b types.Type, subst map[*types.TypeParam]types.Type, seen map[[2]types.Type]bool, depth int) bool {
 	if depth > 12 {
 		return true
 	}
@@ -577,14 +577,14 @@ func unifyTypes(a, b types.Type, subst map[*types.TypeParam]types.Type, depth in
 	a, b = types.Unalias(a), types.Unalias(b)
 	if tp, ok := a.(*types.TypeParam); ok {
 		if prev, bound := subst[tp]; bound {
-			return unifyTypes(prev, b, subst, depth+1)
+			return unifyTypes(prev, b, subst, seen, depth+1)
 		}
 		if structContainsTypeParamByValue(b, tp) {
 			return false
 		}
 		// If tp has a core type, b must unify with that core type too.
 		if core := methodlessCoreType(tp); core != nil {
-			if !unifyTypes(core, repType(b), subst, depth+1) {
+			if !unifyTypes(core, repType(b), subst, seen, depth+1) {
 				return false
 			}
 		}
@@ -592,55 +592,44 @@ func unifyTypes(a, b types.Type, subst map[*types.TypeParam]types.Type, depth in
 		return true
 	}
 	if _, ok := b.(*types.TypeParam); ok {
-		return unifyTypes(b, a, subst, depth+1)
+		return unifyTypes(b, a, subst, seen, depth+1)
 	}
-	if types.IdenticalIgnoreTags(a, b) {
+	ra, rb := repType(a), repType(b)
+	if types.IdenticalIgnoreTags(ra, rb) {
 		return true
 	}
-	// Named types must share the same Origin() (unless one is unnamed).
-	na, aNamed := a.(*types.Named)
-	nb, bNamed := b.(*types.Named)
-	if aNamed && bNamed {
-		if na.Origin() != nb.Origin() {
-			return false
-		}
-		ta, tb := na.TypeArgs(), nb.TypeArgs()
-		if ta.Len() != tb.Len() {
-			return false
-		}
-		for i := range ta.Len() {
-			if !unifyTypes(ta.At(i), tb.At(i), subst, depth+1) {
-				return false
-			}
-		}
+	pair := [2]types.Type{a, b}
+	if seen[pair] {
 		return true
 	}
-	if aNamed || bNamed {
-		return false
-	}
-	switch ua := a.Underlying().(type) {
+	seen[pair] = true
+	switch ua := ra.(type) {
 	case *types.Basic:
-		ub, ok := b.Underlying().(*types.Basic)
+		ub, ok := rb.(*types.Basic)
 		return ok && ua.Kind() == ub.Kind()
 	case *types.Pointer:
-		ub, ok := b.Underlying().(*types.Pointer)
-		return ok && unifyTypes(ua.Elem(), ub.Elem(), subst, depth+1)
+		ub, ok := rb.(*types.Pointer)
+		return ok && unifyTypes(ua.Elem(), ub.Elem(), subst, seen, depth+1)
 	case *types.Slice:
-		ub, ok := b.Underlying().(*types.Slice)
-		return ok && unifyTypes(ua.Elem(), ub.Elem(), subst, depth+1)
+		ub, ok := rb.(*types.Slice)
+		return ok && unifyTypes(ua.Elem(), ub.Elem(), subst, seen, depth+1)
 	case *types.Array:
-		ub, ok := b.Underlying().(*types.Array)
-		return ok && ua.Len() == ub.Len() && unifyTypes(ua.Elem(), ub.Elem(), subst, depth+1)
+		ub, ok := rb.(*types.Array)
+		return ok && ua.Len() == ub.Len() && unifyTypes(ua.Elem(), ub.Elem(), subst, seen, depth+1)
 	case *types.Map:
-		ub, ok := b.Underlying().(*types.Map)
-		return ok && unifyTypes(ua.Key(), ub.Key(), subst, depth+1) && unifyTypes(ua.Elem(), ub.Elem(), subst, depth+1)
+		ub, ok := rb.(*types.Map)
+		return ok && unifyTypes(ua.Key(), ub.Key(), subst, seen, depth+1) && unifyTypes(ua.Elem(), ub.Elem(), subst, seen, depth+1)
 	case *types.Struct:
-		ub, ok := b.Underlying().(*types.Struct)
+		ub, ok := rb.(*types.Struct)
 		if !ok || ua.NumFields() != ub.NumFields() {
 			return false
 		}
 		for i := range ua.NumFields() {
-			if ua.Field(i).Name() != ub.Field(i).Name() || !unifyTypes(ua.Field(i).Type(), ub.Field(i).Type(), subst, depth+1) {
+			fa, fb := ua.Field(i), ub.Field(i)
+			if fa.Name() != fb.Name() || (!fa.Exported() && fa.Pkg() != fb.Pkg()) {
+				return false
+			}
+			if !unifyTypes(fa.Type(), fb.Type(), subst, seen, depth+1) {
 				return false
 			}
 		}
@@ -746,158 +735,55 @@ func regionsMayOverlap(w, r regionMeta) bool {
 	return typeMayContainByValue(wt, r.cellType) || typeMayContainByValue(r.cellType, wt)
 }
 
-// havocOverlapping forgets every live region in st.mem (at allocations below
-// v.entryBrk) that may overlap the written region key under some instantiation
-// of the enclosing generic function's type parameters (D1). When writtenKeys is
-// empty or the enclosing function is not generic, it does nothing.
+// havocOverlapping starts a generic overlapping-write epoch on st.mem so every
+// region read afterwards — whether already in st.mem or materialized lazily in
+// Ensures, invariants, globals, or *[N]T — forgets entry allocations (< entryBrk)
+// iff it may overlap one of writtenKeys under some instantiation (D1, S1-2).
+// When writtenKeys is empty, the enclosing function is not generic, or ref is
+// a provably fresh sized allocation, it does nothing.
 func (v *fnVerifier) havocOverlapping(st *state, writtenKeys []string, ref *logic.Term) {
 	if !v.inGeneric() || st == nil || len(writtenKeys) == 0 {
 		return
 	}
-	// A write to an allocation provably created since function entry cannot
-	// alias entry memory (inside a generic body, distinct type parameters
-	// cannot be aliased to a fresh allocation without unsafe or type assertions,
-	// which are refused on type parameters).
 	if ref != nil && v.entryBrk != nil && v.freshAllocRefs != nil && v.freshAllocRefs[ref] {
 		return
 	}
-	// Collect candidate regions: all regions currently known in st.mem plus any
-	// regions recorded as accessed on this function's verification so far.
-	if v.accessedRegions == nil {
-		return
-	}
-	var toHavoc []regionMeta
-	seen := map[string]bool{}
+	wms := make([]regionMeta, 0, len(writtenKeys))
 	for _, wk := range writtenKeys {
-		wm, ok := lookupRegion(wk)
-		if !ok {
+		if wm, ok := lookupRegion(wk); ok {
+			wms = append(wms, wm)
+		} else {
+			wms = append(wms, regionMeta{key: wk, hasTypeParam: true})
+		}
+	}
+	e := v.fresh("gepoch", logic.Int)
+	v.epochs[e.Name] = &epoch{before: st.mem, bound: st.brk, written: wms}
+	mem := memory{epochKey: e}
+	if rows, ok := st.mem[footprintRegion]; ok {
+		mem[footprintRegion] = rows
+	}
+	for key, region := range st.mem {
+		if key == epochKey || key == footprintRegion {
 			continue
 		}
-		for rk, rm := range v.accessedRegions {
-			if seen[rk] || slices.Contains(writtenKeys, rk) {
-				continue
-			}
-			if regionsMayOverlap(wm, rm) {
-				seen[rk] = true
-				toHavoc = append(toHavoc, rm)
-			}
+		if isVarRegion(key) || slices.Contains(writtenKeys, key) {
+			mem[key] = region
+			continue
 		}
-	}
-	if len(toHavoc) == 0 {
-		return
-	}
-	// Deterministic order so Z3 problems are reproducible across runs.
-	slices.SortFunc(toHavoc, func(a, b regionMeta) int { return strings.Compare(a.key, b.key) })
-	for _, rm := range toHavoc {
-		v.havocRegionEntry(st, rm)
-	}
-}
-
-// havocRegionEntry replaces region rm with a fresh layer that keeps only
-// fresh allocations ([v.entryBrk, st.brk)), forgetting every entry allocation
-// (< v.entryBrk). Using a layer avoids OpSplice lambdas and integrates cleanly
-// with v.table, v.joins, and frames.go.
-func (v *fnVerifier) havocRegionEntry(st *state, rm regionMeta) {
-	flat := rm.isMap && strings.HasSuffix(rm.key, countLeaf.path)
-	var regSort logic.Sort
-	if flat {
-		regSort = logic.IntSeq
-	} else {
-		regSort = logic.SeqOf(logic.SeqOf(rm.sort))
-	}
-	prev := st.mem.region(rm.key, regSort)
-	next := v.fresh("ov "+rm.key, regSort)
-	if v.layers == nil {
-		v.layers = map[string]*layer{}
-	}
-	v.layers[next.Name] = &layer{
-		prev:          prev,
-		bound:         st.brk,
-		key:           rm.key,
-		flat:          flat,
-		keepFreshOnly: true,
-	}
-	st.mem[rm.key] = next
-}
-
-// preRegisterGenericRegions walks all types reachable from a generic
-// function's parameters, receiver, results, and body AST so that every region
-// the function may later read (including in Ensures) is known to
-// havocOverlapping before any earlier write executes.
-func (v *fnVerifier) preRegisterGenericRegions(fn *funcInfo) {
-	if !v.inGeneric() {
-		return
-	}
-	seen := map[types.Type]bool{}
-	var walk func(t types.Type)
-	walk = func(t types.Type) {
-		if t == nil || seen[t] {
-			return
-		}
-		seen[t] = true
-		if _, ok := layoutOf(t); ok {
-			switch u := repType(t).(type) {
-			case *types.Pointer:
-				if obj, ok := pointee(t); ok {
-					for _, c := range v.cellsOf(obj) {
-						v.noteAccessedRegion(c.key)
-						if c.either != nil {
-							v.noteAccessedRegion(c.either.key)
-						}
-					}
+		if rm, ok := lookupRegion(key); ok {
+			overlaps := false
+			for _, wm := range wms {
+				if regionsMayOverlap(wm, rm) {
+					overlaps = true
+					break
 				}
-				walk(u.Elem())
-			case *types.Slice:
-				if _, ok := elemLayout(u.Elem()); ok {
-					for _, c := range v.cellsOf(u.Elem()) {
-						v.noteAccessedRegion(c.key)
-						if c.either != nil {
-							v.noteAccessedRegion(c.either.key)
-						}
-					}
-				}
-				walk(u.Elem())
-			case *types.Map:
-				if mapKeyed(t) {
-					v.registerMapRegions(t)
-					v.noteAccessedRegion(mapOwner(t) + hasLeaf.path)
-					v.noteAccessedRegion(mapOwner(t) + countLeaf.path)
-					if leaves, ok := elemLayout(u.Elem()); ok {
-						for _, lf := range leaves {
-							v.noteAccessedRegion(mapOwner(t) + "#val" + lf.path)
-						}
-					}
-				}
-				walk(u.Key())
-				walk(u.Elem())
-			case *types.Struct:
-				for _, c := range v.cellsOf(t) {
-					v.noteAccessedRegion(c.key)
-					if c.either != nil {
-						v.noteAccessedRegion(c.either.key)
-					}
-				}
-				for field := range u.Fields() {
-					if field.Name() != "_" {
-						walk(field.Type())
-					}
-				}
-			case *types.Array:
-				walk(u.Elem())
+			}
+			if !overlaps {
+				mem[key] = region
 			}
 		}
 	}
-	for _, p := range fn.params {
-		walk(p.Type())
-	}
-	for _, r := range fn.results {
-		walk(r.Type())
-	}
-	if fn.decl != nil && fn.decl.Body != nil {
-		// Also walk expression and identifier types referenced in the body
-		// (e.g. package-level variables, local structs, conversions).
-		walkBodyTypes(fn.decl.Body, v.info, walk)
-	}
+	st.mem = mem
 }
 
 // registerMapRegions registers the #has, #len, and #val* regions of map type t
@@ -906,14 +792,17 @@ func (pv *pkgVerifier) registerMapRegions(t types.Type) {
 	if !isMap(t) {
 		return
 	}
-	k, e := mapParts(t)
 	owner := mapOwner(t)
+	if _, ok := lookupRegion(owner + hasLeaf.path); ok {
+		return
+	}
+	k, e := mapParts(t)
 	hasTP := mentionsTypeParam(k, map[types.Type]bool{}) || mentionsTypeParam(e, map[types.Type]bool{})
 	registerRegion(regionMeta{key: owner + hasLeaf.path, sort: hasLeaf.sort, isMap: true, mapKey: k, mapElem: e, hasTypeParam: hasTP})
 	registerRegion(regionMeta{key: owner + countLeaf.path, sort: countLeaf.sort, isMap: true, mapKey: k, mapElem: e, hasTypeParam: hasTP})
 	if leaves, ok := elemLayout(e); ok {
 		for _, lf := range leaves {
-			registerRegion(regionMeta{key: owner + "#val" + lf.path, sort: lf.sort, isMap: true, mapKey: k, mapElem: e, hasTypeParam: hasTP})
+			registerRegion(regionMeta{key: owner + "#val" + lf.path, sort: lf.sort, cellType: e, isMap: true, mapKey: k, mapElem: e, hasTypeParam: hasTP})
 		}
 	}
 }
@@ -927,40 +816,6 @@ func (v *fnVerifier) inGeneric() bool {
 	}
 	sig := v.fn.obj.Type().(*types.Signature)
 	return sig.TypeParams().Len() > 0 || sig.RecvTypeParams().Len() > 0
-}
-
-// noteAccessedRegion records that the current generic function read or wrote
-// region key so later overlapping writes know to havoc it.
-func (v *fnVerifier) noteAccessedRegion(key string) {
-	if !v.inGeneric() {
-		return
-	}
-	rm, ok := lookupRegion(key)
-	if !ok {
-		return
-	}
-	if v.accessedRegions == nil {
-		v.accessedRegions = map[string]regionMeta{}
-	}
-	v.accessedRegions[key] = rm
-}
-
-// walkBodyTypes invokes visit on the Go type of every expression and used
-// identifier inside body.
-func walkBodyTypes(body ast.Node, info *types.Info, visit func(types.Type)) {
-	ast.Inspect(body, func(n ast.Node) bool {
-		if e, ok := n.(ast.Expr); ok {
-			if t := info.TypeOf(e); t != nil {
-				visit(t)
-			}
-		}
-		if id, ok := n.(*ast.Ident); ok {
-			if obj := info.Uses[id]; obj != nil && obj.Type() != nil {
-				visit(obj.Type())
-			}
-		}
-		return true
-	})
 }
 
 // GenericMeta records per-type-parameter requirements discovered while
